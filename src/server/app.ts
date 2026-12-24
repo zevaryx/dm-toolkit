@@ -11,7 +11,7 @@ import { createAuth, newJoinCode } from './auth.ts';
 import { createCampaign } from './campaign-maps.ts';
 import { openDb } from './db.ts';
 import type { Db } from './db.ts';
-import { createHttp, staticFile } from './http.ts';
+import { createHttp, SERVER_TIMEOUTS, staticFile } from './http.ts';
 import type { HttpOptions, StaticFile } from './http.ts';
 import { createImages } from './images.ts';
 import type { Images } from './images.ts';
@@ -216,15 +216,11 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   const connections = createConnectionLimit(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
 
   function createServers(): Server[] {
-    const options = {
-      headersTimeout: RECEIVE_TIMEOUT_MS, requestTimeout: RECEIVE_TIMEOUT_MS,
-      connectionsCheckingInterval: RECEIVE_TIMEOUT_MS / 2,
-    };
-    const plain = createHttpServer(options);
+    const plain = createHttpServer(SERVER_TIMEOUTS);
     if (!o.tls) return [plain];
     const { cert, key } = o.tls;
     try {
-      return [plain, createHttpsServer({ ...options, cert, key, handshakeTimeout: RECEIVE_TIMEOUT_MS })];
+      return [plain, createHttpsServer({ ...SERVER_TIMEOUTS, cert, key, handshakeTimeout: RECEIVE_TIMEOUT_MS })];
     } catch (error) {
       throw new Error(`The certificate and key cannot be used: ${messageOf(error)}`, { cause: error });
     }

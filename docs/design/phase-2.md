@@ -523,7 +523,7 @@ export function isGoodGrid(picture: Size, g: Grid): boolean; // the server's che
 
 ## 10. Starter art
 
-`assets/make-starters.ts` builds SVG text and uses `sharp` to write the maps. It uses a fixed seed and no fonts, and its output is committed. Maps: the phase 1 sample plus a forest road, a cave and a tavern, in `assets/maps/<id>.png`, 50 px per square. Adding one runs the same image jobs as an upload, with the grid filled in and everything hidden. Tokens: about 20 round pictures in `assets/tokens/<id>.svg`, readable at 40 px. Names are common words only (goblin, wolf, fighter), nothing taken from a publisher.
+`assets/make-starters.ts` builds SVG text and uses `sharp` to write the maps. It uses a fixed seed and no fonts, and its output is committed. Maps: the phase 1 sample plus a forest road, a cave and a ruined temple, in `assets/maps/<id>.png`, 50 px per square. Adding one runs the same image jobs as an upload, with the grid filled in and everything hidden. Tokens: about 20 round pictures in `assets/tokens/<id>.svg`, readable at 40 px. Names are common words only (goblin, wolf, fighter), nothing taken from a publisher.
 ```ts
 // starters.ts
 export const STARTER_MAPS: readonly { id: string; name: string; cols: number; rows: number }[];
