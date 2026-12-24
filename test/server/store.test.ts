@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import fs, { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -82,6 +83,71 @@ test('unusable files are put aside and reported', async (t) => {
   assert.match(lines[0] ?? '', /^Could not read .*state\.json: .*state\.json\.bad/);
   await writeFile(join(dir, 'devices.json'), 'oops');
   assert.equal(await store.loadDevices(), null);
+});
+
+/** Makes the next `times` reads fail as if another program held the file. */
+function holdFile(t: TestContext, code: string, times: number): { reads: number } {
+  const count = { reads: 0 };
+  const real = fs.readFile;
+  const mocked = t.mock.method(fs, 'readFile', (...args: Parameters<typeof real>) => {
+    count.reads += 1;
+    if (count.reads > times) return real(...args);
+    return Promise.reject(Object.assign(new Error(`${code}: held`), { code }));
+  });
+  syncBuiltinESMExports(); // so that named imports see the mock
+  t.after(() => {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  });
+  return count;
+}
+
+test('a file held by another program is read a moment later', async (t) => {
+  const { store, dir, lines } = await open(t);
+  await store.saveStateNow(() => state(), () => undefined);
+  for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+    await t.test(code, async (t2) => {
+      const held = holdFile(t2, code, 2);
+      assert.deepEqual(await store.loadState(), state());
+      assert.equal(held.reads, 3);
+    });
+  }
+  assert.deepEqual(await readdir(dir), ['state.json']);
+  assert.deepEqual(lines, []);
+});
+
+test('a file that stays unreadable stops the start and is left alone', async (t) => {
+  const { store, dir, lines } = await open(t);
+  await store.saveStateNow(() => state(), () => undefined);
+  await t.test('held for good', async (t2) => {
+    holdFile(t2, 'EBUSY', Infinity);
+    await assert.rejects(store.loadState(),
+      /^Error: Cannot read .*state\.json: EBUSY: held\. The file was not changed\. Close any program/);
+  });
+  await t.test('another error is not retried', async (t2) => {
+    const held = holdFile(t2, 'EIO', Infinity);
+    await assert.rejects(store.loadState(), /Cannot read .*EIO/);
+    assert.equal(held.reads, 1);
+  });
+  assert.deepEqual(await store.loadState(), state());
+  assert.deepEqual(await readdir(dir), ['state.json']);
+  assert.deepEqual(lines, []);
+});
+
+test('a folder in place of the file is put aside', async (t) => {
+  const { store, dir, lines } = await open(t);
+  await mkdir(join(dir, 'state.json'));
+  assert.equal(await store.loadState(), null);
+  assert.deepEqual(await readdir(dir), ['state.json.bad']);
+  assert.equal(lines.length, 1);
+});
+
+test('every reason a test can end with survives a restart', async (t) => {
+  const { store } = await open(t);
+  const saved = state();
+  if (saved.lastTest) saved.lastTest.reasons = ['second-table', 'table-disconnected', 'stopped'];
+  await store.saveStateNow(() => saved, () => undefined);
+  assert.deepEqual(await store.loadState(), saved);
 });
 
 test('failed writes are reported, leave the old file, and are tried again', async (t) => {

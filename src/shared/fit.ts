@@ -1,8 +1,13 @@
 /** Table fit maths. The coordinate spaces are described in docs/design/phase-1.md. */
-import type { Corners, Fit, Point } from './protocol.ts';
+import type { CornerIndex, Corners, Fit, Point } from './protocol.ts';
 
 /** Local CSS pixels of the board element per table inch. */
 export const BOARD_PX_PER_IN = 40;
+/** The size of the marked rectangle until someone says otherwise. */
+export const DEFAULT_WIDTH_IN = 44;
+export const DEFAULT_HEIGHT_IN = 24;
+/** A screen this close to another, in projector pixels, is the same screen. */
+const SCREEN_SLACK_PX = 1;
 
 const MIN_SIZE_IN = 10;
 const MAX_SIZE_IN = 100;
@@ -82,6 +87,20 @@ export function defaultCorners(
   const right = left + widthIn * scale;
   const bottom = top + heightIn * scale;
   return [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
+}
+
+export function sameScreen(a: { w: number; h: number }, b: { w: number; h: number }): boolean {
+  return Math.abs(a.w - b.w) <= SCREEN_SLACK_PX && Math.abs(a.h - b.h) <= SCREEN_SLACK_PX;
+}
+
+/** A copy of `corners` with one of them moved. */
+export function withCorner([a, b, c, d]: Corners, corner: CornerIndex, p: Point): Corners {
+  switch (corner) {
+    case 0: return [p, b, c, d];
+    case 1: return [a, p, c, d];
+    case 2: return [a, b, p, d];
+    case 3: return [a, b, c, p];
+  }
 }
 
 function screenCorners({ w, h }: { w: number; h: number }): Corners {

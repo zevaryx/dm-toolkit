@@ -38,6 +38,8 @@ export interface ConnectionEnv {
 
 const RELOADED_KEY = 'dmtk-reloaded-build';
 const JITTER = 0.2;
+/** A connection that lasts this long was a good one: the next loss is retried quickly again. */
+const STABLE_MS = 5000;
 
 function browserEnv(): ConnectionEnv {
   return {
@@ -133,6 +135,7 @@ export function connect<R extends Role>(
   let closed = false;
   let attempts = 0;
   let attemptStarted = 0;
+  let welcomedAt = 0;
   let lastHeard = env.now();
   let lastRev = -1;
   let nextId = 1;
@@ -171,6 +174,8 @@ export function connect<R extends Role>(
   }
 
   function fail(): void {
+    // Not reset on welcome: a server that drops us at once must not be hammered.
+    if (welcomed && env.now() - welcomedAt >= STABLE_MS) attempts = 0;
     drop();
     scheduleRetry(); // before the callback, so the page may call retryNow() or close() in it
     reportLost();
@@ -225,7 +230,7 @@ export function connect<R extends Role>(
         return;
       }
       welcomed = true;
-      attempts = 0;
+      welcomedAt = env.now();
       lastRev = -1;
       setDeadline(TIMING.clientDeadMs);
       setStatus({ state: 'connected' });

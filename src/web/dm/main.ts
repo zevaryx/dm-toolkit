@@ -73,6 +73,7 @@ function render(): void {
   const banner = view.tableCount === 0 ? 'Table display is not connected. Players cannot see moves.'
     : view.tableCount > 1 ? 'Two table displays are open. Close one.' : '';
   el('notice-table').hidden = banner === '';
+  if (banner !== '' && el('notice-table').textContent !== banner) announce(banner);
   setText(el('notice-table'), banner);
   el('notice-screen').hidden = view.fitState !== 'screen-changed';
   el('notice-overflow').hidden = !view.mapOverflows;
@@ -147,14 +148,16 @@ button('fit-open').addEventListener('click', () => void send({ name: 'fit.open' 
 button('sign-out').addEventListener('click', async () => {
   // The server closes this device's sockets as it signs out; that must not read as "expired".
   signingOut = true;
+  setText(el('signout-error'), '');
+  const failed = (): void => setText(el('signout-error'), 'Not sent. Try again.');
   try {
     const response = await fetch('/api/signout', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
     });
     if (response.ok) signedOut('none');
-    else announce('Not sent. Try again.');
+    else failed();
   } catch {
-    announce('Not sent. Try again.');
+    failed();
   }
   signingOut = false;
 });

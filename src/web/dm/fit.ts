@@ -156,9 +156,11 @@ export function createFit(send: Ask, onSaved: () => void): FitPanel {
       // The correction builds on the last one, so old measurements must not be used twice.
       across.value = '';
       down.value = '';
+      setText(el('adjusted'), 'Adjusted. Measure again.');
       announce('Adjusted. Measure again.');
     }
   });
+  el('rescale-form').addEventListener('input', () => setText(el('adjusted'), ''));
 
   button('save').addEventListener('click', async () => {
     button('save').disabled = true;
@@ -178,7 +180,7 @@ export function createFit(send: Ask, onSaved: () => void): FitPanel {
 
   function enter(step: 1 | 2 | 3, from: FitDraft): void {
     for (const n of [1, 2, 3]) el(`fit-${n}`).hidden = n !== step;
-    for (const id of ['size-error', 'corner-error', 'rescale-error', 'save-error']) setText(el(id), '');
+    for (const id of ['size-error', 'corner-error', 'rescale-error', 'save-error', 'adjusted']) setText(el(id), '');
     if (step === 1) {
       width.value = String(from.widthIn);
       height.value = String(from.heightIn);
@@ -204,9 +206,10 @@ export function createFit(send: Ask, onSaved: () => void): FitPanel {
         return;
       }
       usable = live && view.tableCount === 1;
-      const waiting = view.tableCount === 0 ? 'Table display disconnected. Waiting…'
-        : view.tableCount > 1 ? 'Two table displays are open. Close one.'
-        : live ? '' : 'Not connected. Trying again.';
+      // Offline first: the table count is then only what was last heard.
+      const waiting = !live ? 'Not connected. Trying again.'
+        : view.tableCount === 0 ? 'Table display disconnected. Waiting…'
+        : view.tableCount > 1 ? 'Two table displays are open. Close one.' : '';
       el('fit-waiting').hidden = waiting === '';
       setText(el('fit-waiting'), waiting);
       for (const control of el('fit').querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) {

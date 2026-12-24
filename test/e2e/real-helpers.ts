@@ -95,6 +95,9 @@ export async function openPage(
     const text = message.text();
     if (message.type() === 'error' && !/Failed to load resource|WebSocket connection/.test(text)) problems.push(text);
   });
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (e) => console.error(`CSP: ${e.violatedDirective} ${e.blockedURI}`));
+  });
   await prepare?.(page);
   await page.goto(url);
   return { page, problems };

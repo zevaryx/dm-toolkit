@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { Socket } from 'node:net';
 import type { NetworkInterfaceInfo } from 'node:os';
 import { test } from 'node:test';
-import { callerOf, isAllowedHost, lanAddresses } from '../../src/server/network.ts';
+import { callerOf, createConnectionLimit, isAllowedHost, lanAddresses } from '../../src/server/network.ts';
 
 function v4(address: string, o: { internal?: boolean; mac?: string } = {}): NetworkInterfaceInfo[] {
   return [{
@@ -35,6 +36,31 @@ test('the DM\'s own computer is known by its socket addresses', () => {
   assert.equal(own('::ffff:127.0.0.1', '::ffff:127.0.0.1'), true);
   assert.equal(own('192.168.1.31', '192.168.1.20'), false);
   assert.equal(callerOf({}), null);
+});
+
+test('the connection limits shut out guests but never the DM\'s own computer', () => {
+  const limit = createConnectionLimit(4, 2);
+  const arrive = (remoteAddress: string): Socket => {
+    const socket = new Socket();
+    Object.defineProperty(socket, 'remoteAddress', { value: remoteAddress });
+    Object.defineProperty(socket, 'localAddress', { value: '192.168.1.20' });
+    limit.admit(socket);
+    return socket;
+  };
+  const first = arrive('192.168.1.31');
+  assert.equal(first.destroyed, false);
+  assert.equal(arrive('192.168.1.31').destroyed, false);
+  assert.equal(arrive('192.168.1.31').destroyed, true, 'a third from one address');
+  arrive('192.168.1.32');
+  arrive('192.168.1.33');
+  assert.equal(arrive('192.168.1.34').destroyed, true, 'a fifth in total');
+  const own = [arrive('127.0.0.1'), arrive('127.0.0.1'), arrive('192.168.1.20'), arrive('192.168.1.20')];
+  assert.ok(own.every((socket) => !socket.destroyed));
+  for (const socket of own) socket.emit('close');
+  first.emit('close');
+  assert.equal(arrive('192.168.1.34').destroyed, false, 'a free place');
+  limit.destroyAll();
+  assert.equal(first.destroyed, false, 'already forgotten');
 });
 
 test('allowed Host names', () => {

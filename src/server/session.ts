@@ -1,5 +1,7 @@
 /** All live state and every rule about changing it. No network or file code. */
-import { checkFit, defaultCorners, mapOverflows, rescale } from '../shared/fit.ts';
+import {
+  checkFit, DEFAULT_HEIGHT_IN, DEFAULT_WIDTH_IN, defaultCorners, mapOverflows, rescale, sameScreen, withCorner,
+} from '../shared/fit.ts';
 import { summarise } from '../shared/loadtest.ts';
 import { COMMAND_ROLES } from '../shared/protocol.ts';
 import type {
@@ -11,9 +13,6 @@ import { parseYouTubeId } from '../shared/youtube.ts';
 import type { StateFile } from './store.ts';
 import { dmView, tableView } from './views.ts';
 
-const DEFAULT_WIDTH_IN = 44;
-const DEFAULT_HEIGHT_IN = 24;
-const SCREEN_SLACK_PX = 1;
 const TEST_START_MS = 20_000;
 const TEST_RUN_MS = 120_000;
 const LAST_SECOND = 119;
@@ -27,6 +26,12 @@ export interface SessionState {
   rev: number; map: MapInfo; tokens: ServerToken[]; fit: Fit | null; lastTest: TestResult | null;
 }
 
+/**
+ * How fast screens must hear of a change. `now`: before the command's result. `soon`: may be
+ * grouped with others, because a guest can cause many of them by joining, leaving or resizing.
+ */
+export type Urgency = 'now' | 'soon';
+
 export interface Session {
   handle(actor: Actor, cmd: Command): Promise<Result>;
   dmJoined(connId: string): void;
@@ -35,7 +40,7 @@ export interface Session {
   tableJoined(connId: string, isSignedIn?: () => boolean): void;
   tableLeft(connId: string): void;
   viewFor(actor: Actor): View;
-  onChange(listener: () => void): void;
+  onChange(listener: (urgency: Urgency) => void): void;
   /** Clears timers. */
   close(): void;
 }
@@ -97,12 +102,6 @@ export function toStateFile(state: SessionState, fit: Fit | null = state.fit): S
   };
 }
 
-interface Size { w: number; h: number }
-
-function sameScreen(a: Size, b: Size): boolean {
-  return Math.abs(a.w - b.w) <= SCREEN_SLACK_PX && Math.abs(a.h - b.h) <= SCREEN_SLACK_PX;
-}
-
 function sameStatus(a: TableStatus, b: TableStatus): boolean {
   return a.screen.w === b.screen.w && a.screen.h === b.screen.h && a.screen.dpr === b.screen.dpr &&
     a.audioReady === b.audioReady && a.map === b.map;
@@ -112,15 +111,6 @@ function sameStatus(a: TableStatus, b: TableStatus): boolean {
 function hasDefaultCorners(d: FitDraft): boolean {
   const defaults = defaultCorners(d.screen, d.widthIn, d.heightIn);
   return d.corners.every((p, i) => p.x === defaults[i]?.x && p.y === defaults[i]?.y);
-}
-
-function withCorner([a, b, c, d]: Corners, corner: CornerIndex, p: Point): Corners {
-  switch (corner) {
-    case 0: return [p, b, c, d];
-    case 1: return [a, p, c, d];
-    case 2: return [a, b, p, d];
-    case 3: return [a, b, c, p];
-  }
 }
 
 function moveCorner(draft: FitDraft, corner: CornerIndex, to: Point): Result {
@@ -138,15 +128,15 @@ export function createSession(o: SessionOptions): Session {
   const { state } = o;
   const dms = new Set<string>();
   const tables = new Map<string, Table>();
-  const listeners: (() => void)[] = [];
+  const listeners: ((urgency: Urgency) => void)[] = [];
   let activity: Activity = { kind: 'play' };
 
-  function notify(): void {
-    for (const listener of listeners) listener();
+  function notify(urgency: Urgency): void {
+    for (const listener of listeners) listener(urgency);
   }
-  function changed(): void {
+  function changed(urgency: Urgency = 'now'): void {
     state.rev += 1;
-    notify();
+    notify(urgency);
   }
 
   /** The one table to work with. A table that has not described its screen yet is not ready. */
@@ -369,11 +359,12 @@ export function createSession(o: SessionOptions): Session {
     return OK;
   }
 
+  /** The measuring is over by now, so it does not matter which tables are connected. */
   function answerTest(smooth: boolean): Result {
-    const test = testInPhase('asking');
-    if (typeof test === 'string') return no(test);
-    const samples = [...test.samples.values()];
-    endTest(test, summarise(samples, smooth, test.videoId !== null, new Date().toISOString()));
+    if (activity.kind !== 'test' || activity.phase !== 'asking') return no('wrong-step');
+    const { samples, videoId } = activity;
+    const result = summarise([...samples.values()], smooth, videoId !== null, new Date().toISOString());
+    endTest(activity, result);
     changed();
     return OK;
   }
@@ -395,7 +386,7 @@ export function createSession(o: SessionOptions): Session {
     // With two tables no screen shows either status, so there is nothing to send.
     if (tables.size === 1) {
       matchDraftToScreen();
-      changed();
+      changed('soon');
     }
     return OK;
   }
@@ -453,7 +444,7 @@ export function createSession(o: SessionOptions): Session {
       case 'token.move': {
         const result = applyMove(state, { actor, input: cmd.input, tokenId: cmd.tokenId, to: cmd.to });
         if (result.ok) {
-          notify(); // applyMove has already raised rev
+          notify('now'); // applyMove has already raised rev
           o.saveSoon();
         }
         return result;
@@ -496,26 +487,27 @@ export function createSession(o: SessionOptions): Session {
     },
     dmJoined(connId) {
       dms.add(connId);
-      changed();
+      changed('soon');
     },
     dmLeft(connId) {
-      if (dms.delete(connId)) changed();
+      if (dms.delete(connId)) changed('soon');
     },
     tableJoined(connId, isSignedIn = () => false) {
       tables.set(connId, { isSignedIn, status: null });
       // Samples are refused while two tables are open, which would look like a slow display.
       if (tables.size > 1 && activity.kind === 'test' && activity.phase !== 'asking') {
-        endTest(activity, unfinished(activity, 'stopped'));
+        endTest(activity, unfinished(activity, 'second-table'));
       }
-      changed();
+      changed('soon');
     },
     tableLeft(connId) {
       if (!tables.delete(connId)) return;
-      if (activity.kind === 'test' && activity.tableId === connId) {
+      // In 'asking' every sample is in, and only the DM's answer is missing.
+      if (activity.kind === 'test' && activity.phase !== 'asking' && activity.tableId === connId) {
         endTest(activity, unfinished(activity, 'table-disconnected'));
       }
       matchDraftToScreen(); // the other table may now be the only one
-      changed();
+      changed('soon');
     },
     viewFor(actor) {
       return actor.role === 'dm' ? viewForDm() : tableView(state, activityForTable());

@@ -10,6 +10,7 @@
     "prestart": "node --disable-warning=ExperimentalWarning scripts/build.ts",
     "start": "node --disable-warning=ExperimentalWarning src/server/main.ts",
     "typecheck": "tsc --noEmit",
+    "test:kiosk": "bash test/pi/setup-kiosk.test.sh",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/unit/*.test.ts\" \"test/server/*.test.ts\"",
     "test:e2e": "node --disable-warning=ExperimentalWarning scripts/build.ts && node --disable-warning=ExperimentalWarning --test \"test/e2e/*.test.ts\""
   },

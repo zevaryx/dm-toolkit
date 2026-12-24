@@ -65,6 +65,8 @@ check_requirements() {
     die "raspi-config was not found. Run this script on the Raspberry Pi itself, with Raspberry Pi OS Desktop." 3
   command -v sudo >/dev/null ||
     die "sudo was not found. Run this script on Raspberry Pi OS Desktop, as the user you set up on the Pi." 3
+  command -v flock >/dev/null ||
+    die "flock is not installed. Run: sudo apt install util-linux   then run this script again." 3
   command -v pgrep >/dev/null ||
     die "pgrep is not installed. Run: sudo apt install procps   then run this script again." 3
   labwc_command >/dev/null ||
@@ -102,15 +104,71 @@ dir="$HOME/.config/dm-toolkit-kiosk"
 profile="$dir/chromium"
 log="$dir/kiosk.log"
 mkdir -p -- "$profile"
-: >"$log"
 
 note() { printf '%s %s\n' "$(date '+%F %T')" "$1" >>"$log"; }
+
+# Runs a command so that a signal is acted on at once, not after it ends.
+# It does not get fd 9, so it cannot keep the lock after this launcher.
+run() {
+  "$@" 9>&- &
+  wait "$!"
+}
+
+stop() {
+  local pids
+  pids=$(jobs -p)
+  # Unquoted to split the list of process ids.
+  [[ -z $pids ]] || kill $pids 2>/dev/null
+  wait
+  exit 0
+}
+
+# The newest launcher wins: an earlier one may belong to a desktop that has
+# gone, where its browser cannot be seen.
+take_over() {
+  local old args signal=TERM
+  exec 9>>"$dir/lock"
+  while ! flock -n 9; do
+    old=''
+    read -r old 2>/dev/null <"$dir/pid"
+    args=()
+    if [[ $old =~ ^[0-9]+$ ]]; then
+      mapfile -d '' -t args 2>/dev/null <"/proc/$old/cmdline"
+    fi
+    # The number could be stale and belong to another program by now.
+    if [[ ${args[1]-} == "$0" ]]; then
+      kill -s "$signal" "$old" 2>/dev/null
+    fi
+    flock -w 5 9 && break
+    signal=KILL
+  done
+  printf '%s\n' "$$" >"$dir/pid"
+}
+
+# A launcher that was killed outright leaves its Chromium running, and a new
+# one would only hand it the address, opening another tab each time.
+stop_old_browser() {
+  local pattern pids signal=TERM
+  pattern=$(printf '%s' "$profile" | sed 's/[][\.*^$()+?{}|]/\\&/g')
+  pattern="^([^ ]*bash )?[^ ]*chrom[^ ]* (.* )?--user-data-dir=$pattern( |\$)"
+  while pids=$(pgrep -u "$(id -u)" -f -- "$pattern"); do
+    # Unquoted to split the list of process ids.
+    kill -s "$signal" $pids 2>/dev/null
+    run sleep 2
+    signal=KILL
+  done
+}
+
+trap stop HUP INT TERM
+take_over
+: >"$log"
+stop_old_browser
 
 wait_for_server() {
   local status waiting=''
   while true; do
     status=0
-    curl --silent --fail --max-time 5 --output /dev/null "$url" || status=$?
+    run curl --silent --fail --max-time 5 --output /dev/null "$url" || status=$?
     # 60 is an untrusted certificate: the server is there, and Chromium
     # shows its own warning, which beats a screen that never changes.
     if ((status == 0 || status == 60)); then return; fi
@@ -118,7 +176,7 @@ wait_for_server() {
       note "waiting for $url (curl error $status)"
       waiting=1
     fi
-    sleep 2
+    run sleep 2
   done
 }
 
@@ -138,7 +196,7 @@ while true; do
   fi
   started=$SECONDS
   status=0
-  "$browser" --kiosk --noerrdialogs --disable-infobars --no-first-run \
+  run "$browser" --kiosk --noerrdialogs --disable-infobars --no-first-run \
     --start-maximized --password-store=basic --hide-crash-restore-bubble \
     --autoplay-policy=no-user-gesture-required \
     --user-data-dir="$profile" "$url" >/dev/null 2>&1 || status=$?
@@ -149,7 +207,7 @@ while true; do
     delay=$((delay * 2))
   fi
   note "Chromium closed (code $status), starting again in $delay seconds"
-  sleep "$delay"
+  run sleep "$delay"
 done
 LAUNCHER
   } >"$tmp"

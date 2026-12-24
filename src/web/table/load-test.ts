@@ -28,7 +28,6 @@ export interface LoadTest {
 
 interface Run {
   stop(): void;
-  running(endsInMs: number): void;
 }
 
 const clock = (ms: number): string => {
@@ -103,7 +102,10 @@ function start(activity: TestActivity, deps: LoadTestDeps): Run {
     frames = 0;
   }
 
-  /** Closes every one-second bucket that has passed, so that a freeze shows as zeros. */
+  /**
+   * Closes the one-second buckets that have passed. After a freeze only the first is sent: the server
+   * counts a second without a sample as 0 frames, and a burst would break its message limit.
+   */
   function count(now: number, from: number): void {
     const elapsed = now - from;
     const current = Math.floor(elapsed / 1000);
@@ -112,7 +114,11 @@ function start(activity: TestActivity, deps: LoadTestDeps): Run {
       const audioNow = audio?.currentTime ?? 0;
       const soundOk = audioNow > lastAudio;
       lastAudio = audioNow;
-      while (bucket < Math.min(current, SECONDS - 1)) sample(soundOk, frames);
+      const open = Math.min(current, SECONDS - 1);
+      if (bucket < open) {
+        sample(soundOk, frames);
+        bucket = open;
+      }
       if (lastDue && bucket === SECONDS - 1) {
         const share = Math.min(1, (elapsed - (SECONDS - 1) * 1000) / 1000);
         sample(soundOk, Math.round(frames / share));
@@ -169,16 +175,7 @@ function start(activity: TestActivity, deps: LoadTestDeps): Run {
   }
 
   request = window.requestAnimationFrame(frame);
-  return {
-    stop,
-    // Only if this page did not start the clock itself.
-    running(endsInMs) {
-      if (startedAt !== null || announced) return;
-      announced = true;
-      startedAt = performance.now() - (SECONDS * 1000 - endsInMs);
-      bucket = Math.floor((performance.now() - startedAt) / 1000);
-    },
-  };
+  return { stop };
 }
 
 export function createLoadTest(deps: LoadTestDeps): LoadTest {
@@ -203,7 +200,6 @@ export function createLoadTest(deps: LoadTestDeps): LoadTest {
         seen = true;
         run = start(activity, deps);
       }
-      if (activity.phase === 'running') run?.running(activity.endsInMs);
     },
   };
 }

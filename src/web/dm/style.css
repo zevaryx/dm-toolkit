@@ -59,10 +59,10 @@ header { display: flex; align-items: center; gap: 12px; min-height: 52px; paddin
 #map-image { display: block; width: 100%; height: 100%; -webkit-user-drag: none; }
 #stage.dimmed { filter: brightness(.4); }
 #stage { -webkit-tap-highlight-color: transparent; }
-#selected-hint {
-  position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); width: max-content; max-width: 100%;
-  margin: 0; padding: 4px 12px; background: #000; border: 1px solid var(--accent); border-radius: 8px; pointer-events: none;
-}
+/* In the header, so that it never covers a square. */
+#selected-hint { margin: 0 0 0 auto; padding: 2px 8px; background: #000; border: 1px solid var(--accent); border-radius: 8px; }
+header:has(~ #play[hidden]) #selected-hint { display: none; }
+#notice-saved { margin: 8px 8px 0; }
 
 /* The button is the grab area (at least 44 px); the disc inside it is one square. */
 .token {
@@ -77,6 +77,8 @@ header { display: flex; align-items: center; gap: 12px; min-height: 52px; paddin
   background: #b3261e; border: 2px solid #fff; box-shadow: 0 0 0 1px #000;
 }
 .token.selected span { outline: 3px solid #000; box-shadow: 0 0 0 7px #ffd23f; }
+/* White outside black, to show on the light map; the selected ring is yellow. */
+.token:focus-visible { outline: 3px solid #000; outline-offset: 0; box-shadow: 0 0 0 6px #fff; }
 .token.unconfirmed span { outline: 3px dashed #000; outline-offset: 3px; }
 .token.dragging { transition: none; }
 @media (prefers-reduced-motion: reduce) { .token { transition: none; } }
@@ -98,7 +100,7 @@ header { display: flex; align-items: center; gap: 12px; min-height: 52px; paddin
 #test-form { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .big { font-size: 1.5rem; font-weight: 700; }
 .verdict { font-weight: 700; }
-#test-result { margin-top: 12px; border-top: 1px solid #444; padding-top: 8px; }
+#test-result { margin-bottom: 12px; border-bottom: 1px solid #444; }
 
 #tabs { display: flex; border-top: 1px solid #333; }
 #tabs button { flex: 1; min-height: 52px; border: 0; border-radius: 0; background: var(--bg); }
@@ -116,7 +118,7 @@ dialog { background: var(--panel); color: var(--text); border: 1px solid var(--b
 dialog::backdrop { background: rgb(0 0 0 / .6); }
 
 @media (max-width: 899px) {
-  #app[data-tab="map"] #setup, #app[data-tab="setup"] #map-panel { display: none; }
+  #app[data-tab="map"] #setup, #app[data-tab="setup"] #map-panel, #app[data-tab="setup"] #selected-hint { display: none; }
   #setup { flex: 1; }
 }
 @media (max-width: 899px) and (orientation: landscape) {

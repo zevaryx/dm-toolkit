@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   BOARD_PX_PER_IN, checkFit, defaultCorners, homography, invert, mapOrigin, mapOverflows,
-  project, rescale, toCss,
+  project, rescale, sameScreen, toCss, withCorner,
 } from '../../src/shared/fit.ts';
 import type { Corners, Fit, Point } from '../../src/shared/protocol.ts';
 
@@ -152,4 +152,20 @@ test('toCss lays the matrix out by columns and scales for dpr', () => {
   assert.equal(BOARD_PX_PER_IN, 40);
   assert.equal(toCss(h, 1), 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,80,60,0,1)');
   assert.equal(toCss(h, 2), 'matrix3d(0.5,0,0,0,0,0.5,0,0,0,0,1,0,40,30,0,1)');
+});
+
+test('sameScreen allows one pixel each way', () => {
+  assert.ok(sameScreen(screen, { w: 1921, h: 1079 }));
+  assert.ok(!sameScreen(screen, { w: 1922, h: 1080 }));
+  assert.ok(!sameScreen(screen, { w: 1920, h: 1078 }));
+});
+
+test('withCorner moves one corner of a copy', () => {
+  const to = { x: 1, y: 2 };
+  for (const i of [0, 1, 2, 3] as const) {
+    const next = withCorner(vector1, i, to);
+    assert.deepEqual(next, vector1.map((p, n) => (n === i ? to : p)));
+    assert.notEqual(next, vector1);
+  }
+  assert.deepEqual(vector1[0], { x: 80, y: 60 });
 });

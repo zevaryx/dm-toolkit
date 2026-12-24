@@ -27,7 +27,7 @@ async function drop(t: TestContext, mode: 'resend' | 'discard'): Promise<void> {
   const shownAfter = performance.now() - blockedAt;
   assert.ok(await table.page.locator('#map-image').isVisible(), 'the last picture is kept');
   assert.equal(await column(table.page), '19', 'nothing got through while blocked');
-  await dm.page.getByText('Table display is not connected. Players cannot see moves.').waitFor();
+  await dm.page.locator('#notice-table', { hasText: 'Table display is not connected.' }).waitFor();
   await sleep(15_000 - (performance.now() - blockedAt));
 
   proxy.unblock(mode);

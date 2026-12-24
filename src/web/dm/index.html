@@ -32,7 +32,10 @@
       <span id="status-text"></span>
     </p>
     <button id="try-now" type="button" hidden>Try now</button>
+    <p id="selected-hint" hidden>Token selected. Tap a square.</p>
   </header>
+
+  <p id="notice-saved" class="notice" hidden>Table fit saved.</p>
 
   <div id="play">
     <section id="map-panel" aria-label="Map">
@@ -42,7 +45,6 @@
         <p id="notice-screen" class="notice warn" hidden>The table screen size changed. Do table fit again.</p>
         <p id="notice-overflow" class="notice" hidden>This map is bigger than the table. Edges are cut off.</p>
         <p id="notice-move" class="notice warn" role="alert" hidden>Move not sent. Try again.</p>
-        <p id="notice-saved" class="notice" hidden>Table fit saved.</p>
       </div>
       <div id="map-row">
         <div id="map-box">
@@ -54,7 +56,6 @@
           <div id="stage" hidden>
             <img id="map-image" alt="Map" draggable="false">
           </div>
-          <p id="selected-hint" hidden>Token selected. Tap a square.</p>
         </div>
         <div id="move-pad" class="pad" role="group" aria-label="Move token"></div>
       </div>
@@ -76,6 +77,12 @@
       </section>
       <section aria-labelledby="test-heading">
         <h3 id="test-heading" tabindex="-1">Load test</h3>
+        <div id="test-result" hidden>
+          <p id="result-verdict" class="verdict"></p>
+          <p id="result-advice"></p>
+          <p id="result-numbers"></p>
+          <p id="result-when" class="hint"></p>
+        </div>
         <form id="test-form" novalidate>
           <p id="test-about"></p>
           <label class="check"><input id="test-video" type="checkbox" checked> Include YouTube video</label>
@@ -96,15 +103,11 @@
             <button id="test-yes" type="button">Yes</button>
             <button id="test-no" type="button">No</button>
           </div>
-        </div>
-        <div id="test-result" hidden>
-          <p id="result-verdict" class="verdict"></p>
-          <p id="result-advice"></p>
-          <p id="result-numbers"></p>
-          <p id="result-when" class="hint"></p>
+          <p id="answer-error" class="error" role="alert"></p>
         </div>
       </section>
       <button id="sign-out" type="button">Sign out this device</button>
+      <p id="signout-error" class="error" role="alert"></p>
     </aside>
   </div>
 
@@ -120,9 +123,10 @@
       <form id="size-form" novalidate>
         <p>With a tape measure and dry-erase marker, mark the 4 corners of a rectangle in the middle of the table.</p>
         <div class="row fields">
-          <label>Width (inches) <input id="width" inputmode="decimal" aria-describedby="size-error"></label>
-          <label>Height (inches) <input id="height" inputmode="decimal" aria-describedby="size-error"></label>
+          <label>Width (inches) <input id="width" inputmode="decimal" aria-describedby="size-decimals size-error"></label>
+          <label>Height (inches) <input id="height" inputmode="decimal" aria-describedby="size-decimals size-error"></label>
         </div>
+        <p id="size-decimals" class="hint">Use decimals, for example 10.25.</p>
         <p id="diagonal" class="hint"></p>
         <p id="size-error" class="error" role="alert"></p>
         <div class="row actions">
@@ -164,10 +168,12 @@
       <button id="wrong" type="button" aria-expanded="false" aria-controls="rescale-form">Squares measure wrong?</button>
       <form id="rescale-form" novalidate hidden>
         <div class="row fields">
-          <label>10 squares across measure <input id="across" inputmode="decimal" aria-describedby="rescale-error"></label>
-          <label>10 squares down measure <input id="down" inputmode="decimal" aria-describedby="rescale-error"></label>
+          <label>10 squares across measure <input id="across" inputmode="decimal" aria-describedby="rescale-decimals rescale-error"></label>
+          <label>10 squares down measure <input id="down" inputmode="decimal" aria-describedby="rescale-decimals rescale-error"></label>
         </div>
+        <p id="rescale-decimals" class="hint">Use decimals, for example 10.25.</p>
         <button id="adjust" type="submit">Adjust</button>
+        <p id="adjusted"></p>
       </form>
       <p id="rescale-error" class="error" role="alert"></p>
       <p class="hint">If only one corner is wrong, go back and check that corner and its mark.</p>

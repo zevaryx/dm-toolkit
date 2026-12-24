@@ -130,6 +130,28 @@ export function createMap(send: Send): MapView {
     if (selected) announce('Token selected. Tap a square.');
   }
 
+  /** A square moved by dx and dy, stopping at the edges, so a diagonal slides along one. */
+  function step(from: Square, dx: number, dy: number, map: DmView['map']): Square {
+    const clamp = (n: number, size: number): number => Math.min(Math.max(n, 0), size - 1);
+    return { col: clamp(from.col + dx, map.cols), row: clamp(from.row + dy, map.rows) };
+  }
+
+  /**
+   * A press on the token that was not a drag. Its grab area covers neighbouring squares on a phone,
+   * so when it is already selected a tap on one of those moves there.
+   */
+  function tap(id: string, x: number, y: number): void {
+    const token = serverToken(id);
+    const to = squareAt(x, y);
+    const from = token && position(token);
+    if (selected === id && from && to && (to.col !== from.col || to.row !== from.row)) {
+      selected = null;
+      void move(id, to, 'tap');
+    } else {
+      toggle(id);
+    }
+  }
+
   function addToken(id: string): HTMLButtonElement {
     const element = document.createElement('button');
     element.type = 'button';
@@ -163,7 +185,7 @@ export function createMap(send: Send): MapView {
       if (drag?.pointerId !== e.pointerId) return;
       const { moved, to } = drag;
       endDrag();
-      if (!moved) toggle(id);
+      if (!moved) tap(id, e.clientX, e.clientY);
       else if (to) {
         selected = null;
         void move(id, to, 'drag');
@@ -176,7 +198,7 @@ export function createMap(send: Send): MapView {
       if (e.detail === 0) toggle(id); // Enter or Space
     });
     element.addEventListener('keydown', (e) => {
-      const step = e.shiftKey ? 5 : 1;
+      const size = e.shiftKey ? 5 : 1;
       const delta = {
         ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
       }[e.key];
@@ -184,11 +206,7 @@ export function createMap(send: Send): MapView {
       if (!delta || !view || !token) return;
       e.preventDefault();
       const [dx = 0, dy = 0] = delta;
-      const at = position(token);
-      const clamp = (n: number, size: number): number => Math.min(Math.max(n, 0), size - 1);
-      void move(id, {
-        col: clamp(at.col + dx * step, view.map.cols), row: clamp(at.row + dy * step, view.map.rows),
-      }, 'keys');
+      void move(id, step(position(token), dx * size, dy * size, view.map), 'keys');
     });
 
     stage.append(element);
@@ -198,9 +216,8 @@ export function createMap(send: Send): MapView {
 
   const padButtons = buildPad(el('move-pad'), (dx, dy) => {
     const token = view?.tokens[0];
-    if (!token) return;
-    const at = position(token);
-    void move(token.id, { col: at.col + dx, row: at.row + dy }, 'pad');
+    if (!view || !token) return;
+    void move(token.id, step(position(token), dx, dy, view.map), 'pad');
   }, { repeat: false });
 
   stage.addEventListener('click', (e) => {

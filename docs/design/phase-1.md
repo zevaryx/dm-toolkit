@@ -83,7 +83,9 @@ Validation is handwritten, with one parser per command in a record keyed by `Com
 
 Look up command names with `Object.hasOwn`; unknown names return `null`. Ranges: screen width and height are whole numbers from 200 to 16384; `dpr` is 0.25 to 8; corner coordinates are -16384 to 16384; `second` is a whole number from 0 to 119, stored once per second; `frames` and `videoStalls` are 0 to 1000; `client` is 1 to 64 characters of `[A-Za-z0-9_-]`. Test messages are refused outside the matching test phase.
 
-The server limits messages to 4 KB through the `ws` option `maxPayload`, and to 60 per second per connection. It allows at most 16 table sockets, 4 per address, and 16 signed-in DM sockets, counted separately. DM sockets without a valid cookie are closed at once and use no DM slot.
+The server limits messages to 4 KB through the `ws` option `maxPayload`, and to 60 per second per connection. It allows an address 20 new WebSockets in 10 s and answers more with 429, except for the DM's own computer. Only accepted ones count, so a screen that keeps retrying always gets back in; a normal one makes about 7 in that time. It allows at most 16 table sockets, 4 per address, and 16 signed-in DM sockets, counted separately. DM sockets without a valid cookie are closed at once and use no DM slot.
+
+At most 1000 connections may be open, 50 per address. Neither limit applies to the DM's own computer, so the server checks them itself instead of using `maxConnections`.
 
 No guest input may stop the server. Every WebSocket and raw upgrade socket has an `error` listener. Message and HTTP handlers catch all errors, sync and async, and close that connection or return a plain 500.
 
@@ -105,7 +107,7 @@ export interface Session {
   tableJoined(connId: string): void;
   tableLeft(connId: string): void;
   viewFor(actor: Actor): View;
-  onChange(listener: () => void): void;      // sockets.ts then sends every screen its view
+  onChange(listener: (urgency: 'now' | 'soon') => void): void;   // sockets.ts then sends every screen its view
 }
 
 // views.ts: object literals with named fields only; never spread or copy a state object
@@ -134,7 +136,7 @@ export function createApp(o: AppOptions): Promise<{ port: number; joinCode: stri
 
 `input` comes from the client, so use it for diagnostics and never for permission. Phase 2 lets the table move tokens by changing `COMMAND_ROLES` and `mayMoveToken`.
 
-**Ordering.** On one connection, the view containing a change is always sent before that command's `result`. The DM page shows its own move at once, then drops that override when the `result` arrives. `rev` rises with every change, including fit and test changes, and restarts at 0 with the server. Clients reset it on `welcome` and ignore a lower `rev` within a connection.
+**Ordering.** On one connection, the view containing a change is always sent before that command's `result`. The one exception is `table.status`: views caused by it, or by a screen joining or leaving, are grouped and sent at most once per 50 ms, so that guests cannot flood the other screens. A new screen gets its own first view at once. The DM page shows its own move at once, then drops that override when the `result` arrives. `rev` rises with every change, including fit and test changes, and restarts at 0 with the server. Clients reset it on `welcome` and ignore a lower `rev` within a connection.
 
 ### HTTP
 
@@ -183,7 +185,7 @@ export interface DevicesFile {
 
 Phase 1 uses two small JSON files, `data/state.json` and `data/devices.json`. SQLite would add a schema and migrations for about four values. Phase 2 can import the state file when it brings SQLite in.
 
-Write to a temporary file, then rename, one write at a time. Retry a failed rename briefly, because Windows virus scanners can hold files. Token saves wait 250 ms to group changes. `fit.save` waits for the disk and returns `save-failed` on error, keeping the draft. An unreadable file is renamed with a `.bad` suffix, reported in the terminal, and replaced by defaults.
+Write to a temporary file, then rename, one write at a time. Retry a failed read or rename briefly on `EBUSY`, `EPERM` and `EACCES`, because Windows virus scanners can hold files. Token saves wait 250 ms to group changes. `fit.save` waits for the disk and returns `save-failed` on error, keeping the draft. A file whose content is not valid (or a folder in its place) is renamed with a `.bad` suffix, reported in the terminal, and replaced by defaults. Any other read error stops the start with a clear message, because the saved data may be good.
 
 ## Joining and security
 
@@ -202,7 +204,7 @@ The CSP allows only this server, plus `blob:` images. `/table` also allows scrip
 If **Remember this device** is off, the cookie has no expiry and the credential stays in server memory. Remembered cookies last 400 days, longer than the credential, so the server can tell "expired" from "never joined". To sign out every remembered device, stop the app and delete `data/devices.json`.
 
 **The table role needs no code.** It gets only `TableView` and may send only the commands marked `table`.
-- Any number of tables may watch, but no table command except `table.status` works unless exactly one is connected. Fit and test commands from the DM return `two-tables` or `no-table`, except cancel and stop.
+- Any number of tables may watch, but no table command except `table.status` works unless exactly one is connected. Fit and test commands from the DM return `two-tables` or `no-table`, except cancel, stop and `test.answer`.
 - A new table never pushes out an existing one.
 - Each page load makes a random `client` id. A reconnect with the same id and role (and, for a DM, the same credential) replaces its old socket at once with 4409, so the Pi is not counted twice.
 - Corner commands from the table work only at step 2 of an open fit.
@@ -211,6 +213,7 @@ If **Remember this device** is off, the cookie has no expiry and the credential 
 **Accepted risks**
 - Without HTTPS, someone skilled on the same Wi-Fi can read or alter traffic. A copied remembered cookie gives DM access for up to 180 days, even after a restart, until that device signs out or `data/devices.json` is deleted.
 - Anyone on the Wi-Fi can open `/table`. They see what players already see, but can block fit and load test until they close it, or pose as the display while the Pi is off. Someone using several addresses can fill the table slots and keep the Pi out, but not the DM.
+- Someone using many addresses can use up all connections and keep a DM phone out. The DM's own computer always gets in.
 - A guest can trigger the overall join lock. Remembered devices and the DM's computer still work.
 - YouTube's script runs in the table page. It loads only during a load test with video.
 
@@ -325,7 +328,7 @@ export function summarise(samples: TestSample[], smooth: boolean, withVideo: boo
 export function parseYouTubeId(url: string): string | null;   // 11 characters; youtube.com, youtu.be
 ```
 
-`summarise` ignores seconds 0 to 9. The average is total frames over 110 s and a missing second counts as 0. It passes at average >= 30, lowest >= 24, no stalls and `smooth`. Any `soundOk: false` gives `no-sound`. Losing the table ends the test as `table-disconnected`.
+`summarise` ignores seconds 0 to 9. The average is total frames over 110 s and a missing second counts as 0. It passes at average >= 30, lowest >= 24, no stalls and `smooth`. Any `soundOk: false` gives `no-sound`. Until the DM is asked for the answer, losing the table ends the test as `table-disconnected`, and a second table joining ends it as `second-table`. Once the DM is asked, all samples are in: tables may come and go, and `test.answer` works without one.
 
 Frame counts show how often the page drew, not frames dropped inside the video. The DM's Yes or No answer covers that gap. Prefill the link field with the sample video from YouTube's player documentation.
 

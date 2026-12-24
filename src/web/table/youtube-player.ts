@@ -35,6 +35,21 @@ let loaded = false;
 /** True once YouTube's script has been added to this page. */
 export const scriptLoaded = (): boolean => loaded;
 
+/**
+ * YouTube's script runs with this page's origin, so it must never run where it could use a DM's
+ * sign-in. Anything but a clear "not signed in" counts as unsafe.
+ */
+async function signedOut(): Promise<boolean> {
+  try {
+    const response = await fetch('/api/session', { cache: 'no-store' });
+    const body: unknown = await response.json();
+    return response.ok && typeof body === 'object' && body !== null && 'signedIn' in body
+      && body.signedIn === false;
+  } catch {
+    return false; // reported by the caller as a video that could not load
+  }
+}
+
 /** Puts a player into `container`. Returns a function that removes it. */
 export function createPlayer(container: HTMLElement, videoId: string, on: PlayerEvents): () => void {
   let player: Player | null = null;
@@ -64,9 +79,13 @@ export function createPlayer(container: HTMLElement, videoId: string, on: Player
     });
   };
 
-  if (window.YT) {
-    build();
-  } else {
+  const load = async (): Promise<void> => {
+    const safe = await signedOut();
+    if (removed) return;
+    if (!safe) {
+      on.onFailed();
+      return;
+    }
     loaded = true;
     window.onYouTubeIframeAPIReady = build;
     const script = document.createElement('script');
@@ -75,7 +94,10 @@ export function createPlayer(container: HTMLElement, videoId: string, on: Player
       if (!removed) on.onFailed();
     });
     document.head.append(script);
-  }
+  };
+
+  if (window.YT) build();
+  else void load();
 
   return () => {
     removed = true;

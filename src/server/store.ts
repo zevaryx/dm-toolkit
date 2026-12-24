@@ -28,15 +28,17 @@ export interface Store {
 }
 
 const SAVE_DELAY_MS = 250;
-const RENAME_WAITS_MS = [20, 50, 100, 200, 400];
+const HELD_FILE_WAITS_MS = [20, 50, 100, 200, 400];
 /** Windows reports these while a virus scanner holds the file. */
 const HELD_FILE_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 
 const VERDICTS = ['pass', 'fail', 'not-finished'] as const;
-const REASONS = [
-  'slow-picture', 'video-stalls', 'stutter-reported',
-  'video-not-loaded', 'no-sound', 'table-disconnected', 'stopped',
-] as const satisfies readonly TestReason[];
+/** A record, so that a reason missing here is a compile error and not an unreadable file later. */
+const REASONS: Record<TestReason, true> = {
+  'slow-picture': true, 'video-stalls': true, 'stutter-reported': true,
+  'video-not-loaded': true, 'no-sound': true, 'table-disconnected': true,
+  'second-table': true, 'stopped': true,
+};
 
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -82,6 +84,14 @@ function oneOf<T extends string>(allowed: readonly T[], v: unknown): T {
   if (found === undefined) throw new Error('unexpected value');
   return found;
 }
+function isReason(v: string): v is TestReason {
+  return Object.hasOwn(REASONS, v);
+}
+function reason(v: unknown): TestReason {
+  const s = text(v);
+  if (!isReason(s)) throw new Error('unexpected value');
+  return s;
+}
 function version1(v: unknown): 1 {
   if (v !== 1) throw new Error('unknown version');
   return v;
@@ -113,7 +123,7 @@ function readTest(v: unknown): TestResult {
   const r = fields(v);
   return {
     verdict: oneOf(VERDICTS, r.verdict),
-    reasons: list(r.reasons).map((reason) => oneOf(REASONS, reason)),
+    reasons: list(r.reasons).map(reason),
     withVideo: flag(r.withVideo),
     averageFps: r.averageFps === null ? null : num(r.averageFps),
     lowestFps: r.lowestFps === null ? null : num(r.lowestFps),
@@ -148,18 +158,19 @@ function readDevices(v: unknown): DevicesFile {
   };
 }
 
-// ---- Writing
+// ---- Files
 
-async function renameWithRetry(from: string, to: string): Promise<void> {
-  for (const wait of RENAME_WAITS_MS) {
+/** Tries again for a short time while another program holds the file. */
+async function whileHeld<T>(job: () => Promise<T>): Promise<T> {
+  for (const wait of HELD_FILE_WAITS_MS) {
     try {
-      return await rename(from, to);
+      return await job();
     } catch (error) {
       if (!HELD_FILE_CODES.has(codeOf(error) ?? '')) throw error;
       await sleep(wait);
     }
   }
-  await rename(from, to);
+  return job();
 }
 
 /** Replaces the file in one step, so a crash leaves either the old or the new content. */
@@ -174,7 +185,7 @@ async function replaceFile(path: string, content: string): Promise<void> {
     } finally {
       await file.close();
     }
-    await renameWithRetry(temporary, path);
+    await whileHeld(() => rename(temporary, path));
   } catch (error) {
     // Best effort: the write error is the one worth reporting.
     await rm(temporary, { force: true }).catch(() => undefined);
@@ -209,15 +220,31 @@ export async function openStore(dataDir: string, log: (line: string) => void): P
     }
   }
 
+  async function putAside(path: string, error: unknown): Promise<null> {
+    const bad = `${path}.bad`;
+    await whileHeld(() => rename(path, bad));
+    log(`Could not read ${path}: ${messageOf(error)}. It is now ${bad}, and the app starts without it.`);
+    return null;
+  }
+
   async function load<T>(path: string, read: (v: unknown) => T): Promise<T | null> {
+    let content: string;
     try {
-      return read(JSON.parse(await readFile(path, 'utf8')));
+      content = await whileHeld(() => readFile(path, 'utf8'));
     } catch (error) {
       if (codeOf(error) === 'ENOENT') return null;
-      const bad = `${path}.bad`;
-      await renameWithRetry(path, bad);
-      log(`Could not read ${path}: ${messageOf(error)}. It is now ${bad}, and the app starts without it.`);
-      return null;
+      if (codeOf(error) === 'EISDIR') return putAside(path, error); // a folder holds no saved data
+      // The data may be good, so starting without it, and later saving over it, would lose it.
+      throw new Error(
+        `Cannot read ${path}: ${messageOf(error)}. The file was not changed. ` +
+        'Close any program that is using it, check that you are allowed to read it, then start the app again.',
+        { cause: error },
+      );
+    }
+    try {
+      return read(JSON.parse(content));
+    } catch (error) {
+      return putAside(path, error);
     }
   }
 

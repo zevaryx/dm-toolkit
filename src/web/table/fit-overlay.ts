@@ -28,8 +28,11 @@ const words = (x: number, y: number, text: string, size: number, fill = '#fff'):
 
 function outline(draft: FitDraft): SVGElement[] {
   const { widthIn: w, heightIn: h, selected } = draft;
+  // The edges stop short of the corners, so no light falls through a crosshair onto its pen mark.
+  const gap = 0.5;
   const parts: SVGElement[] = [
-    shape('rect', { x: 0, y: 0, width: w * K, height: h * K, fill: 'none', stroke: '#fff', 'stroke-width': 4 }),
+    line(gap, 0, w - gap, 0, '#fff', 4), line(w, gap, w, h - gap, '#fff', 4),
+    line(w - gap, h, gap, h, '#fff', 4), line(0, h - gap, 0, gap, '#fff', 4),
   ];
   const corners = [[0, 0, 1, 1], [w, 0, -1, 1], [w, h, -1, -1], [0, h, 1, -1]] as const;
   corners.forEach(([x, y, inX, inY], i) => {

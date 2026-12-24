@@ -1,5 +1,6 @@
 /** Addresses: ours to print, and who is calling. */
 import { isIPv4 } from 'node:net';
+import type { Socket } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
 import type { NetworkInterfaceInfo } from 'node:os';
 
@@ -49,6 +50,34 @@ export function callerOf(socket: { remoteAddress?: string; localAddress?: string
   const own = (isIPv4(address) && address.startsWith('127.')) ||
     (socket.localAddress !== undefined && address === plainAddress(socket.localAddress));
   return { address, own };
+}
+
+export interface ConnectionLimit {
+  /** Keeps count of a new connection, or destroys it if there are too many. */
+  admit(socket: Socket): void;
+  destroyAll(): void;
+}
+
+/**
+ * Limits open connections, so that guests cannot use them all up. The DM's own computer always
+ * gets in, which server.maxConnections could not promise.
+ */
+export function createConnectionLimit(max: number, maxPerAddress: number): ConnectionLimit {
+  const open = new Map<Socket, string>();
+  return {
+    admit(socket) {
+      const caller = callerOf(socket);
+      if (!caller) return void socket.destroy();
+      const { address, own } = caller;
+      const fromSame = [...open.values()].filter((a) => a === address).length;
+      if (!own && (open.size >= max || fromSame >= maxPerAddress)) return void socket.destroy();
+      open.set(socket, address);
+      socket.on('close', () => open.delete(socket));
+    },
+    destroyAll() {
+      for (const socket of open.keys()) socket.destroy();
+    },
+  };
 }
 
 /** Names a request's Host may use: localhost, any IPv4 address, or this computer's own name. */

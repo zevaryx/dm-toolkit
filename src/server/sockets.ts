@@ -21,6 +21,14 @@ const MAX_DMS = 16;
 const MAX_UNSENT_BYTES = 256 * 1024;
 /** How long a client may take to answer a close. */
 const CLOSE_TIMEOUT_MS = 2000;
+/**
+ * New WebSockets from one address. One screen that keeps retrying makes about 7 in this time
+ * (waits of 250 ms, 500 ms, 1 s, 2 s, then 3 s, each up to 20% shorter).
+ */
+const MAX_UPGRADES = 20;
+const UPGRADE_WINDOW_MS = 10_000;
+/** Changes that guests can cause at will are sent at most once in this time. */
+const GROUP_MS = 50;
 const MAX_CONNECT_LINES_PER_MINUTE = 30;
 const GOING_AWAY = 1001;
 const INTERNAL_ERROR = 1011;
@@ -65,6 +73,9 @@ export function createSockets(o: SocketsOptions): Sockets {
     closeTimeout: CLOSE_TIMEOUT_MS,
   };
   const wss = new WebSocketServer(wsOptions);
+  /** When each address opened its latest WebSockets. */
+  const upgradesAt = new Map<string, number[]>();
+  let pendingBroadcast: NodeJS.Timeout | null = null;
   let nextId = 1;
   let linesSince = 0;
   let lines = 0;
@@ -103,10 +114,37 @@ export function createSockets(o: SocketsOptions): Sockets {
     else conn.ws.send(JSON.stringify(message));
   }
 
+  function sendView(conn: Conn): void {
+    send(conn, { t: 'view', view: session.viewFor(actorOf(conn)) });
+  }
+
   function broadcast(): void {
+    if (pendingBroadcast) clearTimeout(pendingBroadcast);
+    pendingBroadcast = null; // these views already contain whatever was waiting
     for (const conn of [...conns]) {
-      if (!conn.gone) send(conn, { t: 'view', view: session.viewFor(actorOf(conn)) });
+      if (!conn.gone) sendView(conn);
     }
+  }
+
+  function broadcastSoon(): void {
+    pendingBroadcast ??= setTimeout(broadcast, GROUP_MS);
+  }
+
+  /**
+   * Counts a new WebSocket. False if this address has opened too many. Refused tries are not
+   * counted, so a screen that keeps retrying always gets back in.
+   */
+  function countUpgrade(address: string): boolean {
+    const now = performance.now();
+    for (const [key, times] of upgradesAt) {
+      const recent = times.filter((at) => now - at < UPGRADE_WINDOW_MS);
+      if (recent.length > 0) upgradesAt.set(key, recent);
+      else upgradesAt.delete(key);
+    }
+    const times = upgradesAt.get(address) ?? [];
+    if (times.length >= MAX_UPGRADES) return false;
+    upgradesAt.set(address, [...times, now]);
+    return true;
   }
 
   const actorOf = (conn: Conn): { kind: 'screen'; role: Role; connId: string } =>
@@ -175,6 +213,8 @@ export function createSockets(o: SocketsOptions): Sockets {
     const role = parseRole(params.get('role'));
     const clientId = params.get('client');
     if (!role || !isClientId(clientId)) return refuse(socket, '400 Bad Request');
+    // After the guard, so a hostile website cannot use up a phone's allowance.
+    if (!caller.own && !countUpgrade(caller.address)) return refuse(socket, '429 Too Many Requests');
 
     const device = auth.check(req.headers.cookie, secure);
     const deviceId = 'id' in device ? device.id : null;
@@ -209,14 +249,14 @@ export function createSockets(o: SocketsOptions): Sockets {
       conns.add(conn);
       listen(conn);
       send(conn, { t: 'welcome', role, build: o.build });
-      // Joining is a change, so this also sends the new screen its first view.
       if (role === 'dm') session.dmJoined(conn.id);
       else session.tableJoined(conn.id, () => deviceId !== null && auth.isActive(deviceId));
+      sendView(conn); // the other screens hear of it a moment later
       if (!old) logConnected(role);
     });
   }
 
-  session.onChange(broadcast);
+  session.onChange((urgency) => (urgency === 'now' ? broadcast() : broadcastSoon()));
   const heartbeat = setInterval(beat, TIMING.beatMs);
 
   return {
@@ -236,6 +276,7 @@ export function createSockets(o: SocketsOptions): Sockets {
     },
     close() {
       clearInterval(heartbeat);
+      if (pendingBroadcast) clearTimeout(pendingBroadcast);
       for (const conn of conns) {
         conn.gone = true; // the session is closing too and must not record these as losses
         conn.ws.close(GOING_AWAY);

@@ -138,7 +138,7 @@ test('nothing is queued or resent', async () => {
   assert.deepEqual(t.latest().sent, []);
 });
 
-test('retry waits grow, then stay at 3 s, and reset after welcome', () => {
+test('retry waits grow, then stay at 3 s', () => {
   const t = setup();
   for (const wait of [250, 500, 1000, 2000, 3000, 3000]) {
     const count = t.sockets.length;
@@ -149,11 +149,26 @@ test('retry waits grow, then stay at 3 s, and reset after welcome', () => {
     assert.equal(t.sockets.length, count + 1, `late at ${wait}`);
   }
   assert.equal(t.states().filter((s) => s === 'lost').length, 1);
-  t.welcome();
-  t.latest().close(1006);
-  const count = t.sockets.length;
-  t.tick(250);
-  assert.equal(t.sockets.length, count + 1);
+});
+
+test('the waits start again only after a connection has lasted 5 s', () => {
+  for (const [lasted, wait] of [[0, 1000], [4999, 1000], [5000, 250]] as const) {
+    const t = setup();
+    t.latest().close(1006);
+    t.tick(250);
+    t.latest().close(1006);
+    t.tick(500);
+    t.welcome();
+    t.tick(Math.min(lasted, 3000));
+    t.say({ t: 'beat' });
+    t.tick(lasted - Math.min(lasted, 3000));
+    t.latest().close(1006);
+    const count = t.sockets.length;
+    t.tick(wait - 1);
+    assert.equal(t.sockets.length, count, `early after ${lasted}`);
+    t.tick(1);
+    assert.equal(t.sockets.length, count + 1, `late after ${lasted}`);
+  }
 });
 
 test('retry waits vary by up to 20%', () => {

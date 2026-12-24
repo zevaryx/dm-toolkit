@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import type { AddressInfo, Socket } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,7 @@ import type { MapInfo } from '../shared/protocol.ts';
 import { createAuth, newJoinCode } from './auth.ts';
 import { createHttp, staticFile } from './http.ts';
 import type { StaticFile } from './http.ts';
-import { callerOf, lanAddresses } from './network.ts';
+import { createConnectionLimit, lanAddresses } from './network.ts';
 import { createSession, isOnMap, toStateFile } from './session.ts';
 import type { ServerToken, SessionState } from './session.ts';
 import { createSockets } from './sockets.ts';
@@ -21,7 +21,7 @@ import type { StateFile } from './store.ts';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ANY_ADDRESS = '0.0.0.0';
 const RECEIVE_TIMEOUT_MS = 10_000;
-/** Open connections from one address, so a guest cannot use them all up. */
+/** Open connections. Neither limit applies to the DM's own computer. */
 const MAX_CONNECTIONS_PER_ADDRESS = 50;
 const MAX_CONNECTIONS = 1000;
 const CLOSE_WAIT_MS = 500;
@@ -123,17 +123,7 @@ export async function createApp(o: AppOptions): Promise<App> {
     saveNow: store.saveStateNow,
   });
 
-  const openSockets = new Set<Socket>();
-  function onConnection(socket: Socket): void {
-    const caller = callerOf(socket);
-    const fromSame = [...openSockets].filter((s) => s.remoteAddress === socket.remoteAddress).length;
-    if (!caller || (!caller.own && fromSame >= MAX_CONNECTIONS_PER_ADDRESS)) {
-      socket.destroy();
-      return;
-    }
-    openSockets.add(socket);
-    socket.on('close', () => openSockets.delete(socket));
-  }
+  const connections = createConnectionLimit(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
 
   function createServers(): Server[] {
     const options = {
@@ -160,8 +150,7 @@ export async function createApp(o: AppOptions): Promise<App> {
   });
   servers.forEach((server, i) => {
     const secure = i === 1;
-    server.maxConnections = MAX_CONNECTIONS;
-    server.on('connection', onConnection);
+    server.on('connection', connections.admit);
     server.on('request', (req: IncomingMessage, res: ServerResponse) => http.handle(req, res, secure));
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) =>
       sockets.upgrade(req, socket, head, secure));
@@ -174,9 +163,7 @@ export async function createApp(o: AppOptions): Promise<App> {
       new Promise<void>((resolve) => {
         server.close(() => resolve());
       }));
-    const impatient = setTimeout(() => {
-      for (const socket of openSockets) socket.destroy();
-    }, CLOSE_WAIT_MS);
+    const impatient = setTimeout(connections.destroyAll, CLOSE_WAIT_MS);
     await Promise.all(closed);
     clearTimeout(impatient);
     await store.flush();

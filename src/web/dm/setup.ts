@@ -18,6 +18,7 @@ function reasonText(reason: TestReason, result: TestResult): string {
     'video-not-loaded': 'video could not load (is there internet?)',
     'no-sound': 'sound did not play',
     'table-disconnected': 'table disconnected',
+    'second-table': 'a second table display connected',
     stopped: 'you stopped it',
   };
   return texts[reason];
@@ -93,8 +94,13 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
     setText(el('test-error'), texts[result.error] ?? 'Not sent. Try again.');
   });
   button('test-stop').addEventListener('click', () => void send({ name: 'test.stop' }));
-  button('test-yes').addEventListener('click', () => void send({ name: 'test.answer', smooth: true }));
-  button('test-no').addEventListener('click', () => void send({ name: 'test.answer', smooth: false }));
+  async function answer(smooth: boolean): Promise<void> {
+    setText(el('answer-error'), '');
+    const result = await send({ name: 'test.answer', smooth });
+    if (!result.ok) setText(el('answer-error'), 'Not sent. Try again.');
+  }
+  button('test-yes').addEventListener('click', () => void answer(true));
+  button('test-no').addEventListener('click', () => void answer(false));
 
   const tick = (): void => {
     setText(el('test-time'), phase === 'running' ? `Load test ${clock(endsAt - Date.now())} left` : 'Starting the test…');
@@ -139,6 +145,8 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
       usable = live && soundProblem === '';
       button('test-start').disabled = !usable;
 
+      // Read before hiding: a focused button that disappears leaves the keyboard nowhere.
+      const hadFocus = ['test-run', 'test-ask'].some((id) => el(id).contains(document.activeElement));
       el('test-form').hidden = testing;
       el('test-run').hidden = !testing || activity.phase === 'asking';
       el('test-ask').hidden = !testing || activity.phase !== 'asking';
@@ -154,10 +162,18 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
         setText(el('test-question'), withVideo
           ? 'Did the video and sound play smoothly?' : 'Did the picture and sound play smoothly?');
         for (const id of ['test-stop', 'test-yes', 'test-no']) button(id).disabled = !live;
-        if (before === null) onTestShown();
-        if (before !== phase && phase === 'asking') announce(el('test-question').textContent ?? '');
+        if (before !== phase && phase === 'asking') {
+          setText(el('answer-error'), '');
+          announce(el('test-question').textContent ?? '');
+        }
       }
       showResult(testing ? null : view.lastTest);
+      // Last, so that what is scrolled to is already in place.
+      const started = before === null && phase !== null;
+      const asked = before !== 'asking' && phase === 'asking';
+      const answered = before === 'asking' && phase === null;
+      if (started || asked || answered) onTestShown();
+      else if (hadFocus && before !== phase) el('test-heading').focus({ preventScroll: true });
       const finished = view.lastTest?.finishedAt ?? null;
       if (lastFinished !== undefined && finished !== lastFinished && view.lastTest) {
         announce(verdictText(view.lastTest));

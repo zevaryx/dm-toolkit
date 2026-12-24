@@ -451,15 +451,44 @@ test('losing the table ends the test, and its old timer does nothing', async () 
 test('a second table ends a running test but not the question after it', async () => {
   const running = await runningTest();
   running.session.tableJoined('t2');
-  assert.deepEqual(running.state.lastTest?.reasons, ['stopped']);
+  assert.deepEqual(running.state.lastTest?.reasons, ['second-table']);
+  assert.equal(running.dmView().activity.kind, 'play');
 
   const asking = await runningTest();
   mock.timers.tick(120_000);
   mock.timers.tick(3_000);
   asking.session.tableJoined('t2');
-  await fails(asking.dm({ name: 'test.answer', smooth: true }), 'two-tables');
-  asking.session.tableLeft('t2');
+  assert.equal(asking.state.lastTest, null);
   await ok(asking.dm({ name: 'test.answer', smooth: true }));
+  assert.equal(asking.dmView().lastTest?.verdict, 'fail'); // no samples were sent
+});
+
+test('losing the table during the question keeps the finished test', async () => {
+  const r = await runningTest();
+  for (let s = 0; s < 120; s += 1) await ok(r.table(sample(s, 58)));
+  mock.timers.tick(120_000);
+  r.session.tableLeft('t1');
+  assert.equal(r.state.lastTest, null);
+  const { activity } = r.dmView();
+  assert.ok(activity.kind === 'test' && activity.phase === 'asking');
+  await ok(r.dm({ name: 'test.answer', smooth: true })); // with no table at all
+  assert.deepEqual([r.dmView().lastTest?.verdict, r.dmView().lastTest?.averageFps], ['pass', 58]);
+  await fails(r.dm({ name: 'test.answer', smooth: true }), 'wrong-step');
+});
+
+test('only what guests can cause at will may wait before it is sent', async () => {
+  const r = await withTable();
+  const heard: string[] = [];
+  r.session.onChange((urgency) => heard.push(urgency));
+  r.session.tableJoined('t2');
+  r.session.tableLeft('t2');
+  await ok(r.table({ name: 'table.status', status: { ...FULL_HD, audioReady: false } }));
+  r.session.dmJoined('d2');
+  r.session.dmLeft('d2');
+  assert.deepEqual(heard.splice(0), ['soon', 'soon', 'soon', 'soon', 'soon']);
+  await ok(r.dm({ name: 'token.move', tokenId: 'a', to: { col: 2, row: 2 }, input: 'drag' }));
+  await ok(r.dm({ name: 'fit.open' }));
+  assert.deepEqual(heard, ['now', 'now']);
 });
 
 test('stop works at any time, and closing clears the timer', async () => {

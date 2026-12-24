@@ -1,6 +1,7 @@
 /** Table display: connection, sound unlock, the warped board and the fit overlay's controls. */
 import {
-  BOARD_PX_PER_IN, checkFit, defaultCorners, homography, mapOrigin, project, toCss,
+  BOARD_PX_PER_IN, checkFit, DEFAULT_HEIGHT_IN, DEFAULT_WIDTH_IN, defaultCorners, homography, mapOrigin,
+  project, sameScreen, toCss, withCorner,
 } from '../../shared/fit.ts';
 import type { Mat3 } from '../../shared/fit.ts';
 import type {
@@ -12,8 +13,11 @@ import { byId, el, setText } from './dom.ts';
 import { drawFit } from './fit-overlay.ts';
 import { createLoadTest } from './load-test.ts';
 
-const DEFAULT_WIDTH_IN = 44;
-const DEFAULT_HEIGHT_IN = 24;
+/** The server refuses a status with a screen side outside these (src/shared/parse.ts). */
+const MIN_SCREEN_PX = 200;
+const MAX_SCREEN_PX = 16384;
+/** The most one fit.nudge may move a corner each way. */
+const MAX_NUDGE_PX = 20;
 const LOST_AFTER_MS = 3000;
 const MAP_RETRY_MS = 3000;
 const IDLE_MS = 3000;
@@ -57,12 +61,6 @@ const cornerIndex = (n: number): CornerIndex | null =>
 const draftOf = (v: TableView | null): FitDraft | null =>
   v?.activity.kind === 'fit' ? v.activity.draft : null;
 
-function withCorner(corners: Corners, index: CornerIndex, at: Point): Corners {
-  const next: Corners = [...corners];
-  next[index] = at;
-  return next;
-}
-
 /** What the board is warped by: the draft while fitting, else the saved fit, else the default. */
 function geometry(): { corners: Corners; widthIn: number; heightIn: number; h: Mat3 } {
   const screen = screenSize();
@@ -74,7 +72,7 @@ function geometry(): { corners: Corners; widthIn: number; heightIn: number; h: M
   if (draft) {
     ({ widthIn, heightIn } = draft);
     corners = carry ? withCorner(draft.corners, carry.corner, carry.at) : draft.corners;
-  } else if (saved && Math.abs(saved.screen.w - screen.w) <= 1 && Math.abs(saved.screen.h - screen.h) <= 1) {
+  } else if (saved && sameScreen(saved.screen, screen)) {
     ({ corners, widthIn, heightIn } = saved);
   } else {
     corners = defaultCorners(screen, widthIn, heightIn);
@@ -185,7 +183,10 @@ function drawLost(): void {
 
 function sendStatus(): void {
   if (status !== 'connected') return;
-  const next: TableStatus = { screen: screenSize(), audioReady, map: mapState };
+  const screen = screenSize();
+  // A window squashed this small (or an enormous wall of screens) cannot be described to the server.
+  if ([screen.w, screen.h].some((n) => n < MIN_SCREEN_PX || n > MAX_SCREEN_PX)) return;
+  const next: TableStatus = { screen, audioReady, map: mapState };
   const text = JSON.stringify(next);
   if (text === sentStatus) return;
   sentStatus = text;
@@ -326,6 +327,47 @@ const cornerStep = (): FitDraft | null => {
   return draft?.step === 2 ? draft : null;
 };
 
+/** Selections and nudges not yet sent, in order. A step of 0, 0 only selects. */
+let queued: { corner: CornerIndex; dx: number; dy: number }[] = [];
+let nudging = false;
+
+/** One nudge at a time, so a held key never outruns the connection. */
+async function sendQueued(): Promise<void> {
+  if (nudging) return;
+  nudging = true;
+  for (let head = queued[0]; head && cornerStep(); head = queued[0]) {
+    const { corner } = head;
+    const clamp = (n: number): number => Math.min(Math.max(n, -MAX_NUDGE_PX), MAX_NUDGE_PX);
+    const dx = clamp(head.dx);
+    const dy = clamp(head.dy);
+    head.dx -= dx;
+    head.dy -= dy;
+    if (head.dx === 0 && head.dy === 0) queued.shift();
+    if (dx === 0 && dy === 0) {
+      send({ name: 'fit.select', corner });
+      continue;
+    }
+    const result = await connection.request({ name: 'fit.nudge', corner, dx, dy });
+    if (result.ok) continue;
+    if (result.error === 'lost') break;
+    showError(result.error);
+  }
+  queued = [];
+  nudging = false;
+}
+
+/** Moves made while one is on its way are added together. */
+function queueCorner(corner: CornerIndex, dx = 0, dy = 0): void {
+  const last = queued.at(-1);
+  if (last?.corner === corner) {
+    last.dx += dx;
+    last.dy += dy;
+  } else {
+    queued.push({ corner, dx, dy });
+  }
+  void sendQueued();
+}
+
 document.addEventListener('click', (e) => {
   const draft = cornerStep();
   if (!draft || e.detail === 0) return;
@@ -351,7 +393,7 @@ document.addEventListener('click', (e) => {
     corner, at: near.p, dropped: false,
     grab: { x: near.p.x - e.clientX * dpr, y: near.p.y - e.clientY * dpr },
   };
-  send({ name: 'fit.select', corner });
+  queueCorner(corner);
 });
 
 document.addEventListener('pointermove', (e) => {
@@ -382,7 +424,7 @@ document.addEventListener('keydown', (e) => {
   if (corner !== null) {
     // Remembered at once, so an arrow pressed before the next view moves this corner.
     draft.selected = corner;
-    send({ name: 'fit.select', corner });
+    queueCorner(corner);
     return;
   }
   const delta = {
@@ -392,7 +434,8 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   const step = e.shiftKey ? 20 : 1;
   const [dx = 0, dy = 0] = delta;
-  send({ name: 'fit.nudge', corner: draft.selected, dx: dx * step, dy: dy * step });
+  // A selection still waiting to be sent is newer than the view.
+  queueCorner(queued.at(-1)?.corner ?? draft.selected, dx * step, dy * step);
 });
 
 render();
