@@ -1,0 +1,228 @@
+/** Tokens and their labels. Sizes are in board pixels; `unit` is the side of one square. */
+import type { Condition, Point, TableToken } from '../../shared/protocol.ts';
+import { sizeInSquares } from '../../shared/squares.ts';
+import type { Art } from './art.ts';
+import { shape } from './dom.ts';
+
+/** Below this the number would cover the whole token. The label still has it. */
+const MIN_NUMBERED_PX = 28;
+const FRONT_MS = 5000;
+const SHOWN_CONDITIONS = 2;
+/** The part of a cut-corner square's side that each cut takes. */
+const CUT = 0.24;
+/** Monster pictures are drawn larger, so that their round frame falls outside the cut corners. */
+const MONSTER_ZOOM = 1.18;
+/** How far the numbers stick out of the token's squares, to cover less of the picture. */
+const NUMBER_OUT_PX = 3;
+const LABEL_PX = 17;
+const MAX_LABEL_PX = 26;
+/** On smaller squares the condition words would cover the map. The dashed ring stays. */
+const MIN_WORDS_PX = 20;
+
+export interface TokenLayer {
+  /** `heldId` is drawn with the ring of a token that was picked up. */
+  draw(tokens: readonly TableToken[], unit: number, heldId: string | null): void;
+  /** The token drawn on top at this point of the map, or a near miss by up to `slack` squares. */
+  at(p: Point, slack: number): TableToken | null;
+  /** Brings the label and all conditions to the front for a while. */
+  bringToFront(id: string): void;
+}
+
+interface Drawn { body: SVGSVGElement; labels: HTMLElement; look: string; words: string }
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+const conditionNames = (list: readonly Condition[]): string[] => list.map(capital);
+
+function accessibleName({ label, kind, conditions }: TableToken): string {
+  return [...(label ? [label, kind] : [capital(kind)]), ...conditionNames(conditions)].join(', ');
+}
+
+/** Larger tokens lie below smaller ones, and monsters below players, who need to be picked up. */
+function layerOf(token: TableToken): number {
+  return (4 - sizeInSquares(token.size)) * 2 + (token.kind === 'player' ? 1 : 0);
+}
+
+/** A circle, or a square with cut corners, reaching `r` from the middle. */
+function outlinePath(token: TableToken, c: number, r: number): string {
+  if (token.kind === 'player') {
+    return `M${c - r} ${c}a${r} ${r} 0 1 1 ${2 * r} 0a${r} ${r} 0 1 1 ${-2 * r} 0Z`;
+  }
+  const cut = r * 2 * CUT;
+  const [from, to] = [c - r, c + r];
+  return `M${from + cut} ${from}H${to - cut}L${to} ${from + cut}V${to - cut}L${to - cut} ${to}`
+    + `H${from + cut}L${from} ${to - cut}V${from + cut}Z`;
+}
+
+function numberTag(text: string, side: number): SVGElement[] {
+  const size = Math.max(14, Math.min(side * 0.2, 28));
+  const height = size * 1.05;
+  const width = Math.max(height, size * (0.62 * text.length + 0.35));
+  const end = side + NUMBER_OUT_PX;
+  const mark = (): SVGElement[] => {
+    const parts: SVGElement[] = [
+      shape('rect', { x: end - width, y: end - height, width, height, rx: size * 0.2, fill: '#000' }),
+      shape('text', {
+        x: end - width / 2, y: end - height * 0.17, fill: '#fff', 'font-size': size,
+        'text-anchor': 'middle', class: 'number',
+      }, text),
+    ];
+    if (/[69]/.test(text)) {
+      parts.push(shape('rect', {
+        x: end - width + size * 0.2, y: end - size * 0.13, width: width - size * 0.4, height: size * 0.09, fill: '#fff',
+      }));
+    }
+    return parts;
+  };
+  const turned = shape('g', { transform: `rotate(180 ${side / 2} ${side / 2})` }, mark());
+  return [shape('g', {}, mark()), turned];
+}
+
+function drawBody(token: TableToken, unit: number, held: boolean, art: string | null): SVGElement[] {
+  const side = sizeInSquares(token.size) * unit;
+  const c = side / 2;
+  const r = (token.size === 'tiny' ? unit / 4 : side / 2) * 0.93;
+  const edge = Math.min(Math.max(r * 0.09, 0.8), 3);
+  const border = Math.min(Math.max(r * 0.13, 1), 5);
+  const path = (reach: number, attributes: Record<string, string | number>): SVGElement =>
+    shape('path', { d: outlinePath(token, c, reach), fill: 'none', ...attributes });
+  const parts: SVGElement[] = [];
+  if (held) {
+    parts.push(path(r + 4, { stroke: '#000', 'stroke-width': 13 }), path(r + 4, { stroke: '#ffd400', 'stroke-width': 7 }));
+  }
+  parts.push(path(r, { fill: '#000' }));
+  parts.push(path(r - edge, { fill: token.kind === 'player' ? '#fff' : '#e23b3b' }));
+  const inner = r - edge - border;
+  parts.push(path(inner, { fill: '#555' }));
+  if (art !== null) {
+    const reach = inner * (token.kind === 'monster' ? MONSTER_ZOOM : 1);
+    const picture = shape('image', { href: art, x: c - reach, y: c - reach, width: reach * 2, height: reach * 2 });
+    // Measured from the picture's own corner.
+    picture.style.clipPath = `path("${outlinePath(token, reach, inner)}")`;
+    parts.push(picture);
+  }
+  if (token.conditions.length > 0 && !held) {
+    const dash = Math.min(Math.max(r * 0.35, 2.5), 9);
+    const wide = Math.min(Math.max(r * 0.2, 2), 5);
+    const at = r - edge / 2;
+    parts.push(path(at, { stroke: '#000', 'stroke-width': wide + 2 }));
+    parts.push(path(at, { stroke: '#ffd400', 'stroke-width': wide, 'stroke-dasharray': `${dash} ${dash * 0.7}` }));
+  }
+  const number = /\d+$/.exec(token.label)?.[0];
+  if (number !== undefined && side >= MIN_NUMBERED_PX) parts.push(...numberTag(number, side));
+  return parts;
+}
+
+/** The label twice, facing both long sides of the table. */
+function fillLabels(host: HTMLElement, token: TableToken, isFront: boolean, hasRoom: boolean): void {
+  const names = conditionNames(token.conditions);
+  const more = names.length - SHOWN_CONDITIONS;
+  const listed = isFront || more <= 0 ? names.join(', ') : `${names.slice(0, SHOWN_CONDITIONS).join(', ')} +${more}`;
+  const lines = [['name', token.label], ['conditions', isFront || hasRoom ? listed : '']] as const;
+  host.replaceChildren(...['label', 'label turned'].flatMap((className) => {
+    const label = document.createElement('div');
+    label.className = className;
+    for (const [part, text] of lines) {
+      if (!text) continue;
+      const line = document.createElement('span');
+      line.className = part;
+      line.textContent = text;
+      label.append(line);
+    }
+    return label.childElementCount > 0 ? [label] : [];
+  }));
+}
+
+export function createTokenLayer(host: HTMLElement, art: Art): TokenLayer {
+  const drawn = new Map<string, Drawn>();
+  let latest: { tokens: readonly TableToken[]; unit: number; heldId: string | null } | null = null;
+  let frontId: string | null = null;
+  let frontTimer = 0;
+
+  function make(): Drawn {
+    const body = shape('svg', { class: 'token', role: 'img' });
+    const labels = document.createElement('div');
+    labels.className = 'labels';
+    labels.setAttribute('aria-hidden', 'true');
+    host.append(labels, body);
+    return { body, labels, look: '', words: '' };
+  }
+
+  function drawOne(token: TableToken, unit: number, held: boolean): void {
+    const element = drawn.get(token.id) ?? make();
+    drawn.set(token.id, element);
+    const { body, labels } = element;
+    const side = sizeInSquares(token.size) * unit;
+    const isFront = token.id === frontId;
+    const picture = art.url(token.art);
+    const place = `translate(${token.col * unit}px, ${token.row * unit}px)`;
+    for (const { style } of [body, labels]) {
+      style.transform = place;
+      style.width = style.height = `${side}px`;
+    }
+    body.dataset['col'] = String(token.col);
+    body.dataset['row'] = String(token.row);
+    body.dataset['label'] = token.label;
+    body.classList.toggle('player', token.kind === 'player');
+    body.classList.toggle('held', held);
+    body.style.zIndex = held ? '' : String(2 + layerOf(token));
+    labels.classList.toggle('front', isFront);
+    labels.classList.toggle('apart', held);
+
+    const look = JSON.stringify([token.kind, token.size, token.label, token.conditions.length > 0, unit, held, picture]);
+    if (look !== element.look) {
+      element.look = look;
+      body.replaceChildren(...drawBody(token, unit, held, picture));
+    }
+    const hasRoom = unit >= MIN_WORDS_PX;
+    const words = JSON.stringify([token.label, token.conditions, isFront, hasRoom]);
+    if (words !== element.words) {
+      element.words = words;
+      body.setAttribute('aria-label', accessibleName(token));
+      fillLabels(labels, token, isFront, hasRoom);
+    }
+  }
+
+  function draw(tokens: readonly TableToken[], unit: number, heldId: string | null): void {
+    latest = { tokens, unit, heldId };
+    host.style.fontSize = `${Math.min(Math.max(LABEL_PX, unit * 0.32), MAX_LABEL_PX)}px`;
+    const ids = new Set(tokens.map(({ id }) => id));
+    for (const [id, { body, labels }] of drawn) {
+      if (ids.has(id)) continue;
+      body.remove();
+      labels.remove();
+      drawn.delete(id);
+    }
+    for (const token of tokens) drawOne(token, unit, token.id === heldId);
+  }
+
+  function redraw(): void {
+    if (latest) draw(latest.tokens, latest.unit, latest.heldId);
+  }
+
+  return {
+    draw,
+    at(p, slack) {
+      const away = (token: TableToken): number => {
+        const side = sizeInSquares(token.size);
+        return Math.hypot(
+          Math.max(token.col - p.x, 0, p.x - token.col - side), Math.max(token.row - p.y, 0, p.y - token.row - side));
+      };
+      // Later elements lie on top of earlier ones in the same layer.
+      const order = [...drawn.keys()];
+      const [first] = (latest?.tokens ?? []).map((token) => ({ token, away: away(token) }))
+        .filter((found) => found.away <= slack)
+        .sort((a, b) => a.away - b.away || layerOf(b.token) - layerOf(a.token)
+          || order.indexOf(b.token.id) - order.indexOf(a.token.id));
+      return first?.token ?? null;
+    },
+    bringToFront(id) {
+      frontId = id;
+      window.clearTimeout(frontTimer);
+      frontTimer = window.setTimeout(() => {
+        frontId = null;
+        redraw();
+      }, FRONT_MS);
+      redraw();
+    },
+  };
+}

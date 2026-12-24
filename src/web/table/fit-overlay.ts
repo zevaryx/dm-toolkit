@@ -2,19 +2,12 @@
 import { BOARD_PX_PER_IN as K, invert, project } from '../../shared/fit.ts';
 import type { Mat3 } from '../../shared/fit.ts';
 import type { FitDraft, Point } from '../../shared/protocol.ts';
+import { shape } from './dom.ts';
 
-const SVG = 'http://www.w3.org/2000/svg';
 const RULER_IN = 10;
 /** Keeps a strongly skewed fit from asking for an enormous drawing, in inches. */
 const MIN_EXTENT = -60;
 const MAX_EXTENT = 160;
-
-function shape(tag: string, attributes: Record<string, string | number>, text?: string): SVGElement {
-  const element = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value));
-  if (text !== undefined) element.textContent = text;
-  return element;
-}
 
 const line = (x1: number, y1: number, x2: number, y2: number, stroke: string, width: number): SVGElement =>
   shape('line', { x1: x1 * K, y1: y1 * K, x2: x2 * K, y2: y2 * K, stroke, 'stroke-width': width });

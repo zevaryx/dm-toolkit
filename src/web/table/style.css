@@ -1,22 +1,44 @@
-/* Runs on a Raspberry Pi 4: no filters, blurs, shadows or animation. */
+/* Runs on a Raspberry Pi 4: no filters, blurs or soft shadows. */
 [hidden] { display: none !important; }
-html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; color: #fff; }
-body { font: 64px/1.2 system-ui, sans-serif; user-select: none; }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; touch-action: none; overscroll-behavior: none; background: #000; color: #fff; }
+body { font: 64px/1.2 system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
 body.idle, body.idle * { cursor: none; }
 p { margin: 0; }
 
 #board { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 #map-layer, #test-layer, #fit-layer { position: absolute; }
-#map-image, #test-layer img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#test-layer img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 #fit-layer { overflow: hidden; }
 
-/* One map square is 40 board px. */
-.token {
-  position: absolute; left: 0; top: 0; width: 34px; height: 34px; margin: 3px;
-  box-sizing: border-box; border-radius: 50%; background: #d32f2f; border: 3px solid #fff;
-  outline: 2px solid #000; transition: transform .1s linear;
-}
-@media (prefers-reduced-motion: reduce) { .token { transition: none; } }
+/* Presses are looked up on the map, so an element that is replaced meanwhile cannot lose one. */
+#map-layer { pointer-events: none; }
+#picture, #landing { position: absolute; box-sizing: border-box; }
+#picture canvas { display: block; width: 100%; height: 100%; }
+#measure { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; z-index: 11; font-weight: 700; }
+
+/* From the bottom up: picture, labels (1), tokens (2 to 9), held token (10), measurement (11), and
+   the label of a token that was just pressed (12). */
+.token, .labels { position: absolute; left: 0; top: 0; transition: transform .08s linear; }
+.token { overflow: visible; font-weight: 700; }
+.token.held { z-index: 10; }
+.still > #tokens * { transition: none; }
+@media (prefers-reduced-motion: reduce) { .token, .labels { transition: none; } }
+
+.labels { z-index: 1; line-height: 1.12; }
+.labels.front { z-index: 12; }
+/* The thin edge keeps the names apart where labels overlap. */
+.label { position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%); display: grid; justify-items: center; background: #000; color: #fff; outline: 1px solid #9a9a9a; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+.label.turned { top: auto; bottom: calc(100% + 2px); transform: translateX(-50%) rotate(180deg); }
+/* Clear of the ring of a held token. */
+.apart .label { top: calc(100% + 10px); }
+.apart .label.turned { top: auto; bottom: calc(100% + 10px); }
+.label .name { font-weight: 700; }
+.label .conditions { color: #ffd400; }
+.front .label { width: max-content; max-width: 20em; white-space: normal; text-align: center; }
+
+/* The squares the held token would land on. */
+#landing { z-index: 9; border: 4px solid #ffd400; outline: 3px solid #000; box-shadow: inset 0 0 0 3px #000; background: rgb(255 212 0 / .25); }
+
 #marker {
   position: absolute; left: 0; top: 0; width: 80px; height: 80px; box-sizing: border-box;
   border-radius: 50%; background: #ffd23f; border: 10px solid #000;

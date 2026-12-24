@@ -2,7 +2,7 @@
  * What the browser tests add to the real server (real-helpers.ts): faults that cannot be had from
  * it on demand, injected between a page's WebSocket and the server, and a stand-in for YouTube.
  */
-import { writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import type { Page, WebSocketRoute } from 'playwright';
@@ -95,9 +95,14 @@ export interface Saved {
   lastTest?: TestResult;
 }
 
-/** Restarts the server with this as its saved state. Signed-in devices stay signed in. */
+/**
+ * Restarts the server with this as its saved state from phase 1, which it takes over because the
+ * campaign is removed: the sample map, revealed, with one player called Token. Signed-in devices stay
+ * signed in.
+ */
 export async function restartWith(server: Server, saved: Saved): Promise<void> {
   await server.stop();
+  for (const end of ['', '-wal', '-shm']) await rm(join(server.dataDir, `campaign.db${end}`), { force: true });
   await writeFile(join(server.dataDir, 'state.json'), JSON.stringify({
     version: 1,
     tokens: [{ id: 'token-1', ...(saved.token ?? { col: 19, row: 10 }) }],
@@ -110,8 +115,8 @@ export async function restartWith(server: Server, saved: Saved): Promise<void> {
 /** Shortens the server's two minute load test, so that it asks for the verdict after `ms`. */
 export function shortServerTest(t: TestContext, ms: number): void {
   const timer = globalThis.setTimeout;
-  t.mock.method(globalThis, 'setTimeout', (run: () => void, wait?: number) =>
-    timer(run, wait === 120_000 ? ms : wait));
+  t.mock.method(globalThis, 'setTimeout', (run: (...args: unknown[]) => void, wait?: number, ...args: unknown[]) =>
+    timer(run, wait === 120_000 ? ms : wait, ...args));
 }
 
 /** Lets a test move the table page's clock on, by setting `data-skew` on the root element. */

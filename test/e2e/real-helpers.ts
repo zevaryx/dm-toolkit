@@ -15,6 +15,8 @@ import type { Browser, BrowserContextOptions, Page } from 'playwright';
 import { buildWeb } from '../../scripts/build.ts';
 import { createApp } from '../../src/server/app.ts';
 import type { App } from '../../src/server/app.ts';
+import { joinAsClient } from './dm-client.ts';
+import type { DmClient } from './dm-client.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const CODE = '482913';
@@ -103,13 +105,44 @@ export async function openPage(
   return { page, problems };
 }
 
+/** Every tile in the light is drawn, with the newest table view. */
+export async function pictureReady(page: Page): Promise<void> {
+  await page.locator('#board[data-picture="ready"]').waitFor({ state: 'attached' });
+}
+
+/** The screen point, on an HD table with no fit, of the middle of a square of the 40 x 22 sample map at 1 inch. */
+export const sampleSquare = (col: number, row: number): { x: number; y: number } =>
+  ({ x: 160 + (col + 0.5) * 40, y: 100 + (row + 0.5) * 40 });
+
+/** The mean brightness, 0 to 255, of the map picture in 12 x 12 canvas pixels around a screen point. 0 if there is no picture. */
+export function brightnessAt(page: Page, { x, y }: { x: number; y: number }): Promise<number> {
+  return page.evaluate((at) => {
+    const canvas = document.querySelector<HTMLCanvasElement>('#picture canvas');
+    if (!canvas) return 0;
+    const box = canvas.getBoundingClientRect();
+    const px = Math.round(((at.x - box.x) / box.width) * canvas.width);
+    const py = Math.round(((at.y - box.y) / box.height) * canvas.height);
+    const { data } = canvas.getContext('2d')!.getImageData(px - 6, py - 6, 12, 12);
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) sum += data[i]! + data[i + 1]! + data[i + 2]!;
+    return sum / (3 * 144);
+  }, { x, y });
+}
+
+/** The DM without the DM page. Closed when the test ends. */
+export async function startDmClient(t: TestContext, url: string): Promise<DmClient> {
+  const dm = await joinAsClient(url, CODE);
+  t.after(() => dm.close());
+  return dm;
+}
+
 /** A table page that is connected, showing the map, with sound allowed. */
 export async function openTable(
   browser: Browser, url: string, prepare?: (page: Page) => Promise<void>,
   options: BrowserContextOptions = HD,
 ): Promise<Opened> {
   const table = await openPage(browser, `${url}/table`, options, prepare);
-  await table.page.locator('#map-image').waitFor();
+  await pictureReady(table.page);
   await table.page.getByRole('button', { name: 'Start session' }).waitFor({ state: 'hidden' });
   return table;
 }
