@@ -260,6 +260,34 @@ test('only tiles in the light are fetched, 503 is retried, 404 waits, tiles are 
   assert.deepEqual(problems, []);
 });
 
+test('a tile that is asked for again and again leaves no listeners behind', async (t) => {
+  const { page, dm } = await setUp(t, {
+    prepare: async (p) => void await p.addInitScript(() => {
+      const count = { listeners: 0 };
+      Object.assign(window, { count });
+      const { addEventListener: add, removeEventListener: remove } = EventTarget.prototype;
+      AbortSignal.prototype.addEventListener = function (this: AbortSignal, ...args: Parameters<typeof add>) {
+        count.listeners += 1;
+        add.apply(this, args);
+      };
+      AbortSignal.prototype.removeEventListener = function (this: AbortSignal, ...args: Parameters<typeof remove>) {
+        count.listeners -= 1;
+        remove.apply(this, args);
+      };
+    }),
+  });
+  let refused = 0;
+  await page.route('**/tiles/*', (route) => {
+    refused += 1;
+    return route.fulfill({ status: 503, body: 'Busy' });
+  });
+  await dm.areas('hide', [9, 9, 1, 1]);
+  await until(() => refused >= 4, 'four tries');
+  const left = await page.evaluate(() => (window as unknown as { count: { listeners: number } }).count.listeners);
+  assert.ok(left <= 1, `${left} listeners for one tile`);
+  await page.unrouteAll({ behavior: 'wait' });
+});
+
 test('the largest map at the smallest scale stays within 4096 px, under a skewed fit too', async (t) => {
   const { dm, page, problems } = await setUp(t);
   const sheet = await sharp({ create: { width: 2000, height: 2000, channels: 3, background: '#c8b090' } }).png().toBuffer();

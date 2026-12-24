@@ -34,10 +34,10 @@ function sizeField(): { box: HTMLElement; select: HTMLSelectElement; value(): To
   };
 }
 
-const nameField = () => textField('Name', 'Players see this name.', { maxlength: LIMITS.name });
-const privateField = () => textField('Private name', 'Only you see this.', { maxlength: LIMITS.privateName });
+const nameField = () => textField('Name', 'Players see this name.', {}, LIMITS.name);
+const privateField = () => textField('Private name', 'Only you see this.', {}, LIMITS.privateName);
 const labelField = () => textField('Label players see',
-  'Leave empty to show no label. Numbers tell players how many there are.', { maxlength: LIMITS.name });
+  'Leave empty to show no label. Numbers tell players how many there are.', {}, LIMITS.name);
 
 function tokenRow(token: DmToken, open: (id: string) => void): Row<DmToken> {
   const art = tokenArt();
@@ -90,11 +90,24 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     const view = ctx.view();
     if (!view) return;
     note.clear();
-    const names = view.open.playersElsewhere.map((p) => p.name).join(', ');
-    const result = await ctx.send({ name: 'token.place', mapId: view.open.id, near: ctx.middleSquare() });
-    if (result.ok) listTitle.focus();
-    note.say(result.ok ? `Placed on this map: ${names}.`
-      : errorText(result.error, { limit: FULL_MAP, 'off-map': TOO_LARGE }));
+    const { id: mapId, playersElsewhere: wanted } = view.open;
+    const names = (players: typeof wanted): string => players.map((p) => p.name).join(', ');
+    const tooBig = (players: typeof wanted): string => `Too big for this map: ${names(players)}.`;
+    const result = await ctx.send({ name: 'token.place', mapId, near: ctx.middleSquare() });
+    if (!result.ok) {
+      note.say(errorText(result.error, { limit: FULL_MAP, 'off-map': tooBig(wanted) }));
+      return;
+    }
+    listTitle.focus();
+    // The new view has come before the result.
+    const open = ctx.view()?.open;
+    const left = new Set(open?.id === mapId ? open.playersElsewhere.map((p) => p.id) : []);
+    const placed = wanted.filter((p) => !left.has(p.id));
+    const unplaced = wanted.filter((p) => left.has(p.id));
+    note.say([
+      placed.length > 0 ? `Placed on this map: ${names(placed)}.` : '',
+      unplaced.length > 0 ? tooBig(unplaced) : '',
+    ].filter(Boolean).join(' '));
   }));
   const missing = h('div', { class: 'pn-missing' }, elsewhere, placeButton);
   function group(title: string) {
@@ -278,8 +291,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     const input = h('input', { type: 'checkbox', value: condition });
     input.addEventListener('change', () => {
       if (!token) return;
-      const conditions = boxes.filter((b) => b.input.checked).map((b) => b.condition);
-      void apply({ name: 'token.conditions', tokenId: token.id, conditions });
+      void apply({ name: 'token.condition', tokenId: token.id, condition, on: input.checked });
     });
     return { condition, input };
   });

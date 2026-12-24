@@ -131,7 +131,11 @@ export function createGridMarks(
     element.addEventListener('focus', () => onSelect(mark));
     element.addEventListener('pointerdown', (e) => {
       const at = position();
-      if (!at || e.button !== 0 || drag) return;
+      if (!at || e.button !== 0) return;
+      if (drag) {
+        if (!e.isPrimary) return;
+        stopDrag(); // its end was missed
+      }
       // Otherwise the map would move along.
       e.stopPropagation();
       e.preventDefault();
@@ -152,6 +156,9 @@ export function createGridMarks(
         stopDrag();
       });
     }
+    element.addEventListener('lostpointercapture', (e) => {
+      if (e.target === element && drag?.pointer === e.pointerId) stopDrag();
+    });
     element.addEventListener('keydown', (e) => {
       const at = position();
       if (!at || e.ctrlKey || e.metaKey || e.altKey) return;

@@ -85,7 +85,7 @@ test('screenshots', { skip: dir ? false : 'set SHOTS to a directory' }, async (t
   await dm.addToken({ text: 'Goblin', art: 'goblin', kind: 'monster', at: { col: 10, row: 17 }, count: 3 });
   await dm.moveToken(dm.tokenId('Goblin 1'), { col: 10, row: 15 });
   await dm.moveToken(dm.tokenId('Goblin 2'), { col: 8, row: 16 });
-  await dm.must({ name: 'token.conditions', tokenId: dm.tokenId('Goblin 2'), conditions: ['prone'] });
+  await dm.must({ name: 'token.condition', tokenId: dm.tokenId('Goblin 2'), condition: 'prone', on: true });
   await dm.moveToken(dm.tokenId('Goblin 3'), { col: 24, row: 17 });
   await dm.must({ name: 'token.shown', tokenId: dm.tokenId('Goblin 3'), shown: false });
   await dm.addToken({ text: 'Ogre', label: '', art: 'ogre', kind: 'monster', size: 'large', at: { col: 7, row: 6 } });

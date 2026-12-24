@@ -99,7 +99,8 @@ export function createMeasure({ ctx, stage }: MapParts, isOn: () => boolean): Me
       show.checked = false;
     }
     render();
-    if (result.ok && isHidden(m)) announce(el('measure-why').textContent ?? '');
+    const why = el('measure-why').textContent;
+    if (why) announce(why);
   }
   function clearShown(): void {
     if (show.checked) void ctx.send({ name: 'measure.clear' });

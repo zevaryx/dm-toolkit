@@ -83,7 +83,7 @@ const moveTool = createMoveTool(parts, () => tools === null || tools.current() =
 });
 const measure = createMeasure(parts, isOn('measure'));
 tools = createTools(parts, {
-  move: moveTool, measure, areas: createAreas(parts, isOn('areas')), table: createTableTool(parts),
+  move: moveTool, measure, areas: createAreas(parts, isOn('areas')), table: createTableTool(parts, isOn('table'), notify),
 });
 tools.render();
 const tokensPanel = createTokensPanel(el('tokens'), ctx);

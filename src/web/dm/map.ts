@@ -1,7 +1,7 @@
 /** Move tool and the tokens on the map: drag, tap, keyboard and pad. */
 import type { DmToken, MoveInput, Point, Square } from '../../shared/protocol.ts';
 import { sizeInSquares } from '../../shared/squares.ts';
-import { announce, button, byId, el, setText } from './dom.ts';
+import { announce, button, byId, el, focusMap, ignoreHeldEnter, setText } from './dom.ts';
 import { svg } from './marks.ts';
 import { buildPad } from './pad.ts';
 import { placeLabel } from './stage.ts';
@@ -18,6 +18,7 @@ const SMALL_DISC_PX = 28;
 /** How far the selection ring reaches past the token (.token.selected .halo in style.css). */
 const RING_PX = 7;
 const START = 'Tap a token to select it.';
+const MOVE_NOT_SENT = 'Move not sent. Try again.';
 /** Percent of the disc: a circle for players, a square with cut corners for monsters. */
 const SHAPES = {
   player: 'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0Z',
@@ -247,7 +248,11 @@ export function createMoveTool(
   async function move(id: string, target: Square, input: MoveInput): Promise<void> {
     const token = tokenOf(id);
     const view = ctx.view();
-    if (!view || !token || !canMove()) return;
+    if (!view || !token || !canMove()) {
+      if (token) say(MOVE_NOT_SENT, true);
+      render();
+      return;
+    }
     const to = onMap(target, token);
     if (same(to, position(token))) {
       render();
@@ -273,7 +278,7 @@ export function createMoveTool(
     if (!result.ok) {
       const now = tokenOf(id);
       if (now) announced.set(id, `${now.name}, ${describe(position(now))}`);
-      if (now) say('Move not sent. Try again.', true);
+      if (now) say(MOVE_NOT_SENT, true);
     }
     render();
   }
@@ -397,10 +402,13 @@ export function createMoveTool(
   }, { repeat: false });
   el('move-pad').append(padMiddle);
 
+  ignoreHeldEnter(button('token-shown'));
   button('token-shown').addEventListener('click', async () => {
     const token = tokenOf(selected);
     if (!token || sending) return;
     const shown = !token.shown;
+    // The button is about to do the opposite.
+    focusMap();
     sending = true;
     render();
     const result = await ctx.send({ name: 'token.shown', tokenId: token.id, shown });
@@ -411,7 +419,6 @@ export function createMoveTool(
       else say(NOT_SENT, true);
     }
     render();
-    if (document.activeElement === document.body && selected === token.id) button('token-shown').focus();
   });
   button('token-edit').addEventListener('click', () => {
     if (selected) edit(selected);

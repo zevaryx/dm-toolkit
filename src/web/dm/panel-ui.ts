@@ -1,6 +1,6 @@
 /** Building blocks shared by the panels. */
 import type { ErrorCode, TokenKind, TokenSize } from '../../shared/protocol.ts';
-import { announce, setText } from './dom.ts';
+import { announce, ignoreHeldEnter, setText } from './dom.ts';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const NOTE_MS = 6000;
@@ -110,6 +110,7 @@ export interface Toggle { element: HTMLButtonElement; set(on: boolean): void }
 export function toggle(text: string, press: (on: boolean) => Promise<void>): Toggle {
   const element = h('button', { type: 'button', class: 'pn-switch', 'aria-pressed': 'false' },
     h('span', {}, text), h('span', { class: 'pn-track', 'aria-hidden': 'true' }));
+  ignoreHeldEnter(element);
   element.addEventListener('click', oneAtATime(() => press(element.getAttribute('aria-pressed') !== 'true')));
   return { element, set: (on) => element.setAttribute('aria-pressed', String(on)) };
 }
@@ -118,8 +119,26 @@ export const errorLine = (): HTMLParagraphElement => h('p', { class: 'pn-error',
 
 export interface Field { box: HTMLElement; input: HTMLInputElement; fail(text: string): void }
 
-/** `fail('')` clears the error. */
-export function textField(label: string, hint: string, attributes: Attributes = {}): Field {
+/** Like maxlength, but counted in code points as cleanName does. What was put in last is cut. */
+function limitCharacters(input: HTMLInputElement, max: number): void {
+  const cut = (): void => {
+    const over = [...input.value].length - max;
+    if (over <= 0) return;
+    const caret = input.selectionStart ?? input.value.length;
+    const before = [...input.value.slice(0, caret)];
+    const kept = before.slice(0, Math.max(0, before.length - over)).join('');
+    input.value = [...kept + input.value.slice(caret)].slice(0, max).join('');
+    input.setSelectionRange(kept.length, kept.length);
+  };
+  // Text that is still being composed must not be touched.
+  input.addEventListener('input', (e) => {
+    if (!(e instanceof InputEvent && e.isComposing)) cut();
+  });
+  input.addEventListener('compositionend', cut);
+}
+
+/** `fail('')` clears the error. `max` is the most characters it takes. */
+export function textField(label: string, hint: string, attributes: Attributes = {}, max?: number): Field {
   const error = errorLine();
   const about = h('p', { class: 'pn-hint', id: uid() }, hint);
   const input = h('input', {
@@ -131,6 +150,7 @@ export function textField(label: string, hint: string, attributes: Attributes = 
     if (text === '') input.removeAttribute('aria-invalid');
     else input.setAttribute('aria-invalid', 'true');
   };
+  if (max !== undefined) limitCharacters(input, max);
   input.addEventListener('input', () => fail(''));
   return { box, input, fail };
 }

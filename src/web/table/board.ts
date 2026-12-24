@@ -107,11 +107,13 @@ function isSameLayout(a: Layout, b: Layout): boolean {
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    const timer = window.setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => {
+    const end = (): void => {
       window.clearTimeout(timer);
+      signal.removeEventListener('abort', end);
       resolve();
-    }, { once: true });
+    };
+    const timer = window.setTimeout(end, ms);
+    signal.addEventListener('abort', end);
   });
 }
 
