@@ -1,6 +1,6 @@
 import { CONDITIONS, LIMITS, SCALES, TOKEN_SIZES } from './protocol.ts';
 import type {
-  ClientMessage, Command, CommandName, Condition, CornerIndex, Grid, Point, Square, TableStatus,
+  ClientMessage, Command, CommandName, CornerIndex, Grid, Point, Square, TableStatus,
   TestSample,
 } from './protocol.ts';
 import { STARTER_MAPS, STARTER_TOKENS } from './starters.ts';
@@ -21,6 +21,15 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const BACKUP_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/;
 /** Control characters, and halves of a surrogate pair on their own. */
 const UNPRINTABLE = /[\p{Cc}\p{Cs}]/u;
+/** Zero-width characters and bidirectional controls, except where they build an emoji. */
+const INVISIBLE = new RegExp(
+  '(?!' + [
+    '(?<=\\p{Extended_Pictographic})[\\uFE0E\\uFE0F]',
+    '(?<=[#*0-9])\\uFE0F(?=\\u20E3)', // keycaps
+    '(?<=[\\p{Extended_Pictographic}\\p{Emoji_Modifier}]\\uFE0F?)\\u200D(?=\\p{Extended_Pictographic})',
+  ].join('|') + ')\\p{Default_Ignorable_Code_Point}', 'gu');
+/** Not a space, a lone accent, a format character or the empty braille cell. */
+const VISIBLE = /[^\s\p{Cf}\p{M}\u2800]/u;
 /** Base64 of the largest square set. */
 const MAX_SET_LENGTH = 4 * Math.ceil(Math.ceil((LIMITS.squares * LIMITS.squares) / 8) / 3);
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -61,14 +70,23 @@ function isSquareSetText(v: unknown): v is string {
 }
 
 /**
- * The trimmed name, or null if it is not text, has control characters, or its length in code
- * points is outside `min` to `max`.
+ * True for a name as cleanName gives it, and also for one saved before it removed invisible
+ * characters.
+ */
+export function isSavedName(name: string, max: number, min: 0 | 1 = 1): boolean {
+  const length = [...name].length;
+  return name === name.trim() && length >= min && length <= max && !UNPRINTABLE.test(name);
+}
+
+/**
+ * The name without invisible characters and outer spaces, or null if it is not text, has control
+ * characters, shows nothing, or its length in code points is outside `min` to `max`.
  */
 export function cleanName(v: unknown, max: number, min: 0 | 1 = 1): string | null {
   if (typeof v !== 'string') return null;
-  const name = v.trim();
-  const length = [...name].length;
-  return length >= min && length <= max && !UNPRINTABLE.test(name) ? name : null;
+  const name = v.replace(INVISIBLE, '').trim();
+  if (name !== '' && !VISIBLE.test(name)) return null;
+  return isSavedName(name, max, min) ? name : null;
 }
 
 function parseSquare(v: unknown): Square | null {
@@ -90,17 +108,6 @@ function parseGrid(v: unknown): Grid | null {
     return null;
   }
   return { x0, y0, cellW, cellH, cols, rows };
-}
-
-/** Known conditions, each at most once. */
-function parseConditions(v: unknown): Condition[] | null {
-  if (!Array.isArray(v) || v.length > CONDITIONS.length) return null;
-  const found: Condition[] = [];
-  for (const item of v as unknown[]) {
-    if (!oneOf(CONDITIONS, item) || found.includes(item)) return null;
-    found.push(item);
-  }
-  return found;
 }
 
 function parseStatus(v: unknown): TableStatus | null {
@@ -210,11 +217,10 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
   },
   'token.shown': ({ tokenId, shown }) =>
     isId(tokenId) && isBool(shown) ? { name: 'token.shown', tokenId, shown } : null,
-  'token.conditions': (c) => {
-    const { tokenId } = c;
-    const conditions = parseConditions(c.conditions);
-    return isId(tokenId) && conditions ? { name: 'token.conditions', tokenId, conditions } : null;
-  },
+  'token.condition': ({ tokenId, condition, on }) =>
+    isId(tokenId) && oneOf(CONDITIONS, condition) && isBool(on)
+      ? { name: 'token.condition', tokenId, condition, on }
+      : null,
   'token.place': (c) => {
     const { mapId } = c;
     const near = parseSquare(c.near);

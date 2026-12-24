@@ -1,10 +1,11 @@
-/** Backup files, and the file steps that must survive a crash. */
+/** Backup files, and putting one in place of the live database. */
 import { existsSync, readdirSync } from 'node:fs';
-import { chmod, copyFile, mkdir, open, rename, rm } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { BackupInfo } from '../shared/protocol.ts';
 import { quickCheck } from './campaign-check.ts';
+import { flushFile, flushFolder, renameHeld } from './files.ts';
 
 export type BackupReason = BackupInfo['reason'];
 
@@ -26,26 +27,6 @@ export function pathsIn(dataDir: string): Paths {
 export async function privateFolder(path: string): Promise<void> {
   await mkdir(path, { recursive: true, mode: 0o700 });
   await chmod(path, 0o700);
-}
-
-export async function flushFile(path: string): Promise<void> {
-  const file = await open(path, 'r+');
-  try {
-    await file.sync();
-  } finally {
-    await file.close();
-  }
-}
-
-/** Makes a rename in this folder last. Windows cannot open folders and does not need it. */
-async function flushFolder(path: string): Promise<void> {
-  if (process.platform === 'win32') return;
-  const folder = await open(path, 'r');
-  try {
-    await folder.sync();
-  } finally {
-    await folder.close();
-  }
 }
 
 export async function removeDatabase(path: string): Promise<void> {
@@ -94,7 +75,7 @@ export async function writeBackup(
       copy.close();
     }
     await flushFile(temporary);
-    await rename(temporary, join(paths.backups, name));
+    await renameHeld(temporary, join(paths.backups, name));
     await flushFolder(paths.backups);
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined); // the first error is the one to report
@@ -127,13 +108,20 @@ export function hasOldDatabases(paths: Paths): boolean {
 
 /**
  * Puts `campaign.db.new` in place of the closed live database. `isInBackup` is false if that one
- * was too damaged for a backup.
+ * was too damaged for a backup. Once this has the new file in place it never rejects.
  */
-export async function putInPlace(paths: Paths, isInBackup: boolean): Promise<void> {
+export async function putInPlace(
+  paths: Paths, isInBackup: boolean, log: (line: string) => void,
+): Promise<void> {
   const hasCompanions = COMPANIONS.some((end) => existsSync(paths.live + end));
   if (hasCompanions || (!isInBackup && existsSync(paths.live))) await keepOldDatabase(paths);
   // SQLite does not tie these files to one database and could replay them onto the new one.
   for (const end of COMPANIONS) await rm(paths.live + end, { force: true });
-  await rename(paths.next, paths.live);
-  await flushFolder(paths.dataDir);
+  await renameHeld(paths.next, paths.live);
+  try {
+    await flushFolder(paths.dataDir);
+  } catch (error) {
+    log('The backup was restored, but a power cut in the next moments could undo that: ' +
+      (error instanceof Error ? error.message : String(error)));
+  }
 }

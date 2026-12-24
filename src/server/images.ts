@@ -3,13 +3,13 @@ import { fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import {
-  chmod, copyFile, lstat, mkdir, open, readFile, readdir, rename, rm, rmdir, stat, statfs, unlink,
+  chmod, copyFile, lstat, mkdir, open, readFile, readdir, rm, rmdir, stat, statfs, unlink,
 } from 'node:fs/promises';
-import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isGoodGrid } from '../shared/grid.ts';
 import type { Grid } from '../shared/protocol.ts';
+import { codeOf, flushFile, flushFolder, renameHeld } from './files.ts';
 import type { ImageJob, ImageJobReply } from './image-job.ts';
 
 export type ImageError = 'not-a-picture' | 'too-many-pixels' | 'damaged' | 'save-failed' | 'cancelled';
@@ -40,6 +40,8 @@ export interface Images {
   read(pictureId: string, file: 'picture.jpg' | 'thumb.jpg'): Promise<Buffer | null>;
   /** One clean JPEG from a .tiles file. */
   cleanTile(pictureId: string, gridId: string, index: number): Promise<Buffer>;
+  /** For a picture, or the tiles of one grid, that no map came to use. */
+  remove(pictureId: string, gridId?: string): Promise<void>;
   /** Rejects after doing what it can if some files could not be removed. */
   sweep(inUse: { pictureIds: Set<string>; gridIds: Set<string> }): Promise<void>;
   close(): Promise<void>;                          // kills a running job
@@ -59,7 +61,6 @@ const JOB_TIMEOUT_MS = 60_000;
 const KEEP_FREE_BYTES = 500_000_000;
 /** More than any job writes besides the copy of the original. */
 const JOB_OUTPUT_BYTES = 100_000_000;
-const RENAME_WAITS_MS = [20, 50, 100, 200, 400];
 const ID = /^[A-Za-z0-9_-]{22}$/;
 const TILES_NAME = /^([A-Za-z0-9_-]{22})\.tiles$/;
 const PICTURE_FILES: readonly string[] = ['original', 'picture.jpg', 'thumb.jpg'];
@@ -85,44 +86,6 @@ export function looksLikePicture(head: Buffer): boolean {
 export async function hasRoomFor(dir: string, bytes: number): Promise<boolean> {
   const { bavail, bsize } = await statfs(dir);
   return bavail * bsize - bytes >= KEEP_FREE_BYTES;
-}
-
-/** For a picture whose map could not be added. */
-export async function removePicture(dataDir: string, pictureId: string): Promise<void> {
-  if (!isPictureId(pictureId)) throw new Error('Not a picture id.');
-  await rm(join(dataDir, 'pictures', pictureId), { recursive: true, force: true });
-}
-
-async function flush(path: string): Promise<void> {
-  const file = await open(path, 'r+');
-  try {
-    await file.sync();
-  } finally {
-    await file.close();
-  }
-}
-
-/** Makes new names in a folder survive a power cut. Windows cannot open a folder for this. */
-async function flushDir(path: string): Promise<void> {
-  if (process.platform === 'win32') return;
-  const dir = await open(path, 'r');
-  try {
-    await dir.sync();
-  } finally {
-    await dir.close();
-  }
-}
-
-/** On Windows a virus scanner may hold a new file for a moment. */
-async function renameHeld(from: string, to: string): Promise<void> {
-  for (const wait of process.platform === 'win32' ? RENAME_WAITS_MS : []) {
-    try {
-      return await rename(from, to);
-    } catch {
-      await sleep(wait); // the last try below reports the error
-    }
-  }
-  await rename(from, to);
 }
 
 async function readHead(path: string): Promise<Buffer> {
@@ -175,6 +138,7 @@ function jobEnv(tempDir: string): NodeJS.ProcessEnv {
 
 /** Settles once the child is gone, so its memory is free and its files are closed. */
 function runJob(job: ImageJob, tempDir: string, signal: AbortSignal): Promise<ImageJobReply & { ok: true }> {
+  if (signal.aborted) return Promise.reject(new ImageFailure('cancelled'));
   return new Promise((resolve, reject) => {
     const child = fork(JOB_FILE, {
       execArgv: [], env: jobEnv(tempDir), stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
@@ -252,6 +216,17 @@ export function createImages(dataDir: string): Images {
     }
   }
 
+  /** Moves finished files to where they stay, or leaves nothing there. */
+  async function keep(from: string, to: string): Promise<void> {
+    await renameHeld(from, to);
+    try {
+      await flushFolder(dirname(to));
+    } catch (error) {
+      await rm(to, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
   async function prepare(source: string, signal: AbortSignal): Promise<PreparedPicture> {
     if (!looksLikePicture(await readHead(source))) throw new ImageFailure('not-a-picture');
     const { size } = await stat(source);
@@ -265,11 +240,10 @@ export function createImages(dataDir: string): Images {
       await chmod(original, 0o600); // the copy has the mode of the source
       const { widthPx, heightPx } =
         await runJob({ kind: 'prepare', file: original, outDir: ready }, dir, signal);
-      for (const name of PICTURE_FILES) await flush(join(ready, name));
-      await flushDir(ready);
+      for (const name of PICTURE_FILES) await flushFile(join(ready, name));
+      await flushFolder(ready);
       if (signal.aborted) throw new ImageFailure('cancelled');
-      await renameHeld(ready, join(picturesDir, pictureId));
-      await flushDir(picturesDir);
+      await keep(ready, join(picturesDir, pictureId));
       return { pictureId, widthPx, heightPx };
     });
   }
@@ -289,9 +263,8 @@ export function createImages(dataDir: string): Images {
         dir, closing.signal,
       );
       if (tilePx < MIN_TILE_PX) throw new ImageFailure('damaged');
-      await flush(out);
-      await renameHeld(out, join(home, `${gridId}.tiles`));
-      await flushDir(home);
+      await flushFile(out);
+      await keep(out, join(home, `${gridId}.tiles`));
       return { gridId, tilePx };
     });
   }
@@ -346,6 +319,13 @@ export function createImages(dataDir: string): Images {
         await file.close();
       }
     },
+    async remove(pictureId, gridId) {
+      if (!isPictureId(pictureId) || (gridId !== undefined && !isPictureId(gridId))) {
+        throw new Error('Not a picture id.');
+      }
+      const home = join(picturesDir, pictureId);
+      await rm(gridId === undefined ? home : join(home, `${gridId}.tiles`), { recursive: true, force: true });
+    },
     async sweep(inUse) {
       if (!(await lstat(picturesDir)).isDirectory()) return;
       const failures: unknown[] = [];
@@ -364,10 +344,6 @@ export function createImages(dataDir: string): Images {
       await last;
     },
   };
-}
-
-function codeOf(error: unknown): unknown {
-  return error instanceof Error && 'code' in error ? error.code : undefined;
 }
 
 /** The disk is full, or refuses to be written to. */

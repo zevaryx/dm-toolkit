@@ -7,7 +7,7 @@ import { STARTER_MAPS } from '../shared/starters.ts';
 import { createAreaHistory } from './area-history.ts';
 import * as maps from './campaign-maps.ts';
 import * as tokens from './campaign-tokens.ts';
-import { applyMove, fitsOnMap, readState, Refused } from './campaign.ts';
+import { applyMove, fitsOnMap, readState, readTokens, Refused } from './campaign.ts';
 import type { Actor, CampaignState, MapRow } from './campaign.ts';
 import { SaveFailed, StorageLost } from './db.ts';
 import type { Db } from './db.ts';
@@ -50,7 +50,7 @@ export interface Session {
 
 export interface SessionOptions {
   db: Db;
-  images: Pick<Images, 'prepare' | 'cut'>;
+  images: Pick<Images, 'prepare' | 'cut' | 'remove'>;
   tiles: Tiles;
   setup: Setup;
   joinCode: string;
@@ -141,6 +141,22 @@ export function createSession(o: SessionOptions): Session {
     }
   }
 
+  async function removeQuietly(pictureId: string, gridId?: string): Promise<void> {
+    // Best effort: the refusal matters more, and the sweep at the next start removes the rest.
+    await images.remove(pictureId, gridId).catch(() => undefined);
+  }
+
+  /** Runs a commit that names new files. Removes them if it was refused or not written. */
+  async function orRemove(commit: () => Result, pictureId: string, gridId?: string): Promise<Result> {
+    try {
+      return commit();
+    } catch (error) {
+      // After any other error the change may have been saved, so its files must stay.
+      if (error instanceof Refused || error instanceof SaveFailed) await removeQuietly(pictureId, gridId);
+      throw error;
+    }
+  }
+
   function addStarter(starterId: string): Promise<Result> {
     const starter = STARTER_MAPS.find((m) => m.id === starterId);
     if (!starter) throw new Refused('unknown-map');
@@ -151,26 +167,37 @@ export function createSession(o: SessionOptions): Session {
       const grid: Grid = {
         x0: 0, y0: 0, cellW: picture.widthPx / cols, cellH: picture.heightPx / rows, cols, rows,
       };
-      const cut = { ...(await images.cut(picture, grid)), grid, drawLines: false };
-      const id = store.change((sql) => maps.addMap(sql, name, picture, cut));
-      changed();
-      return { ok: true, id };
+      const tiles = await images.cut(picture, grid).catch(async (error: unknown) => {
+        await removeQuietly(picture.pictureId);
+        throw error;
+      });
+      return orRemove(() => {
+        const id = store.change((sql) =>
+          maps.addMap(sql, name, picture, { ...tiles, grid, drawLines: false }));
+        changed();
+        return { ok: true, id };
+      }, picture.pictureId);
     });
   }
 
   function setGrid({ mapId, grid, drawLines }: Named<'map.grid'>): Result | Promise<Result> {
-    const { picture, play } = store.change((sql) => maps.mapForGrid(sql, mapId));
+    const { picture, play, tokens: onMap } = store.change((sql) =>
+      ({ ...maps.mapForGrid(sql, mapId), tokens: readTokens(sql, mapId) }));
     if (!isGoodGrid({ w: picture.widthPx, h: picture.heightPx }, grid)) return no('bad-grid');
     if (play && maps.isSameGrid(play.grid, grid)) {
       return save((sql) => maps.setGridLines(sql, mapId, drawLines));
     }
+    // Checked again by changeGrid, because tokens may be added or grow meanwhile.
+    if (!onMap.every(({ size }) => maps.isRoomFor(grid, size))) return no('bad-grid');
     return withJob(async () => {
       const cut = { ...(await images.cut(picture, grid)), grid, drawLines };
-      store.change((sql) => maps.changeGrid(sql, mapId, play?.gridId ?? null, cut));
-      history.forget(mapId);
-      presence.dropMeasure(mapId);
-      changed();
-      return OK;
+      return orRemove(() => {
+        store.change((sql) => maps.changeGrid(sql, mapId, play?.gridId ?? null, cut));
+        history.forget(mapId);
+        presence.dropMeasure(mapId);
+        changed();
+        return OK;
+      }, picture.pictureId, cut.gridId);
     });
   }
 
@@ -285,30 +312,51 @@ export function createSession(o: SessionOptions): Session {
     });
   }
 
+  /** Forgets what belonged to the database before, and reads the one that is open now. */
+  function startOver(): void {
+    history.clear();
+    presence.follow(null);
+    presence.dropMeasure();
+    store.change(() => undefined); // reads the state
+    presence.leaveMissing((mapId) => mapById(mapId) !== undefined, state.campaign.tableMapId);
+    feed.forget();
+  }
+
+  /** `restoring` stays on, so nothing more is written before the app stops. */
+  function lost(error: Error): Result {
+    o.onStorageLost(error);
+    return no('save-failed');
+  }
+
   async function restore(id: string): Promise<Result> {
     if (state.campaign.tableLocked) return no('table-locked');
     if (jobs > 0 || setup.isOpen) return no('busy');
     if (!db.backups().some((b) => b.id === id)) return no('stale');
     restoring = true;
+    const before = db.sql;
+    let result = OK;
     try {
       await db.restore(id);
-      history.clear();
-      presence.follow(null);
-      presence.dropMeasure();
-      store.change(() => undefined); // reads the restored state
-      presence.leaveMissing((mapId) => mapById(mapId) !== undefined, state.campaign.tableMapId);
-      feed.forget();
       o.log('Backup restored.');
-      return OK;
     } catch (error) {
-      if (error instanceof StorageLost) o.onStorageLost(error);
-      else o.log(`Could not restore the backup: ${reasonOf(error)}`);
-      return no('save-failed');
-    } finally {
-      restoring = false;
-      backups = db.backups();
-      changed();
+      if (error instanceof StorageLost) return lost(error);
+      o.log(`Could not restore the backup: ${reasonOf(error)}`);
+      result = no('save-failed');
     }
+    if (db.sql !== before) {
+      try {
+        startOver();
+      } catch (error) {
+        return lost(new StorageLost(
+          'The saved campaign could not be read after a restore. Nothing was deleted. Start the app again.',
+          { cause: error },
+        ));
+      }
+    }
+    restoring = false;
+    backups = db.backups();
+    changed();
+    return result;
   }
 
   // ---- Commands
@@ -344,8 +392,9 @@ export function createSession(o: SessionOptions): Session {
       case 'token.edit': return save((sql) => tokens.editToken(sql, openMap(actor), cmd));
       case 'token.shown':
         return save((sql) => tokens.showToken(sql, openMap(actor), cmd.tokenId, cmd.shown));
-      case 'token.conditions':
-        return save((sql) => tokens.setConditions(sql, openMap(actor), cmd.tokenId, cmd.conditions));
+      case 'token.condition':
+        return save((sql) =>
+          tokens.setCondition(sql, openMap(actor), cmd.tokenId, cmd.condition, cmd.on));
       case 'token.place':
         return save((sql) => tokens.placePlayers(sql, openMap(actor, cmd.mapId), cmd.near));
       case 'token.takeOff':

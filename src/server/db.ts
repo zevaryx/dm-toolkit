@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { BackupInfo } from '../shared/protocol.ts';
 import {
-  backupFiles, flushFile, hasOldDatabases, listBackups, pathsIn, privateFolder,
+  backupFiles, hasOldDatabases, listBackups, pathsIn, privateFolder,
   putInPlace, removeDatabase, writeBackup,
 } from './backup-files.ts';
 import type { BackupReason, Paths } from './backup-files.ts';
 import { checkCampaign, quickCheck } from './campaign-check.ts';
+import { flushFile } from './files.ts';
 import { Unreadable } from './rows.ts';
 import { hasCampaign, migrate, MIGRATIONS, versionOf } from './schema.ts';
 import type { Migration } from './schema.ts';
@@ -18,7 +19,7 @@ export type { BackupReason } from './backup-files.ts';
 
 /** The disk did not take the change, and nothing was changed. */
 export class SaveFailed extends Error {}
-/** The restore ended with no database open. The app cannot go on. */
+/** The restore ended with no database that can be used. The app cannot go on. */
 export class StorageLost extends Error {}
 
 /** For tests: called after each step of a restore. */
@@ -35,7 +36,7 @@ export interface Db {
   /** Newest first. */
   backups(): BackupInfo[];
   backup(reason: BackupReason): Promise<BackupInfo>;
-  /** `id` must be in backups(). */
+  /** `id` must be in backups(). Even when it rejects, `sql` may be a new one. */
   restore(id: string): Promise<void>;
   /** Files named by the live data or any backup. Null if one of them cannot be read. */
   filesInUse(): { pictureIds: Set<string>; gridIds: Set<string> } | null;
@@ -151,7 +152,7 @@ export async function openDb(o: {
     await privateFolder(paths.tmp);
     await update(sql, paths, migrations, o.log);
     const isNew = !hasCampaign(sql);
-    return { db: createDb(sql, paths, migrations, o.onRestoreStep ?? (() => undefined)), isNew };
+    return { db: createDb(sql, paths, migrations, o), isNew };
   } catch (error) {
     sql.close();
     throw error;
@@ -159,7 +160,8 @@ export async function openDb(o: {
 }
 
 function createDb(
-  first: DatabaseSync, paths: Paths, migrations: readonly Migration[], onStep: OnStep,
+  first: DatabaseSync, paths: Paths, migrations: readonly Migration[],
+  { log, onRestoreStep: onStep = () => undefined }: { log(line: string): void; onRestoreStep?: OnStep },
 ): Db {
   let sql = first;
   let storageFailed = false;
@@ -214,7 +216,7 @@ function createDb(
     try {
       sql.close();
       onStep('closed');
-      await putInPlace(paths, true);
+      await putInPlace(paths, true, log);
       onStep('replaced');
     } catch (error) {
       failure = error;
@@ -323,7 +325,8 @@ async function backUpCurrent(sql: DatabaseSync, paths: Paths): Promise<boolean> 
 
 /** For the --restore flag. `which` is 'latest' or a file name from the list of backups. */
 export async function restoreOffline(
-  dataDir: string, which: string, onStep: OnStep = () => undefined,
+  dataDir: string, which: string,
+  { log = () => undefined, onStep = () => undefined }: { log?(line: string): void; onStep?: OnStep } = {},
 ): Promise<void> {
   const paths = pathsIn(dataDir);
   const all = listBackups(paths);
@@ -344,7 +347,7 @@ export async function restoreOffline(
     sql = null;
     onStep('backed-up');
     onStep('closed');
-    await putInPlace(paths, isSafe);
+    await putInPlace(paths, isSafe, log);
     onStep('replaced');
   } catch (error) {
     await removeDatabase(paths.next).catch(() => undefined); // removed at the next start if not now

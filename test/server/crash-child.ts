@@ -40,5 +40,5 @@ if (mode === 'app') {
   await db.restore(db.backups().find((b) => b.reason === 'made-by-you')?.id ?? '');
   db.close();
 } else {
-  await restoreOffline(dataDir, 'latest', onStep);
+  await restoreOffline(dataDir, 'latest', { onStep });
 }

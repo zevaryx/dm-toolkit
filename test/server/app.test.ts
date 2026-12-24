@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { createServer } from 'node:http';
 import type { IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -533,4 +534,44 @@ test('with HTTPS, plain HTTP serves no DM functions to other computers', async (
   await table.ready();
   table.ws.close();
   await table.closed();
+});
+
+test('signing out and joining neither wait for a restore nor stop one', async (t) => {
+  const app = await startApp(t);
+  const { port } = app;
+  const cookie = await join6(port);
+  const dm = await openDm(port, cookie);
+  const made = await dm.send({ name: 'backup.make' });
+  assert.ok(made.ok);
+  const restore = { name: 'backup.restore', backupId: made.id ?? '' } as const;
+  const origin = `http://127.0.0.1:${port}`;
+
+  const slow = connect(port, '127.0.0.1');
+  t.after(() => slow.destroy());
+  slow.write(`POST /api/signout HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${origin}\r\nCookie: ${await join6(port)}\r\nContent-Length: 2\r\n\r\n`);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(await dm.send(restore), { ok: true });
+
+  const real = fs.copyFile;
+  let release = (): void => undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const copy = t.mock.method(fs, 'copyFile', async (...args: Parameters<typeof fs.copyFile>) => {
+    await gate;
+    return real(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const restoring = dm.send(restore);
+    await until(() => copy.mock.callCount() > 0, 'the restore');
+    assert.deepEqual(JSON.parse((await post(port, '/api/maps?name=Cave', 'x', { cookie })).body), { error: 'busy' });
+    const other = await join6(port);
+    assert.equal((await post(port, '/api/join', { code: CODE, remember: true }, { cookie })).status, 200);
+    assert.equal((await post(port, '/api/signout', '', { cookie: other })).status, 200);
+    release();
+    assert.deepEqual(await restoring, { ok: true });
+  } finally {
+    release();
+    copy.mock.restore();
+    syncBuiltinESMExports();
+  }
 });

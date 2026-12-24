@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Command, Result, Square, TokenKind } from '../../src/shared/protocol.ts';
-import { campaignRig, fails, ok } from './campaign-rig.ts';
+import { campaignRig, DM2, fails, ok } from './campaign-rig.ts';
 import type { CampaignRig } from './campaign-rig.ts';
 
 type Add = Extract<Command, { name: 'token.add' }>;
@@ -77,13 +77,22 @@ test('names, size and conditions', async (t) => {
   await fails(r.dm({ name: 'token.edit', tokenId: kira.id, text: 'x'.repeat(13), label: '', size: 'huge' }), 'bad-name');
   await ok(r.dm({ name: 'token.edit', tokenId: orc.id, text: 'x'.repeat(40), label: 'Orc', size: 'medium' }));
   assert.equal(r.token(orc.id).label, 'Orc');
-  await ok(r.dm({ name: 'token.conditions', tokenId: kira.id, conditions: ['prone', 'blinded'] }));
+  // Two devices at once: both count.
+  r.session.dmJoined(DM2.connId, DM2.clientId);
+  const tick = { name: 'token.condition', tokenId: kira.id, on: true } as const;
+  const results = await Promise.all([r.dm({ ...tick, condition: 'prone' }), r.dm2({ ...tick, condition: 'blinded' })]);
+  assert.deepEqual(results, [{ ok: true }, { ok: true }]);
   assert.deepEqual(r.tableView().tokens[0]?.conditions, ['blinded', 'prone']);
+  const { rev } = r.view();
+  await ok(r.dm({ ...tick, condition: 'prone' }));
+  assert.equal(r.view().rev, rev, 'it was on already');
+  await ok(r.dm({ ...tick, condition: 'prone', on: false }));
+  assert.deepEqual(r.tableView().tokens[0]?.conditions, ['blinded']);
   const tokenId = 'none';
   const unknown: Command[] = [
     { name: 'token.edit', tokenId, text: 'x', label: '', size: 'tiny' },
     { name: 'token.shown', tokenId, shown: true },
-    { name: 'token.conditions', tokenId, conditions: [] }, { name: 'token.delete', tokenId },
+    { name: 'token.condition', tokenId, condition: 'prone', on: true }, { name: 'token.delete', tokenId },
   ];
   for (const cmd of unknown) await fails(r.dm(cmd), 'unknown-token');
 });
@@ -112,6 +121,29 @@ test('players belong to every map; taking off, placing and deleting', async (t) 
   await ok(r.dm({ name: 'token.delete', tokenId: kira.id }));
   assert.deepEqual(r.tableView().tokens, []);
   assert.equal(r.db.sql.prepare('SELECT count(*) AS n FROM placement').get()?.n, 1);
+});
+
+test('placing players leaves out those too big for the map', async (t) => {
+  const r = await campaignRig(t);
+  const mapId = await ok(r.dm({ name: 'map.starter', starterId: 'cave' }));
+  const grid = { x0: 0, y0: 0, cellW: 500, cellH: 550, cols: 3, rows: 2 };
+  await ok(r.dm({ name: 'map.grid', mapId, grid, drawLines: false }));
+  const giant = await r.add({ name: 'Giant', size: 'huge' });
+  await ok(r.dm({ name: 'map.open', mapId }));
+  const place = { name: 'token.place', mapId, near: at(0, 0) } as const;
+  await fails(r.dm(place), 'off-map');
+  await ok(r.dm({ name: 'map.open', mapId: r.view().tableView.mapId }));
+  await r.add({ name: 'Kira' });
+  await r.add({ name: 'Tom', size: 'large' });
+  await ok(r.dm({ name: 'map.open', mapId }));
+  await ok(r.dm(place));
+  assert.deepEqual(r.view().open.tokens.map((x) => x.name), ['Kira', 'Tom']);
+  assert.deepEqual(r.view().open.playersElsewhere, [{ id: giant.id, name: 'Giant' }]);
+  await fails(r.dm(place), 'off-map');
+  await ok(r.dm({ name: 'map.open', mapId: r.view().tableView.mapId }));
+  await ok(r.dm({ name: 'token.delete', tokenId: giant.id }));
+  await ok(r.dm({ name: 'map.open', mapId }));
+  await ok(r.dm(place)); // nobody is missing
 });
 
 // ---- Moving

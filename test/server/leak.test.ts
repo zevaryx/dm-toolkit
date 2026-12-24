@@ -192,7 +192,8 @@ async function inPrivate(dm: DmClient, { word, seed, busy: isBusy }: Secrets, ro
   });
   await dm.moveToken(ogre, { col: 5, row: 3 });
   await dm.must({ name: 'token.shown', tokenId: ogre, shown: true });
-  await dm.must({ name: 'token.conditions', tokenId: ogre, conditions: ['invisible', 'prone'] });
+  await dm.must({ name: 'token.condition', tokenId: ogre, condition: 'invisible', on: true });
+  await dm.must({ name: 'token.condition', tokenId: ogre, condition: 'prone', on: true });
   await dm.moveToken(ogre, { col: 6, row: 3 });
   // Hidden, in the middle of what is revealed.
   const spy = await dm.addToken({
@@ -240,9 +241,10 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await dm.addToken({ text: 'Kira', at: { col: 2, row: 3 } });
   await dm.addToken({ text: 'Tom', at: { col: 12, row: 8 }, art: 'wizard' });
   await dm.addToken({ text: `${word} boss`, label: 'Boss', kind: 'monster', art: 'orc', at: { col: 15, row: 11 } });
-  await dm.addToken({
-    text: `${word} rat`, label: 'Rat 1', kind: 'monster', art: 'rat', at: { col: 4, row: 4 }, conditions: ['prone'],
+  const rat = await dm.addToken({
+    text: `${word} rat`, label: 'Rat 1', kind: 'monster', art: 'rat', at: { col: 4, row: 4 },
   });
+  await dm.must({ name: 'token.condition', tokenId: rat, condition: 'prone', on: true });
   const road = await dm.upload(new Uint8Array(hidden.pictures.road), `${word} road`);
   await dm.must({ name: 'map.grid', mapId: road, grid: ROAD, drawLines: false });
   await dm.must({ name: 'map.open', mapId: cave });

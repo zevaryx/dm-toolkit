@@ -10,7 +10,7 @@ import { Refused } from './campaign.ts';
 import { SaveFailed } from './db.ts';
 import { answer, answerJson, answerText, giveBodyTime, sendFile, splitUrl, staticFile } from './http.ts';
 import type { StaticFile } from './http.ts';
-import { HEAD_BYTES, ImageFailure, hasRoomFor, isPictureId, looksLikePicture, newPictureId, removePicture } from './images.ts';
+import { HEAD_BYTES, ImageFailure, hasRoomFor, isPictureId, looksLikePicture, newPictureId } from './images.ts';
 import type { Images, PreparedPicture } from './images.ts';
 import { callerOf } from './network.ts';
 import type { Tiles } from './tiles.ts';
@@ -27,6 +27,8 @@ export interface PictureRoutesOptions {
   addMap(picture: PreparedPicture, name: string): { mapId: string };
   /** False at the map limit. Asked before an upload is read; addMap still decides. */
   canAddMap(): boolean;
+  /** Lets a restore know of the upload; the result ends it. Null while a restore runs. */
+  beginUpload(): (() => void) | null;
   /** True if a map in the live database uses this picture. Others are not served. */
   isLivePicture(pictureId: string): boolean;
 }
@@ -181,7 +183,7 @@ export function createPictureRoutes(o: PictureRoutesOptions): PictureRoutes {
 
   async function removeQuietly(picture: PreparedPicture): Promise<void> {
     // Best effort: the refusal matters more, and the sweep at the next start removes the rest.
-    await removePicture(o.dataDir, picture.pictureId).catch(() => undefined);
+    await o.images.remove(picture.pictureId).catch(() => undefined);
   }
 
   /** Runs without `await` from the last sign-in check to the commit. */
@@ -220,12 +222,13 @@ export function createPictureRoutes(o: PictureRoutesOptions): PictureRoutes {
   async function upload(req: IncomingMessage, res: ServerResponse, isDm: () => boolean): Promise<void> {
     const gone = new AbortController();
     res.once('close', () => gone.abort());
-    let counted = false;
+    let end: (() => void) | null = null;
     try {
       const name = await checkUpload(req, isDm);
       if (uploads >= MAX_UPLOADS) throw new UploadRefused(503, 'busy');
+      end = o.beginUpload();
+      if (!end) throw new UploadRefused(503, 'busy');
       uploads += 1;
-      counted = true;
       giveBodyTime(req, UPLOAD_TIME_MS);
       const mapId = await takeUpload(req, name, gone.signal, isDm);
       answerJson(req, res, 200, { mapId });
@@ -235,7 +238,10 @@ export function createPictureRoutes(o: PictureRoutesOptions): PictureRoutes {
       if (!refusal) throw error;
       answerJson(req, res, refusal.status, refusal.body, { close: true });
     } finally {
-      if (counted) uploads -= 1;
+      if (end) {
+        uploads -= 1;
+        end();
+      }
     }
   }
 

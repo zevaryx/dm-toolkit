@@ -19,7 +19,6 @@ import { createConnectionLimit, lanAddresses } from './network.ts';
 import { createPictureRoutes, loadArt } from './pictures-http.ts';
 import type { PictureRoutes } from './pictures-http.ts';
 import { createSession } from './session.ts';
-import type { Session } from './session.ts';
 import { createSetup } from './setup.ts';
 import type { SetupState } from './setup.ts';
 import { createSockets } from './sockets.ts';
@@ -116,28 +115,6 @@ async function openCampaign(db: Db, isNew: boolean, images: Images, mapFile: str
   } else log('Old pictures were not cleaned up, because a backup or an older copy of the data could not be read.');
 }
 
-/** Lets a restore know about uploads, and refuses new ones while it runs. */
-function guardUploads(routes: PictureRoutes, session: Session): PictureRoutes {
-  return {
-    async handle(req, res, isDm) {
-      if (req.method !== 'POST' || !isDm()) return routes.handle(req, res, isDm);
-      const end = session.beginUpload();
-      if (!end) {
-        res.writeHead(503, {
-          'Content-Type': 'application/json', 'Cache-Control': 'no-store', Connection: 'close',
-        });
-        res.end(JSON.stringify({ error: 'busy' }));
-        return true;
-      }
-      try {
-        return await routes.handle(req, res, isDm);
-      } finally {
-        end();
-      }
-    },
-  };
-}
-
 function listen(server: Server, port: number, host: string): Promise<number> {
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -207,11 +184,11 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
       throw error;
     }),
   });
-  const pictures = guardUploads(createPictureRoutes({
+  const pictures = createPictureRoutes({
     dataDir: o.dataDir, images, tiles, art: parts.art,
     addMap: session.addMap, canAddMap: session.canAddMap,
-    isLivePicture: session.isLivePicture,
-  }), session);
+    beginUpload: session.beginUpload, isLivePicture: session.isLivePicture,
+  });
 
   const connections = createConnectionLimit(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
 

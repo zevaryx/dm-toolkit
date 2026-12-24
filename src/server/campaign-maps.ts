@@ -143,15 +143,20 @@ function carryOver(at: Square, size: TokenSize, from: Grid, to: Grid): Square {
   }, size, 'bad-grid');
 }
 
+/** False if a token of this size is bigger than the whole map. */
+export function isRoomFor({ cols, rows }: Grid, size: TokenSize): boolean {
+  return sizeInSquares(size) <= Math.min(cols, rows);
+}
+
 /** The nearest place where the token is wholly on the map. */
 export function shiftOnto(
-  { cols, rows }: Grid, at: Square, size: TokenSize, ifTooLarge: 'bad-grid' | 'off-map',
+  grid: Grid, at: Square, size: TokenSize, ifTooLarge: 'bad-grid' | 'off-map',
 ): Square {
+  if (!isRoomFor(grid, size)) throw new Refused(ifTooLarge);
   const side = sizeInSquares(size);
-  if (side > cols || side > rows) throw new Refused(ifTooLarge);
   return {
-    col: Math.min(Math.max(at.col, 0), cols - side),
-    row: Math.min(Math.max(at.row, 0), rows - side),
+    col: Math.min(Math.max(at.col, 0), grid.cols - side),
+    row: Math.min(Math.max(at.row, 0), grid.rows - side),
   };
 }
 

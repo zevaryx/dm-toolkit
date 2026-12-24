@@ -57,7 +57,7 @@ async function round(t: TestContext, seed: number): Promise<number> {
   const dm = await openDm(port, await join6(port));
   const mapId = dm.dm.open.id;
   const gridId = dm.dm.open.play?.gridId ?? '';
-  const near = { col: 5, row: 5 };
+  const near = { col: 0, row: 0 };
   const add = await dm.send({
     name: 'token.add', mapId, kind: 'player', art: 'fighter', text: 'Kira', label: '', size: 'medium', count: 1, near,
   });
@@ -73,9 +73,9 @@ async function round(t: TestContext, seed: number): Promise<number> {
   let running = true;
   const gone = once(child, 'exit').then(() => { running = false; });
   setTimeout(() => child.kill('SIGKILL'), 60 + ((seed * 47) % 250));
-  // Each move goes to a new square and each hide takes the next one, so the order can be checked.
-  for (let i = 0; running && i < 880; i += 1) {
-    const at = { col: i % 40, row: Math.floor(i / 40) };
+  // Each move goes one square on from the first, and each hide takes the next one, so the order can be checked.
+  for (let i = 0; running && i < 879; i += 1) {
+    const at = { col: (i + 1) % 40, row: Math.floor((i + 1) / 40) };
     send({ name: 'token.move', mapId, tokenId: kira, to: at, input: 'drag' });
     const one = new Uint8Array(110);
     one[i >> 3] = 1 << (i & 7);
@@ -97,13 +97,19 @@ async function round(t: TestContext, seed: number): Promise<number> {
   // Commands run in order, so a later one that is there means that all before it are.
   const token = tokens.find((x) => x.id === kira);
   assert.ok(token);
-  let lastMove = -1;
+  /** Squares along the way. 0 is where the token was put. */
+  let answeredMove = 0;
+  let sentMove = 0;
   let lastHide = -1;
-  sent.filter((s) => s.cmd.name === 'token.move').forEach((s, i) => { if (s.result?.ok) lastMove = i; });
+  for (const { result } of sent.filter((s) => s.cmd.name === 'token.move')) {
+    sentMove += 1;
+    if (result?.ok) answeredMove = sentMove;
+  }
   sent.filter((s) => s.cmd.name === 'areas.set').forEach((s, i) => { if (s.result?.ok) lastHide = i; });
   assert.ok(sent.every((s) => s.result === null || s.result.ok), JSON.stringify(sent.find((s) => s.result?.ok === false)));
   const movedTo = token.at.row * 40 + token.at.col;
-  if (lastMove >= 0) assert.ok(movedTo >= lastMove, `move ${lastMove} was answered, but ${movedTo} is saved`);
+  assert.ok(movedTo >= answeredMove && movedTo <= sentMove,
+    `move ${answeredMove} was answered and ${sentMove} was sent, but ${movedTo} is saved`);
   assert.ok(decodeSet(encodeSet(map.play.revealed), 40, 22));
   for (let i = 0; i <= lastHide; i += 1) {
     assert.equal((map.play.revealed[i >> 3] ?? 0) & (1 << (i & 7)), 0, `hide ${i} was answered, but is lost`);

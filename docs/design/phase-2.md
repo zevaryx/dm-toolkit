@@ -31,6 +31,7 @@ One new runtime package: `sharp`.
 | `src/server/setup.ts` | Fit and load test, moved out of `session.ts` unchanged | moved |
 | `src/server/session.ts` | Role check, dispatch, per-connection state, views | shrinks |
 | `src/server/views.ts` | Named-field views | changed |
+| `src/server/files.ts` | Flushing, and renaming a file another program holds | new |
 | `src/server/images.ts` | Runs image jobs, picture files, sweep | new |
 | `src/server/image-job.ts` | The child process: decode, resize, cut tiles | new |
 | `src/server/tiles.ts` | Masked tiles and their addresses | new |
@@ -90,7 +91,7 @@ CREATE INDEX placement_map ON placement(map_id);
 ```
 A monster has one placement. Deleting a map deletes its monsters first, in the same transaction. For a player `label` equals `name`.
 
-**Picture files never change.** A new grid writes a new `.tiles` file. Files are written and flushed under a temporary name, then renamed, before the row that names them is committed. Deleting a map deletes rows only. At start, `images.sweep` removes files that neither the live database nor any backup names. If any backup cannot be read, nothing is swept. So a backup is a small database copy, and it still works after its maps are deleted. The price: deleted pictures keep using disk while a backup names them. The README says to delete old files in `data/backups` and restart to free the space.
+**Picture files never change.** A new grid writes a new `.tiles` file. Files are written and flushed under a temporary name, then renamed, before the row that names them is committed. Deleting a map deletes rows only. If a starter map, a grid or an upload is refused after its files were made, they are removed at once. At start, `images.sweep` removes files that neither the live database nor any backup names. If any backup cannot be read, nothing is swept. So a backup is a small database copy, and it still works after its maps are deleted. The price: deleted pictures keep using disk while a backup names them. The README says to delete old files in `data/backups` and restart to free the space.
 
 **Backup.** `VACUUM INTO` a temporary file, `PRAGMA quick_check`, flush, rename. The reason is part of the file name. Backups are never deleted by the app; the view lists the newest 50. Uploads, starter maps and new grids are refused with `save-failed` if less than 500 MB would remain free, so that a full disk does not stop a Hide.
 
@@ -101,11 +102,11 @@ A monster has one placement. Deleting a map deletes its monsters first, in the s
 **Restore**, one path for the button and the flag:
 1. Copy the backup to `campaign.db.new`, migrate the copy, check it, check every id, grid range and `revealed` length, and check that every picture file it names exists. Then checkpoint the copy, switch it to `journal_mode=DELETE`, close it and flush it, so that nothing is left in its own `-wal` file.
 2. Back up the current data as `before-restore`. If the current file is unreadable (flag only), copy it and its `-wal` file to `data/unreadable-<time>/`, which the sweep ignores.
-3. Close the live database. If a `-wal` or `-shm` file remains, keep a copy with the old database, then delete it before the rename: SQLite does not tie a WAL file to its database and could replay old changes onto the restored one. Rename over `campaign.db`, open again. If the rename fails, reopen the old file. If neither opens, stop the app with a message.
+3. Close the live database. If a `-wal` or `-shm` file remains, keep a copy with the old database, then delete it before the rename: SQLite does not tie a WAL file to its database and could replay old changes onto the restored one. Rename over `campaign.db`, flush the folder, open again. Renames are tried again for a short time while a virus scanner holds a file. If the rename fails, reopen the old file. Once it succeeded the restore is done: a failed flush is only logged. If neither file opens, or the open one cannot be read, stop the app with a message.
 
 A locked database means the app is running: `--restore` exits and changes nothing. Only corruption counts as unreadable. `--restore` takes `latest` or an exact name from the backup listing, never a path. `latest` skips `before-restore` files, so running it twice does not undo it.
 
-Restore refuses to start while an upload or image job is active, and new ones and all other commands get `busy` until it ends. After reopening it is a map switch: new `key`, all tile addresses dead, all public token ids new, then `tiles.show`, then views. Undo history, measurement and following are cleared.
+Restore refuses to start while an upload or image job is active, and new ones and all other commands get `busy` until it ends. After reopening it is a map switch: new `key`, all tile addresses dead, all public token ids new, then `tiles.show`, then views. Undo history, measurement and following are cleared. All of this also happens when the restore failed but the database was closed and opened again.
 
 **Private files.** `data/` is mode 0700 and its files 0600 where supported. All SQL values are bound, including the `VACUUM INTO` path.
 
@@ -124,7 +125,8 @@ export interface Db {
   readonly storageFailed: boolean;
   backups(): BackupInfo[];                         // newest first
   backup(reason: BackupReason): Promise<BackupInfo>;
-  restore(id: string): Promise<void>;              // id must be in backups()
+  /** `id` must be in backups(). Even when it rejects, `sql` may be a new one. */
+  restore(id: string): Promise<void>;
   /** Files named by the live data or any backup. Null if a backup cannot be read. */
   filesInUse(): { pictureIds: Set<string>; gridIds: Set<string> } | null;
   close(): void;
@@ -134,7 +136,8 @@ export function openDb(o: {
   /** Tests pass a longer list. */
   migrations?: readonly ((sql: DatabaseSync) => void)[];
 }): Promise<{ db: Db; isNew: boolean }>;
-export function restoreOffline(dataDir: string, which: string): Promise<void>;  // 'latest' or a file name
+/** `which` is 'latest' or a file name. */
+export function restoreOffline(dataDir: string, which: string, o?: { log?(line: string): void }): Promise<void>;
 
 // images.ts
 export type ImageError = 'not-a-picture' | 'too-many-pixels' | 'damaged' | 'save-failed' | 'cancelled';
@@ -148,6 +151,8 @@ export interface Images {
   read(pictureId: string, file: 'picture.jpg' | 'thumb.jpg'): Promise<Buffer | null>;
   /** One clean JPEG from a .tiles file. */
   cleanTile(pictureId: string, gridId: string, index: number): Promise<Buffer>;
+  /** For a picture, or the tiles of one grid, that no map came to use. */
+  remove(pictureId: string, gridId?: string): Promise<void>;
   sweep(inUse: { pictureIds: Set<string>; gridIds: Set<string> }): Promise<void>;
   close(): Promise<void>;                          // kills a running job
 }
@@ -180,6 +185,8 @@ export function createPictureRoutes(o: {
   dataDir: string; images: Images; tiles: Tiles;
   /** Commits the new map. Throws SaveFailed, or Refused('limit'). */
   addMap(picture: PreparedPicture, name: string): { mapId: string };
+  /** Lets a restore know of the upload; the result ends it. Null while a restore runs. */
+  beginUpload(): (() => void) | null;
 }): PictureRoutes;
 
 // campaign.ts: every write goes through db.change; a refusal throws Refused, so nothing is half done
@@ -209,9 +216,9 @@ export interface Actor { kind: 'screen'; role: Role; connId: string; clientId: s
 
 **When a screen gets a view.** A DM gets one after every change, but status, join and leave updates reach DMs at most 4 times a second. A table gets one only if its content differs from the last, compared without `endsInMs`: passing time alone never causes a send. This also holds for delayed broadcasts and during table fit and the load test. `TableView.rev` is a separate counter that rises only then.
 
-**Backpressure.** Each connection has at most one view waiting to be sent. Newer views replace it, and the latest goes out when the socket drains. A result is sent only after a view that contains its change.
+**Backpressure.** Each connection has at most one view waiting to be sent. Newer views replace it, and the latest goes out when the socket drains. A result is sent only after a view that contains its change. A connection with 120 results waiting for that is dropped.
 
-**Limits in `sockets.ts`:** two `WebSocketServer` objects, so a table keeps the 4 KB limit and a DM gets 16 KB. Unsent bytes: 256 KB for a table, 1 MB for a DM. Table moves are limited to 5 a second per address and 10 in total, then `busy`, because each accepted one costs a disk flush. A move to the same square succeeds without a write or a broadcast.
+**Limits in `sockets.ts`:** two `WebSocketServer` objects, so a table keeps the 4 KB limit and a DM gets 16 KB. Unsent bytes: 256 KB for a table, 1 MB for a DM. Table moves are limited to 5 a second per address and 10 in total, then `busy`, because each accepted one costs a disk flush. A move to the same square succeeds without a write or a broadcast. Once the app is closing, new WebSockets get 503.
 
 ## 6. Protocol
 
@@ -309,8 +316,8 @@ New commands (phase 1 commands stay):
       size: TokenSize; count: number; near: Square }
   | { name: 'token.edit'; tokenId: string; text: string; label: string; size: TokenSize }
   | { name: 'token.shown'; tokenId: string; shown: boolean }
-  | { name: 'token.conditions'; tokenId: string; conditions: Condition[] }
-  | { name: 'token.place'; mapId: string; near: Square }                 // all players missing here
+  | { name: 'token.condition'; tokenId: string; condition: Condition; on: boolean }
+  | { name: 'token.place'; mapId: string; near: Square }                 // all players missing here who fit
   | { name: 'token.takeOff'; mapId: string; tokenId: string }  // players only
   | { name: 'token.delete'; tokenId: string }
   | { name: 'areas.set'; gridId: string; action: 'reveal' | 'hide'; squares: string }
@@ -345,10 +352,12 @@ Every new command has role `['dm']`. `token.move` becomes `['dm', 'table']`.
 **Rules worth stating**
 - `areas.set` keeps only the squares that really change, stores that set as the undo entry, and does nothing if it is empty. Undo flips exactly those squares and removes the entry.
 - A measurement stores its map. The table gets it only while that map is at the table and both ends are revealed.
-- `map.grid` with the same numbers only saves `drawLines` and hides nothing. Otherwise it cuts tiles, then in one transaction checks the lock and the map again, and that the map still has the `gridId` it had at the start (else `stale`), hides everything, moves tokens to the nearest square, and sets the view to the middle at 1 inch.
+- `map.grid` with the same numbers only saves `drawLines` and hides nothing. Otherwise it refuses a grid with less room than a token on the map needs (`bad-grid`), cuts tiles, then in one transaction checks the lock and the map again, and that the map still has the `gridId` it had at the start (else `stale`), hides everything, moves tokens to the nearest square, and sets the view to the middle at 1 inch.
 - `token.add` with a count above 1 adds ` 1`, ` 2` to the name and to a non-empty label. The numbered label must still fit 12 characters.
+- `token.condition` turns one condition on or off, so two devices ticking different ones at once both count.
+- `token.place` leaves out players too big for the map. It returns `off-map` only if there were players to place and none fits.
 - A token must fit on the map, else `off-map`. Making it bigger near an edge shifts it inwards.
-- Names are trimmed, control characters are refused, and length counts code points.
+- Names are trimmed, and length counts code points. Control characters and names that show nothing are refused. Zero-width characters and bidirectional controls are removed, except the zero-width joiners and variation selectors that build an emoji. A backup with older names that have them can still be restored.
 
 **Square sets.** One bit per square, `i = row * cols + col`, stored in byte `i >> 3` as `1 << (i & 7)`, sent as base64. A 200 x 200 map is 5000 bytes, 6668 characters. Decoding refuses a wrong length or a set padding bit.
 
@@ -419,6 +428,7 @@ Vector: 3 x 3 with (0,0), (2,0) and (2,2) set is bytes `05 01`, text `BQE=`. Dis
 |---|---|
 | 200 | `{ mapId }` |
 | 400 / 401 / 409 / 507 | `{ error: 'bad-name' }` / `'signed-out'` / `'limit'` / `'save-failed'` |
+| 503 | `{ error: 'busy' }`: two uploads are running, or a restore |
 | 413 | `{ error: 'too-large' }`, from `Content-Length` or while counting bytes |
 | 415 | `{ error: 'not-a-picture' }` |
 | 422 | `{ error: 'damaged' }` or `{ error: 'too-many-pixels', widthPx, heightPx }` |

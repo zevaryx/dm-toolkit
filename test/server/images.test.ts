@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import fs, { mkdir, readFile, readdir, rm, stat, symlink } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import sharp from 'sharp';
-import { createImages, looksLikePicture, newPictureId, removePicture, tilePxFor } from '../../src/server/images.ts';
+import { createImages, looksLikePicture, newPictureId, tilePxFor } from '../../src/server/images.ts';
 import type { ImageError, Images } from '../../src/server/images.ts';
 import type { Grid } from '../../src/shared/protocol.ts';
 import { filesIn, paint, squareOf, tempDir, until, writeIn } from './pictures-helpers.ts';
@@ -225,6 +226,57 @@ test('cancelling works while waiting and while running, and leaves no files', as
   assert.deepEqual(await filesIn(data), []);
 });
 
+test('an abort just before the job starts no process', async (t) => {
+  const { dir, data, images } = await setUp(t);
+  const source = await writeIn(dir, 'a.png', await paint(40, 40, () => RED).png().toBuffer());
+  const gone = new AbortController();
+  const chmod = t.mock.method(fs, 'chmod', async () => gone.abort()); // the last step before it
+  const fork = t.mock.method(childProcess, 'fork');
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(images.prepare(source, gone.signal), code('cancelled'));
+  } finally {
+    chmod.mock.restore();
+    fork.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(chmod.mock.callCount(), 1);
+  assert.equal(fork.mock.callCount(), 0);
+  assert.deepEqual(await filesIn(data), []);
+});
+
+test('files that cannot be flushed in place are removed again', { skip: process.platform === 'win32' }, async (t) => {
+  const { dir, data, images } = await setUp(t);
+  const source = await writeIn(dir, 'a.png', await paint(40, 40, () => RED).png().toBuffer());
+  const picture = await images.prepare(source);
+  const before = await filesIn(data);
+  const real = fs.open;
+  const parents = [join(data, 'pictures'), join(data, 'pictures', picture.pictureId)];
+  const open = t.mock.method(fs, 'open', (...args: Parameters<typeof fs.open>) => (parents.includes(String(args[0]))
+    ? Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO', syscall: 'open' }))
+    : real(...args)));
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(images.prepare(source), code('save-failed'));
+    await assert.rejects(images.cut(picture, whole(40, 40, 4, 4)), code('save-failed'));
+  } finally {
+    open.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(await filesIn(data), before);
+});
+
+test('remove takes one grid, or the whole picture', async (t) => {
+  const { dir, data, images } = await setUp(t);
+  const picture = await images.prepare(await writeIn(dir, 'a.png', await paint(40, 40, () => RED).png().toBuffer()));
+  const before = await filesIn(data);
+  const { gridId } = await images.cut(picture, whole(40, 40, 4, 4));
+  await images.remove(picture.pictureId, gridId);
+  assert.deepEqual(await filesIn(data), before);
+  await images.remove(picture.pictureId);
+  assert.deepEqual(await readdir(join(data, 'pictures')), []);
+});
+
 test('a full disk is refused before the job', async (t) => {
   const { dir, data, images } = await setUp(t);
   const source = await writeIn(dir, 'a.png', await paint(40, 40, () => RED).png().toBuffer());
@@ -253,7 +305,7 @@ test('a disk error while keeping the files is save-failed, and leaves no files',
 });
 
 test('a bad grid, bad ids and bad tile numbers are refused', async (t) => {
-  const { dir, data, images } = await setUp(t);
+  const { dir, images } = await setUp(t);
   const picture = await images.prepare(await writeIn(dir, 'a.png', await paint(40, 40, () => RED).png().toBuffer()));
   const { pictureId } = picture;
   await assert.rejects(images.cut(picture, { ...whole(40, 40, 4, 4), cols: 100_000 }), /cannot be cut/);
@@ -264,7 +316,8 @@ test('a bad grid, bad ids and bad tile numbers are refused', async (t) => {
     assert.equal(await images.read(bad, 'picture.jpg'), null, bad);
     await assert.rejects(images.cleanTile(bad, gridId, 0), /Not a picture id/);
     await assert.rejects(images.cleanTile(pictureId, bad, 0), /Not a picture id/);
-    await assert.rejects(removePicture(data, bad), /Not a picture id/);
+    await assert.rejects(images.remove(bad), /Not a picture id/);
+    await assert.rejects(images.remove(pictureId, bad), /Not a picture id/);
   }
   assert.equal(await images.read(newPictureId(), 'picture.jpg'), null);
   for (const index of [-1, 1, 0.5, NaN, 1e9]) await assert.rejects(images.cleanTile(pictureId, gridId, index), /No such tile/);

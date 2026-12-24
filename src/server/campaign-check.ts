@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { isGoodGrid } from '../shared/grid.ts';
-import { cleanName } from '../shared/parse.ts';
+import { isSavedName } from '../shared/parse.ts';
 import { LIMITS } from '../shared/protocol.ts';
 import { decodeSet, encodeSet } from '../shared/squares.ts';
 import { snapCentre } from '../shared/table-view.ts';
@@ -26,7 +26,7 @@ function must(ok: boolean, what: string): void {
 }
 
 function checkMap({ name, picture, play }: MapRow): void {
-  must(cleanName(name, LIMITS.mapName) === name, 'a map name');
+  must(isSavedName(name, LIMITS.mapName), 'a map name');
   const size = { w: picture.widthPx, h: picture.heightPx };
   must(size.w > 0 && size.h > 0, 'a picture size');
   if (!play) return;
@@ -40,8 +40,8 @@ function checkMap({ name, picture, play }: MapRow): void {
 
 function checkToken(token: TokenRow, { play }: MapRow): void {
   const isPlayer = token.kind === 'player';
-  must(cleanName(token.name, isPlayer ? LIMITS.name : LIMITS.privateName) === token.name, 'a token name');
-  must(cleanName(token.label, LIMITS.name, 0) === token.label, 'a token label');
+  must(isSavedName(token.name, isPlayer ? LIMITS.name : LIMITS.privateName), 'a token name');
+  must(isSavedName(token.label, LIMITS.name, 0), 'a token label');
   must(!isPlayer || token.label === token.name, 'the label of a player');
   must(ART.test(token.art), 'a token picture');
   must(play !== null && fitsOnMap(play.grid, token.at, token.size), 'the place of a token');

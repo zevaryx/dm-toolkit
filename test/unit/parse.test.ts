@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanName, isClientId, parseClientMessage } from '../../src/shared/parse.ts';
+import { cleanName, isClientId, isSavedName, parseClientMessage } from '../../src/shared/parse.ts';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import type { Command, CommandName } from '../../src/shared/protocol.ts';
 
@@ -43,7 +43,7 @@ const valid: { [K in CommandName]: Extract<Command, { name: K }> } = {
   },
   'token.edit': { name: 'token.edit', tokenId: 't1', text: 'Kira', label: 'Kira', size: 'medium' },
   'token.shown': { name: 'token.shown', tokenId: 't1', shown: true },
-  'token.conditions': { name: 'token.conditions', tokenId: 't1', conditions: ['prone', 'blinded'] },
+  'token.condition': { name: 'token.condition', tokenId: 't1', condition: 'prone', on: true },
   'token.place': { name: 'token.place', mapId: 'm1', near: { col: 0, row: 0 } },
   'token.takeOff': { name: 'token.takeOff', mapId: 'm1', tokenId: 't1' },
   'token.delete': { name: 'token.delete', tokenId: 't1' },
@@ -215,6 +215,25 @@ test('names are trimmed, counted in code points and free of control characters',
   assert.equal(cleanName('  ', 12, 0), '');
 });
 
+test('names lose invisible characters, but emoji stay whole', () => {
+  const invisible = ['\u200b', '\u200c', '\u200d', '\u200e', '\u200f', '\u061c', '\u202a', '\u202e', '\u2060',
+    '\u2066', '\u2069', '\ufeff', '\u00ad', '\ufe0f', '\u3164', '\u{e0041}'];
+  for (const c of invisible) {
+    const what = c.codePointAt(0)?.toString(16);
+    assert.equal(cleanName(`${c}Ki${c}${c}ra${c}`, 4), 'Kira', what);
+    assert.equal(cleanName(` ${c} Kira`, 4), 'Kira', what);
+    assert.equal(cleanName(c, 12), null, what);
+    assert.equal(cleanName(`${c} ${c}`, 12, 0), '', what);
+  }
+  for (const nothing of ['\u2800', '\u3000', '\u0301', '\u2800 \u200b\u2800']) assert.equal(cleanName(nothing, 12), null);
+  const emoji = ['\u{1f468}\u200d\u{1f469}\u200d\u{1f467}', '\u{1f3f3}\ufe0f\u200d\u{1f308}', '\u2764\ufe0f', '1\ufe0f\u20e3',
+    '\u{1f469}\u{1f3fd}\u200d\u{1f680}', '\u{1f9d9}\u{1f3fb}\u200d\u2640\ufe0f', '\u{1f1e9}\u{1f1ea}'];
+  for (const e of emoji) assert.equal(cleanName(`${e} Kira ${e}`, 60), `${e} Kira ${e}`, e);
+  assert.equal(cleanName('\u2764\ufe0f\ufe0f\u200d', 12), '\u2764\ufe0f');
+  assert.equal(cleanName('\u05d3\u05e0\u05d9 \u0639\u0644\u064a', 12), '\u05d3\u05e0\u05d9 \u0639\u0644\u064a', 'other scripts');
+  assert.ok(isSavedName('Ki\u200bra', 12) && !isSavedName(' Kira', 12) && !isSavedName('', 12));
+});
+
 test('name limits of each command', () => {
   const rename = valid['map.rename'];
   const add = valid['token.add'];
@@ -248,9 +267,10 @@ test('values outside the lists and ranges are refused', () => {
     { ...valid['token.add'], count: 1.5 },
     { ...valid['token.add'], near: { col: 0.5, row: 0 } },
     { ...valid['token.edit'], size: 'Large' },
-    { ...valid['token.conditions'], conditions: ['prone', 'prone'] },
-    { ...valid['token.conditions'], conditions: ['sleepy'] },
-    { ...valid['token.conditions'], conditions: 'prone' },
+    { ...valid['token.condition'], condition: 'sleepy' },
+    { ...valid['token.condition'], condition: ['prone'] },
+    { ...valid['token.condition'], on: 1 },
+    { name: 'token.conditions', tokenId: 't1', conditions: ['prone'] },
     { ...valid['areas.set'], action: 'toggle' },
     { ...valid['areas.set'], squares: '' },
     { ...valid['areas.set'], squares: 'BQE' },
@@ -274,9 +294,9 @@ test('values outside the lists and ranges are refused', () => {
   );
 });
 
-test('the largest square set and an empty condition list are accepted', () => {
+test('the largest square set and turning things off are accepted', () => {
   assert.ok(send({ ...valid['areas.set'], squares: `${'A'.repeat(6667)}=` }));
-  assert.ok(send({ ...valid['token.conditions'], conditions: [] }));
+  assert.ok(send({ ...valid['token.condition'], on: false }));
   assert.ok(send({ ...valid['table.follow'], on: false, centre: null }));
 });
 

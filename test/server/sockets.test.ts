@@ -11,6 +11,7 @@ import { createSession } from '../../src/server/session.ts';
 import type { Session } from '../../src/server/session.ts';
 import { createSetup } from '../../src/server/setup.ts';
 import { createSockets } from '../../src/server/sockets.ts';
+import type { Sockets } from '../../src/server/sockets.ts';
 import { TIMING } from '../../src/shared/protocol.ts';
 import { createTiles } from '../../src/server/tiles.ts';
 import { firstCampaign } from './campaign-rig.ts';
@@ -21,7 +22,7 @@ const PHONE = '192.168.1.31';
 const OWN = '127.0.0.1';
 
 interface Rig {
-  port: number; cookie: string; session: Session; db: Db;
+  port: number; cookie: string; session: Session; db: Db; sockets: Sockets;
   /** Where the next connections seem to come from. */
   from: string;
   /** Moves the server's clock forward. */
@@ -48,7 +49,7 @@ async function rig(t: TestContext): Promise<Rig> {
   const realNow = performance.now.bind(performance);
   t.mock.method(performance, 'now', () => realNow() + skipped);
   const r: Rig = {
-    session, db, port: 0, cookie: joined.cookie.split(';')[0] ?? '', from: PHONE,
+    session, db, sockets, port: 0, cookie: joined.cookie.split(';')[0] ?? '', from: PHONE,
     skip: (ms) => { skipped += ms; },
   };
   server.on('upgrade', (req, socket, head) => {
@@ -251,4 +252,40 @@ test('a slow DM gets the newest view once, and each result after the view with i
     if (m.t === 'result') assert.ok(col >= answered++, `result ${answered} came too early`);
   }
   assert.equal(dm.dm.open.tokens[0]?.col, 19);
+});
+
+test('a client that sends but never reads is dropped once 120 results wait', { timeout: 60_000 }, async (t) => {
+  const r = await rig(t);
+  const { dm, move } = await bothScreens(r);
+  // Long lists, so that a few views fill what the network holds.
+  const picture = { pictureId: 'A'.repeat(22), widthPx: 100, heightPx: 100 };
+  for (let i = 1; i < 100; i += 1) r.session.addMap(picture, `${i} `.padEnd(60, 'x'));
+  let left = false;
+  const { dmLeft } = r.session;
+  r.session.dmLeft = (id) => {
+    left = true;
+    dmLeft(id);
+  };
+  let answered = 0;
+  const { handle } = r.session;
+  r.session.handle = (actor, cmd) => {
+    answered += 1;
+    return handle(actor, cmd);
+  };
+  dm.ws.pause(); // stops reading from the TCP socket
+  // One by one, so that each has a view of its own.
+  for (let i = 0; i < 2000 && !left; i += 1) {
+    if (i % 50 === 0) r.skip(1000); // more than a second's messages
+    dm.ws.send(JSON.stringify({ t: 'cmd', id: i, cmd: move(i % 40) }));
+    await until(() => answered > i || left, 'the command');
+  }
+  assert.ok(left && answered > 120, `${answered} commands, and the connection is still kept`);
+});
+
+test('no new WebSocket is accepted once the app is closing', async (t) => {
+  const r = await rig(t);
+  r.from = OWN;
+  r.sockets.close();
+  assert.equal(await new Client(r.port, 'table').refused(), 503);
+  assert.equal(await new Client(r.port, 'dm', { cookie: r.cookie }).refused(), 503);
 });

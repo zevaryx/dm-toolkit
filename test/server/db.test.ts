@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import fs, { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -253,6 +254,77 @@ test('if the file cannot be put in place the old one is opened again; if neither
     writeFileSync(join(dataDir, 'campaign.db'), 'broken'.repeat(1000));
   };
   await assert.rejects(db.restore(id), StorageLost);
+});
+
+const failure = (code: string): Error => Object.assign(new Error(code), { code, syscall: 'test' });
+
+test('a restore is done once the file is in place, even if the folder cannot be flushed', { skip: !onUnix }, async (t) => {
+  const dataDir = await folder(t);
+  (await firstCampaign(dataDir)).close();
+  const lines: string[] = [];
+  const log = (line: string): void => void lines.push(line);
+  const { db } = await openDb({ dataDir, log });
+  const { id } = await db.backup('made-by-you');
+  setEdition(db, '2014');
+  const real = fs.open;
+  const open = t.mock.method(fs, 'open', (...args: Parameters<typeof fs.open>) =>
+    (args[0] === dataDir ? Promise.reject(failure('EIO')) : real(...args)));
+  syncBuiltinESMExports();
+  try {
+    await db.restore(id);
+    assert.equal(editionOf(db.sql), '2024');
+    setEdition(db, '2014');
+    db.close();
+    await restoreOffline(dataDir, id, { log });
+  } finally {
+    open.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(await savedEdition(dataDir), '2024');
+  assert.equal(lines.length, 2);
+  for (const line of lines) assert.match(line, /was restored, but .*: EIO$/);
+});
+
+test('a file that another program holds for a moment is renamed a little later', async (t) => {
+  const dataDir = await folder(t);
+  const db = await firstCampaign(dataDir);
+  t.after(() => db.close());
+  const real = fs.rename;
+  const codes = ['EBUSY', 'EPERM', 'EACCES'];
+  const held = [...codes];
+  const mocked = t.mock.method(fs, 'rename', (from: string, to: string) => {
+    const code = held.shift();
+    return code === undefined ? real(from, to) : Promise.reject(failure(code));
+  });
+  syncBuiltinESMExports();
+  try {
+    const { id } = await db.backup('made-by-you');
+    setEdition(db, '2014');
+    let renames = 0;
+    mocked.mock.mockImplementation((from: string, to: string) => {
+      renames += to.endsWith('campaign.db') ? 1 : 0;
+      return to.endsWith('campaign.db') && renames <= codes.length
+        ? Promise.reject(failure(codes[renames - 1] ?? '')) : real(from, to);
+    });
+    await db.restore(id);
+    assert.equal(renames, codes.length + 1);
+    assert.equal(editionOf(db.sql), '2024');
+    mocked.mock.mockImplementation(() => Promise.reject(failure('ENOSPC')));
+    const before = mocked.mock.callCount();
+    await assert.rejects(db.backup('made-by-you'), SaveFailed);
+    assert.equal(mocked.mock.callCount() - before, 1, 'other errors are not tried again');
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('a backup whose names have invisible characters, as older versions allowed, can be restored', async (t) => {
+  const db = await firstCampaign(await folder(t), { col: 1, row: 1 });
+  t.after(() => db.close());
+  db.change((sql) => sql.exec("UPDATE map SET name = 'Ca' || char(8203) || 've'"));
+  const { id } = await db.backup('made-by-you');
+  await db.restore(id);
 });
 
 // ---- Restore with the flag

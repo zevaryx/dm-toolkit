@@ -20,6 +20,8 @@ const MAX_TABLES_PER_ADDRESS = 4;
 const MAX_DMS = 16;
 /** A client that lets this much pile up is not reading, and is dropped. */
 const MAX_UNSENT_BYTES: Record<Role, number> = { table: 256 * 1024, dm: 1024 * 1024 };
+/** Results waiting for a view, which is about two seconds of messages at the limit. */
+const MAX_WAITING_RESULTS = 120;
 /** Table moves, because each accepted one costs a disk flush. */
 const MAX_TABLE_MOVES_PER_ADDRESS = 5;
 const MAX_TABLE_MOVES = 10;
@@ -92,6 +94,7 @@ export function createSockets(o: SocketsOptions): Sockets {
   let tableMoves: { address: string; at: number }[] = [];
   const pending: Record<Role, NodeJS.Timeout | null> = { table: null, dm: null };
   let nextId = 1;
+  let closing = false;
   let linesSince = 0;
   let lines = 0;
 
@@ -150,8 +153,9 @@ export function createSockets(o: SocketsOptions): Sockets {
   }
 
   function sendResult(conn: Conn, result: ServerMessage): void {
-    if (conn.viewDue) conn.results.push(result);
-    else send(conn, result);
+    if (!conn.viewDue) send(conn, result);
+    else if (conn.results.length >= MAX_WAITING_RESULTS) terminate(conn);
+    else conn.results.push(result);
   }
 
   function broadcast(role: Role): void {
@@ -261,6 +265,7 @@ export function createSockets(o: SocketsOptions): Sockets {
   }
 
   function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, secure: boolean): void {
+    if (closing) return refuse(socket, '503 Service Unavailable');
     const caller = callerOf(req.socket);
     if (!caller) return void socket.destroy();
     if (!passesGuard(req, secure, true)) return refuse(socket, '403 Forbidden');
@@ -333,6 +338,7 @@ export function createSockets(o: SocketsOptions): Sockets {
       }
     },
     close() {
+      closing = true;
       clearInterval(heartbeat);
       for (const timer of Object.values(pending)) if (timer) clearTimeout(timer);
       for (const conn of conns) {

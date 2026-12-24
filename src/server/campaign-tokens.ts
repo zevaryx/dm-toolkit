@@ -5,7 +5,7 @@ import { CONDITIONS, LIMITS, TOKEN_SIZES } from '../shared/protocol.ts';
 import type { Command, Condition, Grid, Square, TokenKind, TokenSize } from '../shared/protocol.ts';
 import { footprint, sizeInSquares } from '../shared/squares.ts';
 import { STARTER_TOKENS } from '../shared/starters.ts';
-import { knownMap, playOf, shiftOnto } from './campaign-maps.ts';
+import { isRoomFor, knownMap, playOf, shiftOnto } from './campaign-maps.ts';
 import { newId, readCampaign, readPlayers, readToken, readTokens, Refused } from './campaign.ts';
 import type { TokenRow } from './campaign.ts';
 import { int, oneOf, text } from './rows.ts';
@@ -104,23 +104,28 @@ export function showToken(sql: DatabaseSync, mapId: string, tokenId: string, sho
   sql.prepare('UPDATE token SET shown = ? WHERE id = ?').run(Number(shown), tokenId);
 }
 
-export function setConditions(
-  sql: DatabaseSync, mapId: string, tokenId: string, conditions: readonly Condition[],
+/** Changes one condition, so that two devices ticking different ones at once both count. */
+export function setCondition(
+  sql: DatabaseSync, mapId: string, tokenId: string, condition: Condition, on: boolean,
 ): void {
-  knownToken(sql, mapId, tokenId);
-  const ordered = CONDITIONS.filter((c) => conditions.includes(c));
-  sql.prepare('UPDATE token SET conditions = ? WHERE id = ?').run(JSON.stringify(ordered), tokenId);
+  const { conditions } = knownToken(sql, mapId, tokenId);
+  if (conditions.includes(condition) === on) return;
+  const next = CONDITIONS.filter((c) => (c === condition ? on : conditions.includes(c)));
+  sql.prepare('UPDATE token SET conditions = ? WHERE id = ?').run(JSON.stringify(next), tokenId);
 }
 
-/** Puts every player who is not on this map near one square. */
+/** Puts every player who is not on this map near one square, except those too big for the map. */
 export function placePlayers(sql: DatabaseSync, mapId: string, near: Square): void {
   const { grid } = playOf(knownMap(sql, mapId));
   const tokens = readTokens(sql, mapId);
   const missing = sql.prepare(`SELECT id, size FROM token WHERE kind = 'player'
-    AND id NOT IN (SELECT token_id FROM placement WHERE map_id = ?) ORDER BY rowid`).all(mapId);
-  if (tokens.length + missing.length > LIMITS.tokensOnMap) throw new Refused('limit');
+    AND id NOT IN (SELECT token_id FROM placement WHERE map_id = ?) ORDER BY rowid`).all(mapId)
+    .map((row) => ({ id: text(row, 'id'), size: oneOf(TOKEN_SIZES, row.size, 'size') }));
+  const fitting = missing.filter(({ size }) => isRoomFor(grid, size));
+  if (missing.length > 0 && fitting.length === 0) throw new Refused('off-map');
+  if (tokens.length + fitting.length > LIMITS.tokensOnMap) throw new Refused('limit');
   const nextPlace = placesNear(grid, near, tokens);
-  for (const row of missing) place(sql, text(row, 'id'), mapId, nextPlace(oneOf(TOKEN_SIZES, row.size, 'size')));
+  for (const { id, size } of fitting) place(sql, id, mapId, nextPlace(size));
 }
 
 export function takeOff(sql: DatabaseSync, mapId: string, tokenId: string): void {

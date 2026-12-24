@@ -41,6 +41,9 @@ export function fakeImages(dataDir: string): FakeImages {
     },
     read: () => Promise.resolve(null),
     cleanTile: () => Promise.reject(new Error('no tiles in this test')),
+    async remove(pictureId, gridId) {
+      await rm(join(home, pictureId, gridId === undefined ? '' : `${gridId}.tiles`), { recursive: true });
+    },
     async sweep({ pictureIds, gridIds }) {
       images.swept += 1;
       for (const id of await readdir(home).catch(() => [])) {

@@ -167,8 +167,8 @@ export type Command =
       size: TokenSize; count: number; near: Square }
   | { name: 'token.edit'; tokenId: string; text: string; label: string; size: TokenSize }
   | { name: 'token.shown'; tokenId: string; shown: boolean }
-  | { name: 'token.conditions'; tokenId: string; conditions: Condition[] }
-  | { name: 'token.place'; mapId: string; near: Square }                 // all players missing here
+  | { name: 'token.condition'; tokenId: string; condition: Condition; on: boolean }
+  | { name: 'token.place'; mapId: string; near: Square }                 // all players missing here who fit
   | { name: 'token.takeOff'; mapId: string; tokenId: string }  // players only
   | { name: 'token.delete'; tokenId: string }
   | { name: 'areas.set'; gridId: string; action: 'reveal' | 'hide'; squares: string }
@@ -197,7 +197,7 @@ export const COMMAND_ROLES: Record<CommandName, readonly Role[]> = {
   'test.sample': ['table'], 'test.failed': ['table'],
   'map.open': ['dm'], 'map.starter': ['dm'], 'map.rename': ['dm'], 'map.grid': ['dm'],
   'map.delete': ['dm'],
-  'token.add': ['dm'], 'token.edit': ['dm'], 'token.shown': ['dm'], 'token.conditions': ['dm'],
+  'token.add': ['dm'], 'token.edit': ['dm'], 'token.shown': ['dm'], 'token.condition': ['dm'],
   'token.place': ['dm'], 'token.takeOff': ['dm'], 'token.delete': ['dm'],
   'areas.set': ['dm'], 'areas.undo': ['dm'],
   'table.show': ['dm'], 'table.move': ['dm'], 'table.scale': ['dm'], 'table.follow': ['dm'],

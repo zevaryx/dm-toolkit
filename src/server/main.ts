@@ -136,7 +136,7 @@ async function main(): Promise<void> {
 
   const dataDir = join(ROOT, 'data');
   if (flags.show === 'restore') {
-    await restoreOffline(dataDir, flags.which);
+    await restoreOffline(dataDir, flags.which, { log: (line) => console.log(line) });
     return console.log('Backup restored. Start the app with: npm start');
   }
 

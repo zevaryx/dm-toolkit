@@ -42,6 +42,7 @@ async function start(
       return { mapId: 'new-map' };
     },
     canAddMap: () => true,
+    beginUpload: () => () => undefined,
     isLivePicture: (id) => added.some(({ picture }) => picture.pictureId === id),
     ...o,
   });
@@ -141,6 +142,26 @@ test('the map limit, a full disk and a failed save are refused', async (t) => {
   await assertNoFiles(server);
 });
 
+test('a restore refuses uploads, and hears of the end of each one it let in', async (t) => {
+  let restoring = true;
+  let running = 0;
+  const server = await start(t, {
+    beginUpload() {
+      if (restoring) return null;
+      running += 1;
+      return () => { running -= 1; };
+    },
+  });
+  const large = openUpload(server, { 'content-length': LIMITS.uploadBytes });
+  large.write(Buffer.alloc(1_000_000)); // never ended
+  assertRefused(await readReply(large), 503, { error: 'busy' });
+  await assertNoFiles(server);
+  restoring = false;
+  assert.equal((await upload(server, png)).status, 200);
+  assertRefused(await upload(server, 'only text here'), 415, { error: 'not-a-picture' });
+  await until(() => running === 0, 'both to end');
+});
+
 test('an unexpected error while adding the map keeps its files and tells nothing', async (t) => {
   const server = await start(t, { addMap: () => { throw new Error('SECRET detail'); } });
   const reply = await upload(server, png);
@@ -157,6 +178,7 @@ test('signing out during the upload stops it', async (t) => {
   const added: TestRoutes['added'] = [];
   const pictures = createPictureRoutes({
     dataDir, tiles: deadTiles, art: new Map(), canAddMap: () => true, isLivePicture: () => false,
+    beginUpload: () => () => undefined,
     addMap: () => { throw new Error('must not be called'); },
     images: {
       ...images,

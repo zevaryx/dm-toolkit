@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { mock, test } from 'node:test';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import type { Command, Grid } from '../../src/shared/protocol.ts';
+import { SaveFailed, StorageLost } from '../../src/server/db.ts';
+import { ImageFailure } from '../../src/server/images.ts';
 import { DM, DM2, FULL_HD, SAMPLE_GRID, TABLE, box, campaignRig, fails, ok } from './campaign-rig.ts';
 import type { CampaignRig } from './campaign-rig.ts';
 
@@ -39,7 +43,7 @@ function everyCommand(r: CampaignRig): { [K in Command['name']]: Extract<Command
     },
     'token.edit': { name: 'token.edit', tokenId, text: 'x', label: '', size: 'tiny' },
     'token.shown': { name: 'token.shown', tokenId, shown: true },
-    'token.conditions': { name: 'token.conditions', tokenId, conditions: [] },
+    'token.condition': { name: 'token.condition', tokenId, condition: 'prone', on: true },
     'token.place': { name: 'token.place', mapId, near: at },
     'token.takeOff': { name: 'token.takeOff', mapId, tokenId },
     'token.delete': { name: 'token.delete', tokenId },
@@ -212,6 +216,61 @@ test('a grid that took long is checked again before it is saved', async (t) => {
   release();
   await fails(changing, 'table-locked');
   assert.equal(r.view().maps[0]?.size?.cols, 40);
+});
+
+test('a grid too small for a token on the map is refused before any tiles are cut', async (t) => {
+  const r = await campaignRig(t);
+  await r.add({ size: 'gargantuan' });
+  let cuts = 0;
+  const { cut } = r.images;
+  r.images.cut = (picture, grid) => {
+    cuts += 1;
+    return cut(picture, grid);
+  };
+  const grid = { x0: 0, y0: 0, cellW: 2000 / 6, cellH: 1100 / 3, cols: 6, rows: 3 };
+  await fails(r.dm({ name: 'map.grid', mapId: r.mapId(), grid, drawLines: false }), 'bad-grid');
+  assert.equal(cuts, 0);
+  await ok(r.dm({ name: 'map.grid', mapId: r.mapId(), grid: { ...grid, cellH: 275, rows: 4 }, drawLines: false }));
+  assert.equal(cuts, 1);
+});
+
+test('a starter map or grid that is refused or fails leaves no files', async (t) => {
+  const r = await campaignRig(t);
+  const mapId = r.mapId();
+  const pictures = join(r.dataDir, 'pictures');
+  const files = async (): Promise<string[]> => (await readdir(pictures, { recursive: true })).sort();
+  const before = await files();
+  const { cut } = r.images;
+
+  r.images.cut = () => Promise.reject(new ImageFailure('damaged'));
+  await fails(r.dm({ name: 'map.starter', starterId: 'cave' }), 'damaged');
+  assert.deepEqual(await files(), before, 'the tiles of a starter map failed');
+  r.images.cut = () => Promise.reject(new Error('no process'));
+  await assert.rejects(r.dm({ name: 'map.starter', starterId: 'cave' }), /no process/);
+  assert.deepEqual(await files(), before, 'the job could not start');
+
+  const { change } = r.db;
+  const failing = () => { throw new SaveFailed('disk'); };
+  r.images.cut = async (picture, grid) => {
+    const result = await cut(picture, grid);
+    r.db.change = failing;
+    return result;
+  };
+  for (const cmd of [
+    { name: 'map.starter', starterId: 'cave' }, { name: 'map.grid', mapId, grid: HALF, drawLines: false },
+  ] as const) {
+    await fails(r.dm(cmd), 'save-failed');
+    r.db.change = change;
+    assert.deepEqual(await files(), before, `${cmd.name} was not saved`);
+  }
+
+  r.images.cut = async (picture, grid) => {
+    const result = await cut(picture, grid);
+    await ok(r.dm({ name: 'table.lock', locked: true }));
+    return result;
+  };
+  await fails(r.dm({ name: 'map.grid', mapId, grid: HALF, drawLines: false }), 'table-locked');
+  assert.deepEqual(await files(), before, 'the grid was refused');
 });
 
 // ---- Areas
@@ -390,7 +449,7 @@ test('hidden changes and passing time give the table no new view', async (t) => 
   const { rev } = r.tableView();
   await r.quiet(async () => {
     await ok(r.dm({ name: 'token.move', mapId: r.mapId(), tokenId: goblin.id, to: { col: 1, row: 1 }, input: 'drag' }));
-    await ok(r.dm({ name: 'token.conditions', tokenId: goblin.id, conditions: ['prone'] }));
+    await ok(r.dm({ name: 'token.condition', tokenId: goblin.id, condition: 'prone', on: true }));
     await ok(r.dm({ name: 'token.edit', tokenId: goblin.id, text: 'Other', label: 'L', size: 'large' }));
     await ok(r.dm({ name: 'campaign.edition', edition: '2014' }));
     await ok(r.dm({ name: 'backup.make' }));
@@ -498,6 +557,50 @@ test('a restore is a map switch and clears what is only in memory', async (t) =>
   assert.equal(after.tokens.length, 1);
   assert.notEqual(after.tokens[0]?.id, before.tokens[0]?.id);
   await ok(r.dm({ name: 'campaign.edition', edition: '2024' }));
+});
+
+test('a restore that fails after the database was opened again starts over from what is there', async (t) => {
+  const r = await campaignRig(t);
+  const mapId = r.mapId();
+  const backupId = await ok(r.dm({ name: 'backup.make' }));
+  await ok(r.dm({ name: 'campaign.edition', edition: '2014' }));
+  await ok(r.areas('hide', { col: 0, row: 0 }, { col: 1, row: 1 }));
+  await ok(r.dm({ name: 'measure.show', mapId, from: { col: 5, row: 5 }, to: { col: 6, row: 6 } }));
+  await ok(r.dm({ name: 'table.follow', on: true, centre: null }));
+  const before = r.tableView();
+  const { restore } = r.db;
+  r.db.restore = async (id) => {
+    await restore(id);
+    throw new Error('too late');
+  };
+  await fails(r.dm({ name: 'backup.restore', backupId }), 'save-failed');
+  assert.match(r.lines.at(-1) ?? '', /Could not restore the backup: too late/);
+  assert.deepEqual([r.view().campaign.edition, r.view().maps[0]?.revealedCount], ['2024', 880]);
+  assert.deepEqual([r.view().open.lastAreaChange, r.view().measure, r.view().tableView.following], [null, null, 'none']);
+  const { key, tiles } = r.tableView().map;
+  assert.notEqual(key, before.map.key);
+  assert.ok(tiles.every((id) => id !== null && !before.map.tiles.includes(id)));
+
+  // One that fails before the database was closed forgets nothing.
+  await ok(r.areas('hide', { col: 0, row: 0 }, { col: 1, row: 1 }));
+  r.db.restore = () => Promise.reject(new Error('too early'));
+  await r.quiet(() => fails(r.dm({ name: 'backup.restore', backupId }), 'save-failed'));
+  assert.ok(r.view().open.lastAreaChange);
+  assert.deepEqual(r.lost, []);
+});
+
+test('if the restored campaign cannot be read, the app is told and nothing more is written', async (t) => {
+  const r = await campaignRig(t);
+  const backupId = await ok(r.dm({ name: 'backup.make' }));
+  const { restore } = r.db;
+  r.db.restore = async (id) => {
+    await restore(id);
+    r.db.sql.exec('PRAGMA ignore_check_constraints = ON; UPDATE campaign SET players_move = 7');
+  };
+  await fails(r.dm({ name: 'backup.restore', backupId }), 'save-failed');
+  assert.equal(r.lost.length, 1);
+  assert.ok(r.lost[0] instanceof StorageLost);
+  await fails(r.dm({ name: 'campaign.edition', edition: '2014' }), 'busy');
 });
 
 test('a restore waits for nobody: uploads and picture jobs refuse it', async (t) => {
