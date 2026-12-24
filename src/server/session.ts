@@ -146,13 +146,13 @@ export function createSession(o: SessionOptions): Session {
     await images.remove(pictureId, gridId).catch(() => undefined);
   }
 
-  /** Runs a commit that names new files. Removes them if it was refused or not written. */
+  /** Runs a commit that names new files. Removes them if it was refused. */
   async function orRemove(commit: () => Result, pictureId: string, gridId?: string): Promise<Result> {
     try {
       return commit();
     } catch (error) {
-      // After any other error the change may have been saved, so its files must stay.
-      if (error instanceof Refused || error instanceof SaveFailed) await removeQuietly(pictureId, gridId);
+      // After any other error, SaveFailed too, the change may be saved or replayed. The sweep decides.
+      if (error instanceof Refused) await removeQuietly(pictureId, gridId);
       throw error;
     }
   }

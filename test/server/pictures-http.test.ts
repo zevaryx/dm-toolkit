@@ -122,12 +122,16 @@ test('the map limit, a full disk and a failed save are refused', async (t) => {
   const full = await start(t, { canAddMap: () => false });
   assertRefused(await upload(full, png), 409, { error: 'limit' });
   for (const [error, status, code] of [
-    [new Refused('limit'), 409, 'limit'], [new Refused('busy'), 503, 'busy'], [new SaveFailed('disk'), 507, 'save-failed'],
+    [new Refused('limit'), 409, 'limit'], [new Refused('busy'), 503, 'busy'],
   ] as const) {
     const server = await start(t, { addMap: () => { throw error; } });
     assertRefused(await upload(server, png), status, { error: code });
     await assertNoFiles(server, code);
   }
+  const unsaved = await start(t, { addMap: () => { throw new SaveFailed('disk'); } });
+  assertRefused(await upload(unsaved, png), 507, { error: 'save-failed' });
+  assert.equal((await readdir(join(unsaved.dataDir, 'pictures'))).length, 1, 'left for the sweep');
+  assert.deepEqual(await readdir(join(unsaved.dataDir, 'tmp')), []);
 
   const server = await start(t);
   const real = await fs.statfs(server.dataDir);

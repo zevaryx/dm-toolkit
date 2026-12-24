@@ -1,7 +1,7 @@
 /** Move tool and the tokens on the map: drag, tap, keyboard and pad. */
 import type { DmToken, MoveInput, Point, Square } from '../../shared/protocol.ts';
 import { sizeInSquares } from '../../shared/squares.ts';
-import { announce, button, byId, el, focusMap, ignoreHeldEnter, setText } from './dom.ts';
+import { announce, button, byId, createSettle, el, focusMap, ignoreHeldEnter, setText } from './dom.ts';
 import { svg } from './marks.ts';
 import { buildPad } from './pad.ts';
 import { placeLabel } from './stage.ts';
@@ -403,16 +403,19 @@ export function createMoveTool(
   el('move-pad').append(padMiddle);
 
   ignoreHeldEnter(button('token-shown'));
+  const shownSettle = createSettle();
   button('token-shown').addEventListener('click', async () => {
     const token = tokenOf(selected);
     if (!token || sending) return;
     const shown = !token.shown;
+    if (shown && shownSettle.isSettling(token.id)) return;
     // The button is about to do the opposite.
     focusMap();
     sending = true;
     render();
     const result = await ctx.send({ name: 'token.shown', tokenId: token.id, shown });
     sending = false;
+    if (result.ok) shownSettle.answered(token.id);
     if (selected === token.id) {
       const later = shown && token.inHiddenArea ? ' Players will see it when the area is revealed.' : '';
       if (result.ok) say(`${token.name} is now ${shown ? 'shown to' : 'hidden from'} players.${later}`);

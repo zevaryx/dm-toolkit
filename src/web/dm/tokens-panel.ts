@@ -4,7 +4,7 @@ import { CONDITIONS, LIMITS, TOKEN_SIZES } from '../../shared/protocol.ts';
 import type { Command, Condition, DmToken, DmView, TokenKind, TokenSize } from '../../shared/protocol.ts';
 import { STARTER_TOKENS } from '../../shared/starters.ts';
 import type { DmContext } from './context.ts';
-import { announce, ask, setText } from './dom.ts';
+import { announce, ask, createSettle, setText } from './dom.ts';
 import {
   choice, createNote, errorLine, errorText, h, icon, isWide, keyedList, oneAtATime, pressButton,
   screenTitle, sizeName, textField, tidy, toggle, tokenArt, TOKEN_DELETED, uid,
@@ -284,8 +284,11 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     return result.ok;
   }
 
+  const shownSettle = createSettle();
   const shown = toggle('Shown to players', async (on) => {
-    if (token) await apply({ name: 'token.shown', tokenId: token.id, shown: on });
+    const id = token?.id;
+    if (id === undefined || (on && shownSettle.isSettling(id))) return;
+    if (await apply({ name: 'token.shown', tokenId: id, shown: on })) shownSettle.answered(id);
   });
   const boxes = CONDITIONS.map((condition) => {
     const input = h('input', { type: 'checkbox', value: condition });

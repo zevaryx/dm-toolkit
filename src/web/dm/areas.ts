@@ -2,7 +2,7 @@
 import type { DmToken, OpenMap, Square } from '../../shared/protocol.ts';
 import { countSquares, emptySet, encodeSet, footprint, hasSquare, putSquare } from '../../shared/squares.ts';
 import type { SquareSet } from '../../shared/squares.ts';
-import { announce, ask, button, el, focusMap, ignoreHeldEnter, setText } from './dom.ts';
+import { announce, ask, button, createSettle, el, focusMap, ignoreHeldEnter, setText } from './dom.ts';
 import { createCursor, filled, outline, pair, squaresGroup, svg } from './marks.ts';
 import { describe, isAtTable, NOT_AT_TABLE, NOT_SENT } from './tools.ts';
 import type { MapParts, Tool } from './tools.ts';
@@ -31,6 +31,8 @@ export function createAreas({ ctx, stage }: MapParts, isOn: () => boolean): Tool
   let sending: 'reveal' | 'hide' | 'undo' | null = null;
   let message = '';
   let isError = false;
+  /** Undo means something else after every answer. */
+  const undoSettle = createSettle();
 
   const group = squaresGroup(stage, 'marks');
   const tint = svg('path', { class: 'chosen' });
@@ -155,6 +157,7 @@ export function createAreas({ ctx, stage }: MapParts, isOn: () => boolean): Tool
     render();
     const result = await ctx.send({ name: 'areas.set', gridId: p.gridId, action, squares: encodeSet(sent) });
     sending = null;
+    undoSettle.answered();
     if (result.ok) {
       say(`${squares(count)} ${action === 'reveal' ? 'revealed' : 'hidden'}.`);
       if (chosen === sent) chosen = null;
@@ -182,11 +185,13 @@ export function createAreas({ ctx, stage }: MapParts, isOn: () => boolean): Tool
     const view = ctx.view();
     const change = view?.open.lastAreaChange;
     if (!view?.open.play || !change || sending) return;
+    if (change.action === 'hide' && undoSettle.isSettling()) return;
     focusMap();
     sending = 'undo';
     render();
     const result = await ctx.send({ name: 'areas.undo', gridId: view.open.play.gridId, changeId: change.id });
     sending = null;
+    undoSettle.answered();
     if (result.ok) say(change.action === 'reveal' ? 'Reveal undone.' : 'Hide undone.');
     else say(result.error === 'stale' ? CHANGED : NOT_SENT, true);
     render();

@@ -15,7 +15,7 @@ import type { BrowserContextOptions, Locator, Page } from 'playwright';
 import sharp from 'sharp';
 import { buildWeb } from '../../scripts/build.ts';
 import type { DmToken, DmView, ServerMessage } from '../../src/shared/protocol.ts';
-import { brightnessAt, joinAsDm, openPage, openTable, pictureReady, startBrowser, tempDir, until } from './real-helpers.ts';
+import { brightnessAt, joinAsDm, openPage, openTable, pictureReady, sleep, startBrowser, tempDir, until } from './real-helpers.ts';
 import type { Opened } from './real-helpers.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -249,6 +249,7 @@ test('a practice combat, from the upload to going back to a backup, with a kill 
   await until(() => isDark(5, 3), 'the hide');
   assert.equal(await token('Kira').count(), 1);
   await until(() => named(laptop, 'Zoë').inHiddenArea === true, 'the hide on the laptop');
+  await sleep(600); // a press that reveals is ignored just after an answer
   await press(bar(page), 'Undo hide');
   await token('Zoë').waitFor();
   assert.equal(await tokenAt('Zoë'), '5,3');

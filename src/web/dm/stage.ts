@@ -432,7 +432,14 @@ export function createStage(): MapStage {
     overlay: byId('overlay', SVGSVGElement),
     setGridMode(on) {
       gridMode = on;
-      if (on) for (const run of gridListeners) run();
+      if (on) {
+        for (const run of gridListeners) run();
+      } else if (active) {
+        // A press from the grid steps must not count as a pan once they are gone.
+        if (active.kind === 'press') active.gesture.drag?.cancel();
+        active = { kind: 'spent' };
+        stopMoving();
+      }
       el('app').toggleAttribute('data-grid', on);
       el('grid-steps').hidden = !on;
       redraw();

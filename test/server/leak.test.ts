@@ -65,7 +65,7 @@ async function secrets(word: string, seed: number, busy: boolean): Promise<Secre
 
 /** Before a server starts: it stops sharp from reading files in this process. */
 const quiet = await secrets('Zyxomma', 7, false);
-const busy = await secrets('Quagswag', 991, true);
+const busy = await secrets('Quagswag', 992, true);
 
 interface Table {
   /** Everything received, with random ids replaced by their order of appearance. */
@@ -107,6 +107,7 @@ async function openTable(port: number): Promise<Table> {
     assert.equal(JSON.stringify(message), text, 'parsing loses nothing');
     if (message.t === 'view') {
       const { map, tokens } = message.view as TableView;
+      assert.ok(tokens.every((t, i) => i === 0 || (tokens[i - 1]?.id ?? '') < t.id), 'tokens come in order of public id');
       tokens.sort((a, b) => a.row - b.row || a.col - b.col || (a.label < b.label ? -1 : 1));
       for (const id of [map.key, ...map.tiles, ...tokens.map((t) => t.id)]) if (id) name(id);
     }
@@ -400,6 +401,7 @@ test('a table client receives the same bytes whatever is hidden, in play, fit an
   assert.equal(firstDifference(a.record, b.record), '');
   for (const { raw } of records) {
     for (const text of raw) {
+      assert.ok(!text.includes('Boss'), `the hidden boss in ${text.slice(0, 200)}`);
       for (const word of ['Zyxomma', 'Quagswag', 'lair', 'Sample map', 'Ruined']) {
         assert.ok(!text.toLowerCase().includes(word.toLowerCase()), `${word} in ${text.slice(0, 200)}`);
       }

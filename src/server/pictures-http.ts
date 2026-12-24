@@ -210,8 +210,8 @@ export function createPictureRoutes(o: PictureRoutesOptions): PictureRoutes {
       try {
         return commit(picture, name, signal, isDm);
       } catch (error) {
-        // After any other error the map may exist, so its files must stay.
-        if (toRefusal(error) || signal.aborted) await removeQuietly(picture);
+        // After any other error, SaveFailed too, the map may exist or come back. The sweep decides.
+        if (error instanceof Refused || error instanceof UploadRefused || signal.aborted) await removeQuietly(picture);
         throw error;
       }
     } finally {

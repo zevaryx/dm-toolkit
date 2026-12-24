@@ -225,6 +225,7 @@ for (const [size, options] of Object.entries(SIZES)) {
     await until(() => table.view().tokens.length === 2, 'the token to go');
 
     await hide(net, [14, 7], [16, 9]);
+    await sleep(600); // a press that shows is ignored just after an answer
     await button(page, 'Show to players').click();
     await says(page, 'Goblin boss is now shown to players. Players will see it when the area is revealed.');
     assert.equal(table.view().tokens.length, 2);
@@ -272,6 +273,7 @@ for (const [size, options] of Object.entries(SIZES)) {
     await button(page, 'Hide').click();
     await says(page, '2 squares hidden.');
     await until(() => table.view().tokens.length === 0, 'the hide');
+    await sleep(600); // a press that reveals is ignored just after an answer
     await button(page, 'Undo hide').click();
     await until(() => revealedCount(table) === 683, 'the undo');
     net.failNext('areas.undo', 'stale');
@@ -664,6 +666,73 @@ test('a held or second Enter on Hide, Undo or Hide from players reveals nothing'
   assert.ok(await hasMapFocus(page));
   assert.equal(sent(net, 'token.shown').length, 1);
   assert.equal(table.view().tokens.length, 0);
+});
+
+/** Presses twice in the same place, the second time when the first is answered and the button has changed. */
+async function pressTwice(page: Page, on: Locator, how: 'mouse' | 'touch', changed: () => Promise<unknown>): Promise<void> {
+  const box = await on.boundingBox();
+  assert.ok(box);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  if (how === 'touch') await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
+  await changed();
+  if (how === 'touch') await page.touchscreen.tap(x, y);
+  else {
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+  }
+  await sleep(200);
+}
+
+for (const [how, options] of [['mouse', LAPTOP], ['touch', PHONE]] as const) {
+  test(`${how}: a double press on Undo reveal or Hide from players reveals nothing`, async (t) => {
+    const { net, page, table } = await setUp(t, options);
+    await hide(net, [20, 10], [20, 10]);
+    await chooseTool(page, 'Areas');
+    const one = await square(page, 20, 10);
+    if (how === 'touch') await page.touchscreen.tap(one.x, one.y);
+    else await page.mouse.click(one.x, one.y);
+    await button(page, 'Reveal').click();
+    await says(page, '1 square revealed.');
+    await pressTwice(page, button(page, 'Undo reveal'), how, () => button(page, 'Undo hide').and(page.locator(':enabled')).waitFor());
+    assert.equal(sent(net, 'areas.undo').length, 1);
+    assert.equal(revealedCount(table), 879);
+
+    await chooseTool(page, 'Move');
+    await addToken(net, { name: 'Goblin', kind: 'monster', at: { col: 12, row: 12 } });
+    await page.getByRole('button', { name: /^Goblin, monster, / }).click();
+    await pressTwice(page, button(page, 'Hide from players'), how,
+      () => button(page, 'Show to players').and(page.locator(':enabled')).waitFor());
+    assert.equal(sent(net, 'token.shown').length, 1);
+    assert.equal(table.view().tokens.length, 0);
+
+    // A later press is a new one.
+    await sleep(400);
+    await button(page, 'Show to players').click();
+    await until(() => table.view().tokens.length === 1, 'the token to be shown');
+  });
+}
+
+test('follow: a pan still held when the grid steps end does not move the table', async (t) => {
+  const { net, page } = await setUp(t);
+  await followThisScreen(page);
+  await press(page, 'Zoom in');
+  await pressAtOnce(page, '#tab-maps', '[aria-label="More: Sample map"]', '[aria-label="Grid: Sample map"]');
+  await page.locator('#grid-steps').getByText('40 x 22 squares').waitFor();
+  await page.mouse.move(500, 400);
+  await page.mouse.down();
+  await page.mouse.move(420, 380, { steps: 5 });
+  // By script: the mouse is busy.
+  await page.evaluate(() => {
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>('#grid-steps button')]
+      .find((b) => b.textContent?.trim() === 'Cancel');
+    cancel?.click();
+  });
+  await page.locator('#grid-steps').waitFor({ state: 'hidden' });
+  await page.mouse.up();
+  await sleep(700);
+  assert.equal(sent(net, 'table.move').length, 0);
 });
 
 test('follow: pans in the grid steps never move the table', async (t) => {

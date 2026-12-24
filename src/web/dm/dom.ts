@@ -32,6 +32,24 @@ export function ignoreHeldEnter(b: HTMLButtonElement): void {
   });
 }
 
+const SETTLE_MS = 500;
+
+/**
+ * For a button that an answer turns into its opposite. The second press of a double tap arrives soon
+ * after that answer, and must not reveal anything. `about` names what the button acts on, if that varies.
+ */
+export function createSettle(): { answered(about?: string): void; isSettling(about?: string): boolean } {
+  let at = -Infinity;
+  let last: string | undefined;
+  return {
+    answered(about) {
+      at = performance.now();
+      last = about;
+    },
+    isSettling: (about) => about === last && performance.now() - at < SETTLE_MS,
+  };
+}
+
 /** A question with a safe default. Resolves true only for the other answer; Esc is safe. */
 export function ask(question: string, safe: string, act: string): Promise<boolean> {
   const dialog = byId('confirm', HTMLDialogElement);

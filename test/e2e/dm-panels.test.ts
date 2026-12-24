@@ -38,6 +38,35 @@ const LONG = join(pictures, 'long.png');
   await blank(12001, 10).toFile(LONG);
 }
 
+for (const [how, options] of [['mouse', LAPTOP], ['touch', PHONE]] as const) {
+  test(`${how}: a double press that hides a token with Shown to players does not show it again`, async (t) => {
+    const d = await dm(t, options);
+    await addToken(d, 'Player', 'Kira');
+    await tab(d.page, 'Tokens');
+    await press(d.tokens, /^Kira/);
+    const toggle = d.tokens.getByRole('button', { name: 'Shown to players' });
+    const box = await toggle.boundingBox();
+    assert.ok(box);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    if (how === 'touch') await d.page.touchscreen.tap(x, y);
+    else await d.page.mouse.click(x, y);
+    await d.tokens.getByRole('button', { name: 'Shown to players', pressed: false }).waitFor();
+    await d.page.waitForTimeout(100);
+    if (how === 'touch') await d.page.touchscreen.tap(x, y);
+    else {
+      await d.page.mouse.down({ clickCount: 2 });
+      await d.page.mouse.up({ clickCount: 2 });
+    }
+    await d.page.waitForTimeout(200);
+    assert.equal(d.wire.commands.filter((c) => c.name === 'token.shown').length, 1);
+    assert.equal(d.view().open.tokens[0]?.shown, false);
+    await d.page.waitForTimeout(400);
+    await toggle.click();
+    await until(() => d.view().open.tokens[0]?.shown === true, 'the token to be shown');
+  });
+}
+
 interface FileData { name: string; mimeType: string; buffer: Buffer }
 interface Dm {
   page: Page; wire: Wire; problems: string[];

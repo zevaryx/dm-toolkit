@@ -234,7 +234,7 @@ test('a grid too small for a token on the map is refused before any tiles are cu
   assert.equal(cuts, 1);
 });
 
-test('a starter map or grid that is refused or fails leaves no files', async (t) => {
+test('a starter map or grid leaves no files when refused, and keeps them after a failed save', async (t) => {
   const r = await campaignRig(t);
   const mapId = r.mapId();
   const pictures = join(r.dataDir, 'pictures');
@@ -261,8 +261,10 @@ test('a starter map or grid that is refused or fails leaves no files', async (t)
   ] as const) {
     await fails(r.dm(cmd), 'save-failed');
     r.db.change = change;
-    assert.deepEqual(await files(), before, `${cmd.name} was not saved`);
+    // Left for the sweep at the next start: the commit may still be replayed.
+    assert.ok((await files()).length > before.length, `${cmd.name} keeps its files`);
   }
+  const kept = await files();
 
   r.images.cut = async (picture, grid) => {
     const result = await cut(picture, grid);
@@ -270,7 +272,7 @@ test('a starter map or grid that is refused or fails leaves no files', async (t)
     return result;
   };
   await fails(r.dm({ name: 'map.grid', mapId, grid: HALF, drawLines: false }), 'table-locked');
-  assert.deepEqual(await files(), before, 'the grid was refused');
+  assert.deepEqual(await files(), kept, 'the grid was refused');
 });
 
 // ---- Areas
