@@ -1,12 +1,14 @@
 # Table test
 
-Run this on your real table to close phase 1. Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
+Run this on your real table. Steps 1 to 7 close phase 1, and steps 8 to 12 try phase 2. Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
 
 **Before you start**
 
 - Set up the app and the Pi as the [README](../README.md) describes.
 - Have ready: the laptop, an Android phone and an iPhone, a tape measure, a dry-erase marker, and internet access.
 - Start the app with `npm start` and keep that window open.
+- Steps 2 to 6 need a token. If the map has none, open **Tokens** on the DM page and add a player.
+- For steps 8 to 12, also have a mouse on the table computer, and a large map picture on the laptop and on a phone.
 
 ## 1. Laptop and phones open the app
 
@@ -83,6 +85,46 @@ The test plays a large map, sound and a YouTube video for 2 minutes.
 - **Both fail:** check the Pi's cooling and Wi-Fi, and run again. If they still fail, report both results.
 - **`Not finished`:** the test did not measure anything. Fix the reason shown (for example, no internet) and run it again.
 
+## 8. Marker lines stay aligned
+
+**Do:** With a revealed map at the table at 1 inch squares, trace a few square edges on the table with the marker. Choose **Table**, move the table view several squares away, then move it back. Then press **Lock table view** and try to move the view and change the scale. Do table steps from the laptop and from a phone.
+
+**Expect:** After moving back, the squares are on your marker lines, within 1/8 in. While locked, the controls are off, the map does not move and the DM page shows `Table locked`.
+
+**If it fails, write down:** how far off and in which direction, and what you pressed.
+
+## 9. Labels from every side
+
+**Do:** Show a few player and monster tokens on a light and a dark part of a map. Give two monsters labels and one a condition. Look from each side of the table where a player would sit.
+
+**Expect:** Every player can read the labels and tell the tokens apart. Each label appears twice, facing opposite ways.
+
+**If it fails, write down:** which side, which token, the scale, and what was hard to read.
+
+## 10. A player moves a token
+
+**Do:** Ask a player to move their token with the table's mouse, once by two clicks and once by dragging. Let a second player do the same.
+
+**Expect:** They can find the pointer and pick up the token without help. It moves at once, and the DM page shows the new place.
+
+**If it fails, write down:** what they tried, what the table showed, and any message.
+
+## 11. A large map at 1/4 scale
+
+**Do:** Upload a large map (up to 200 x 200 squares) and set its grid. Press **Select all** in **Areas** and reveal it, then show it at the table. In **Table**, set the scale to `1 square = 1/4 inch`. Move the view, hide and reveal a room, and move a token.
+
+**Expect:** Moves and hides appear within about a quarter of a second, and reveals and view changes within about a second. The page does not freeze or reload.
+
+**If it fails, write down:** the picture's size in pixels and squares, what was slow and for how long, and the table computer.
+
+## 12. Upload from a phone
+
+**Do:** On a phone, open **Maps**, press **Add map**, then **Upload a picture**. Choose a photo or map picture, press **Upload**, set the grid and press **Save**. Do this on both phones.
+
+**Expect:** The percentage goes up, then the grid steps open. The picture is the right way up, and the table does not change.
+
+**If it fails, write down:** which phone and browser, the file type and size, and the exact message.
+
 ## Results
 
 Copy this and fill it in.
@@ -105,6 +147,11 @@ iPhone and browser:
 6. Phone wakes:                      pass / fail -
 7. Load test with YouTube:           pass / fail - average    lowest
    Load test without YouTube:        pass / fail / not needed - average    lowest
+8. Marker lines stay aligned:        pass / fail -
+9. Labels readable from all sides:   pass / fail -
+10. Player moves with the mouse:     pass / fail -
+11. Large map at 1/4 scale:          pass / fail -
+12. Upload from a phone:             pass / fail - Android    iPhone
 
 Notes:
 ```

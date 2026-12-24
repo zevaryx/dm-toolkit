@@ -2,28 +2,30 @@
 
 A two-screen toolkit for in-person D&D: the DM controls the game from a laptop or phone, and a projector shows the map on the table. You run it on your own laptop, and the other screens connect to it over your home Wi-Fi.
 
-## What phase 1 does
+## What phase 2 does
 
-- Shows one built-in sample map, 40 x 22 squares, at 1 inch per square.
-- Lets the DM move one token, square by square, from the laptop or a phone.
-- Fits the picture to your table (**Table fit**).
-- Checks whether the table computer is fast enough (**Load test**).
+- Shows your own maps (pictures you upload) or starter maps at the table.
+- Keeps areas of a map hidden until you reveal them.
+- Adds player and monster tokens, with conditions. Players can move their own tokens with the table computer's mouse.
+- Measures distances, and moves, scales or locks what the table shows.
+- Saves every change, and makes backups you can go back to.
+- Fits the picture to your table (**Table fit**) and checks whether the table computer is fast enough (**Load test**). Both are in the **Setup** tab.
 - Reconnects by itself after a Wi-Fi drop or a sleeping phone.
 
-Phase 1 does **not** yet:
+It does **not** yet:
 
-- Load your own maps.
-- Add more tokens, or hide anything from players.
-- Let players move the token.
-- Play YouTube during a game. YouTube plays only inside the load test.
+- Play sound or YouTube during a game (phase 3). Both play only inside the load test.
+- Track initiative or hit points, or keep notes and handouts (phase 4).
+- Let players use their own phones (phase 5).
 
-**Not tested yet:** a real Raspberry Pi, a real phone, YouTube playback and Windows. The [table test](docs/table-test.md) is the checklist for trying these at your table.
+**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector, YouTube playback and Windows. The [table test](docs/table-test.md) is the checklist for trying these at your table.
 
 ## What you need
 
 - A laptop (Windows, macOS or Linux) with [Node.js](https://nodejs.org) 22.18 or newer (24 or 26 advised) and [Git](https://git-scm.com). To check your Node version, run `node --version`.
 - A table computer connected to the projector. This guide uses a Raspberry Pi 4. [Other computers](#table-display-on-another-computer) work too.
 - A home Wi-Fi network that all the devices join.
+- A mouse on the table computer, if players are to move their own tokens.
 - Optional: a phone.
 
 ## Start the app
@@ -55,6 +57,18 @@ Keep this window open. Press Ctrl+C to stop.
 
 On Windows, if a firewall question appears, allow access on **private networks**.
 
+## Update from phase 1
+
+Stop the app (Ctrl+C). In the `dm-toolkit` folder, run these one at a time:
+
+```sh
+git pull
+npm install
+npm start
+```
+
+Your table fit and signed-in devices are kept. The sample map is fully revealed, and your token is where you left it, as a player named `Token`. From now on, the app makes a backup before any update that changes your saved data.
+
 ## Open the DM page
 
 1. On the laptop, open `http://localhost:3000` in a web browser.
@@ -63,7 +77,22 @@ On Windows, if a firewall question appears, allow access on **private networks**
 
 The join code changes every time the app starts. With **Remember this device** ticked (the default), a device stays signed in for 180 days, across restarts.
 
-To move the token, drag it, or tap it and then tap a square, or use the arrow buttons. On a phone, the **Map** and **Setup** tabs are at the bottom.
+The DM page has the tools **Move**, **Measure**, **Areas** and **Table** above the map, and the tabs **Tokens**, **Maps** and **Setup**. On a phone, the tabs are at the bottom, with a **Map** tab.
+
+## Run a game
+
+A new install starts with the sample map at the table, fully revealed, with no tokens.
+
+1. **Add a map.** In **Maps**, press **Add map**. Either press **Add** next to a starter map, or press **Upload a picture**, choose the file and press **Upload**.
+2. **Set the grid** (your own pictures only). The app asks `Does the picture have squares drawn on it?` Press **Yes, match them** or **No, or I know how many**, follow the steps, then press **Save**. A file name with the size in it, such as `cave 40x22.png`, can skip to the last step. To do this later, use **More**, then **Grid**.
+3. **Add tokens.** Press **Open** on the map if it is not already open. In **Tokens**, press **Add token**, choose **Player** or **Monster**, fill in the form and press **Add**. Drag each token into place. New monsters are hidden: tap one with the **Move** tool and press **Show to players** when the time comes.
+4. **Reveal the start area.** A new map is completely hidden. Choose **Areas**, drag a box over some squares and press **Reveal**. **Hide** covers them again.
+5. **Show it at the table.** In **Maps**, press **Show at table** next to the map, then **Show**.
+6. **Players move.** At the table computer, a player clicks their token and then clicks a square, or drags it. Monsters cannot be moved this way. To stop players moving, untick **Players can move their tokens** in **Tokens**.
+7. **Measure.** Choose **Measure** and drag from one square to another. Tick **Show at the table** if players should see the line.
+8. **Keep marker lines lined up.** Choose **Table** to move what the table shows or change its scale. Before drawing on the table with a marker, press **Lock table view**. It stops the map, position and scale at the table from changing until you unlock it.
+
+The table view moves in whole squares. If you move it away and back at the same scale, the squares land on your marker lines again.
 
 ## Table display on a Raspberry Pi
 
@@ -183,7 +212,7 @@ Your router may give the laptop a different address another day. In the router's
 
 First, on the projector: turn its own keystone correction off, turn overscan off, and use its native resolution. You need a tape measure and a dry-erase marker.
 
-With one table display connected, open **Setup** on the DM page and press **Table fit**.
+With one table display connected, open **Setup** on the DM page and press **Table fit**. Unlock the table view first: table fit and the load test are off while it is locked.
 
 1. **Mark the table.** Mark the 4 corners of a rectangle in the middle of the table. Enter its width and height in inches.
 2. **Put each corner on its mark.** Move each numbered corner on the projection onto its mark, using the DM page's buttons, the keyboard, or the table computer's mouse.
@@ -204,6 +233,7 @@ npm start -- --port 3001
 | `-p`, `--port <number>` | Port to use. Default 3000. |
 | `--cert <file>` | Certificate for HTTPS. Needs `--key`. |
 | `--key <file>` | Private key for HTTPS. Needs `--cert`. |
+| `--restore <name>` | Go back to a backup, then stop. See [Your data](#your-data). |
 | `-h`, `--help` | Show help. |
 | `-v`, `--version` | Show the version. |
 
@@ -250,22 +280,76 @@ If the laptop's address changes, make the certificate again.
 ## Who can see what
 
 - The DM page needs the join code.
-- The table page needs **no code**. Anyone on your Wi-Fi can open it and see what players see. While an extra table page is open, table fit and the load test do not work.
+- The table page needs **no code**. Anyone on your Wi-Fi can open it, see what players see, and move player tokens while player moves are on. While an extra table page is open, table fit and the load test do not work.
+- Hidden areas and hidden tokens are never sent to the table page. A token standing even partly in a hidden area is not sent either. Players can still see the shape of the hidden areas and the map's size in squares, and hiding something does not make them forget it.
+- Players see the labels and conditions of the tokens they can see. Numbered labels, such as `Goblin 5`, can give away how many there are.
+- Map names and monsters' private names are shown only on the DM page. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read them and other DM traffic, including hidden things.
 
 ## Your data
 
-The app keeps its data in the `data` folder inside `dm-toolkit`:
+The app saves each change as you make it, in the `data` folder inside `dm-toolkit`:
 
-| File | Holds |
+| Name | Holds |
 |---|---|
-| `state.json` | Token position, table fit, last load test result |
+| `campaign.db` | Maps, tokens, hidden areas and what the table shows |
+| `pictures` | Map pictures |
+| `backups` | Backups |
+| `state.json` | Table fit, last load test result |
 | `devices.json` | Remembered devices |
 
-To reset, stop the app (Ctrl+C), then delete the `data` folder to reset everything, or just one file. Deleting `devices.json` signs out every remembered device. To sign out one device, use **Sign out this device** on it.
+None of this is encrypted.
 
-If the app cannot read a file, it renames it to end in `.bad`, says so in the terminal, and starts without it.
+### Backups and restore
+
+A backup holds your maps, tokens and hidden areas at one moment. The app makes one before a restore and before an update that changes saved data. To make one yourself, open **Setup** and press **Make backup now**. It does not make them on a timer.
+
+Backups use the pictures in `data/pictures` and are on the same laptop. To protect against a lost or broken laptop, stop the app and copy the whole `data` folder somewhere else.
+
+To go back, press **Restore** next to a backup in **Setup** (unlock the table view first). Table fit and signed-in devices do not change.
+
+You can also restore from the terminal, for example if the app does not start. Stop the app first, then run one of these:
+
+```sh
+npm start -- --restore latest
+npm start -- --restore 2026-05-03T19-40-12-345Z.made-by-you.db
+```
+
+`latest` means the newest backup, not counting those made before a restore. The second form takes a file name from `data/backups`. The command restores and stops, so run `npm start` afterwards. It keeps a copy of the current data first.
+
+### Free up space
+
+The app never deletes backups. A deleted map's picture stays on disk while a backup still uses it. To free space, stop the app, delete the backups you no longer need from `data/backups`, and delete any `data/unreadable-…` folders. These hold copies of old or damaged data kept during a restore, and while one exists no old pictures are removed. Then start the app, which removes the unused pictures. What you delete cannot be brought back.
+
+### Reset
+
+Stop the app (Ctrl+C), then delete the `data` folder. This removes everything, including your maps and backups. To only sign out every remembered device, delete `devices.json`. To sign out one device, use **Sign out this device** on it.
+
+If the app cannot read `state.json` or `devices.json`, it renames it to end in `.bad`, says so in the terminal, and starts without it.
+
+## Picture limits
+
+- PNG, JPEG or WebP, up to 30 MB.
+- Up to 12000 pixels on the longest side, and 100 million pixels in total.
+- A grid can be up to 200 x 200 squares.
+- Up to 100 maps, and 200 tokens on one map.
 
 ## Troubleshooting
+
+**The map is black at the table**
+
+Nothing on it is revealed yet. New maps start hidden, and changing a map's grid hides it again. Choose **Areas**, drag over some squares and press **Reveal**. Check that the map you have open is the one at the table.
+
+**"Changes cannot be saved."**
+
+Free some disk space on the laptop, then try the change again. The warning goes once a change is saved. Adding a map or setting a grid also needs at least 500 MB free.
+
+**"The saved campaign is in use."**
+
+Another copy of the app is using the same data. Close the other window, then start again.
+
+**"The saved campaign could not be read."**
+
+Nothing was deleted. Run `npm start -- --restore latest`, then `npm start`.
 
 **The phone cannot connect**
 
@@ -291,7 +375,7 @@ The Pi is waiting for the app. Check that the app is running and that the addres
 
 **No sound**
 
-In phase 1, only the load test makes sound.
+For now, only the load test makes sound. Game sound comes in phase 3.
 
 - If the table shows **Start session**, press it.
 - Turn up the projector's volume. The test tone is quiet.
@@ -315,4 +399,4 @@ npm run test:e2e                   # browser tests
 npm run test:kiosk   # Pi setup script tests (needs bash)
 ```
 
-Design notes are in [docs/design](docs/design/phase-1.md).
+Design notes are in [docs/design](docs/design/phase-2.md).
