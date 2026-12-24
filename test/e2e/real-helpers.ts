@@ -114,12 +114,13 @@ export async function openTable(
   return table;
 }
 
-export const tokenButton = (page: Page) => page.getByRole('button', { name: /^Token, column/ });
+export const tokenButton = (page: Page) => page.getByRole('button', { name: /^Token, / });
 
 export async function joinAsDm(page: Page): Promise<void> {
   await page.getByLabel('Join code').fill(CODE);
   await page.getByRole('button', { name: 'Join', exact: true }).click();
-  await tokenButton(page).waitFor();
+  // A new install has no tokens, so wait for the map.
+  await page.locator('#viewport[data-picture="ready"]').waitFor();
 }
 
 export async function openDm(browser: Browser, url: string, options: BrowserContextOptions = {}): Promise<Opened> {
