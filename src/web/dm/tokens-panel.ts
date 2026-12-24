@@ -143,7 +143,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     count.fail('');
   };
   const stepper = h('div', { class: 'pn-stepper' });
-  const less = pressButton('-', {}, () => step(-1));
+  const less = pressButton('−', {}, () => step(-1));
   const more = pressButton('+', {}, () => step(1));
   less.setAttribute('aria-label', 'One fewer');
   more.setAttribute('aria-label', 'One more');

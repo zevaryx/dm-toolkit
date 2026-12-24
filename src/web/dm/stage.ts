@@ -55,6 +55,8 @@ export interface MapStage extends Stage {
   onReady(run: () => void): void;
   /** While true, zoom works around the middle of the screen. */
   setZoomFromMiddle(on: boolean): void;
+  /** The grid steps take over the map. */
+  onGridMode(run: () => void): void;
   /** True if there was one. */
   cancelDrag(): boolean;
 }
@@ -80,6 +82,7 @@ export function createStage(): MapStage {
   const drawListeners: (() => void)[] = [];
   const panListeners: ((mayGoOn: boolean) => void)[] = [];
   const readyListeners: (() => void)[] = [];
+  const gridListeners: (() => void)[] = [];
   const pointers = new Map<number, Point>();
 
   let size: Size = { w: 1, h: 1 };
@@ -337,7 +340,7 @@ export function createStage(): MapStage {
     pointers.set(e.pointerId, at);
     viewport.setPointerCapture(e.pointerId);
     if (pointers.size === 2) startPinch();
-    else active = { kind: 'press', pointer: e.pointerId, from: at, gesture: choose(at), dragging: false, camera };
+    else active = { kind: 'press', pointer: e.pointerId, from: at, gesture: gridMode ? { tap: () => undefined } : choose(at), dragging: false, camera };
   });
   viewport.addEventListener('pointermove', (e) => {
     if (!pointers.has(e.pointerId)) return;
@@ -409,7 +412,7 @@ export function createStage(): MapStage {
     overlay: byId('overlay', SVGSVGElement),
     setGridMode(on) {
       gridMode = on;
-      if (on) cancelDrag();
+      if (on) for (const run of gridListeners) run();
       el('app').toggleAttribute('data-grid', on);
       el('grid-steps').hidden = !on;
       redraw();
@@ -469,6 +472,7 @@ export function createStage(): MapStage {
     setZoomFromMiddle(on) {
       zoomFromMiddle = on;
     },
+    onGridMode: (run) => void gridListeners.push(run),
     cancelDrag,
   };
 }

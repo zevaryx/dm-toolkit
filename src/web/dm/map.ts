@@ -27,7 +27,7 @@ const EYE = 'M2 12c3-5 6-7 10-7s7 2 10 7c-3 5-6 7-10 7s-7-2-10-7zM4 3l16 18';
 
 interface Pending { to: Square; seq: number; slow: boolean; timer: number }
 interface Placed {
-  button: HTMLButtonElement; disc: HTMLElement; image: HTMLImageElement; token: DmToken;
+  button: HTMLButtonElement; disc: HTMLElement; image: HTMLImageElement; number: HTMLElement; token: DmToken;
   /** Its place in squares, as drawn. */
   at: Square; glide: number;
 }
@@ -98,7 +98,9 @@ export function createMoveTool(
     const eye = svg('svg', { class: 'eye', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.5' });
     eye.append(svg('path', { d: EYE }), svg('circle', { cx: '12', cy: '12', r: '2.5' }));
     // The rings are under the picture, so that they never cover a small one.
-    disc.append(lines('halo', 'edge'), image, lines('rim'), eye);
+    const number = document.createElement('span');
+    number.className = 'number';
+    disc.append(lines('halo', 'edge'), image, lines('rim', 'ring-dark', 'ring-light'), eye, number);
     element.append(disc);
     element.dataset['kind'] = t.kind;
     element.addEventListener('click', (e) => {
@@ -113,7 +115,7 @@ export function createMoveTool(
       step(t.id, (delta[0] ?? 0) * (e.shiftKey ? FAR : 1), (delta[1] ?? 0) * (e.shiftKey ? FAR : 1), 'keys');
     });
     layer.append(element);
-    const entry: Placed = { button: element, disc, image, token: t, at: position(t), glide: 0 };
+    const entry: Placed = { button: element, disc, image, number, token: t, at: position(t), glide: 0 };
     placed.set(t.id, entry);
     return entry;
   }
@@ -130,7 +132,8 @@ export function createMoveTool(
     p.button.style.top = `${(g.y0 + (p.at.row + side / 2) * g.cellH) * zoom}px`;
     const size = Math.max(MIN_DISC_PX, Math.min(w, h) * (p.token.size === 'tiny' ? 0.5 : side * 0.9));
     p.disc.style.width = p.disc.style.height = `${size}px`;
-    p.disc.style.setProperty('--rim', size < SMALL_DISC_PX ? '2px' : '3px');
+    p.disc.style.setProperty('--number', `${Math.min(Math.max(10, size * 0.3), 22)}px`);
+    p.button.classList.toggle('small', size < SMALL_DISC_PX);
     p.button.style.width = `${Math.max(GRAB_PX, w * side)}px`;
     p.button.style.height = `${Math.max(GRAB_PX, h * side)}px`;
   }
@@ -164,6 +167,7 @@ export function createMoveTool(
       }
       p.token = t;
       p.at = at;
+      setText(p.number, /\d+$/.exec(t.name)?.[0] ?? '');
       putInPlace(p);
       const url = `/art/${t.art}.svg`;
       if (p.image.getAttribute('src') !== url) p.image.src = url;
@@ -171,6 +175,7 @@ export function createMoveTool(
       classList.toggle('selected', selected === t.id);
       classList.toggle('unconfirmed', pending.get(t.id)?.slow === true);
       classList.toggle('not-shown', !t.shown);
+      classList.toggle('has-condition', t.conditions.length > 0);
       classList.toggle('in-hidden', t.shown && t.inHiddenArea);
       const label = spoken(t, position(t));
       if (p.button.getAttribute('aria-label') !== label) p.button.setAttribute('aria-label', label);

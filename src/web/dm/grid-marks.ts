@@ -179,7 +179,11 @@ export function createGridMarks(
     const { w, h } = stage.viewport();
     const p = screenPoint(at);
     if (p.x >= EDGE && p.x <= w - EDGE && p.y >= EDGE && p.y <= h - EDGE) return;
-    stage.setCamera({ ...stage.camera(), x: at.x, y: at.y });
+    // The whole box where it fits, and the mark where it does not.
+    const other = drawing?.box ? drawing.marks?.[mark === 0 ? 1 : 0] : undefined;
+    const { zoom } = stage.camera();
+    const fits = other && Math.abs(other.x - at.x) * zoom < w - 2 * EDGE && Math.abs(other.y - at.y) * zoom < h - 2 * EDGE;
+    stage.setCamera({ zoom, ...(fits ? { x: (at.x + other.x) / 2, y: (at.y + other.y) / 2 } : { x: at.x, y: at.y }) });
   }
 
   stage.onDraw(render);

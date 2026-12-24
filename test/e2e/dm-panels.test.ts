@@ -358,7 +358,7 @@ test('the map list opens, shows, renames and deletes', async (t) => {
   assert.equal(await maps.getByRole('button', { name: 'Show at table: Sample map' }).isDisabled(), true);
 
   await press(maps, 'Open: Cave');
-  await maps.getByText('You are looking at "Cave". The table shows "Sample map".').waitFor();
+  await page.getByText('You are looking at "Cave". The table shows "Sample map".').waitFor();
   await press(maps, 'Show at table: Cave');
   await dialog.getByText('Show "Cave" at the table instead of "Sample map"? Nothing is revealed yet, so the table will be black.').waitFor();
   assert.equal(await focused(dialog.getByRole('button', { name: 'Not yet' })), true);

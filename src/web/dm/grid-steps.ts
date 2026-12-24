@@ -115,7 +115,7 @@ export function createGridSteps(host: HTMLElement, ctx: DmContext, onEnd: (text:
       update();
       announce(value.textContent ?? '');
     };
-    const less = pressButton('-', {}, change(-1));
+    const less = pressButton('−', {}, change(-1));
     const more = pressButton('+', {}, change(1));
     less.setAttribute('aria-label', `One fewer ${side}`);
     more.setAttribute('aria-label', `One more ${side}`);

@@ -1,11 +1,12 @@
 /** Table tool: which part of the map the table shows, at what scale, following and the lock. */
 import { SCALES } from '../../shared/protocol.ts';
-import type { ErrorCode, Point, Scale } from '../../shared/protocol.ts';
+import type { Point, Scale } from '../../shared/protocol.ts';
 import { snapCentre, tableToSquare } from '../../shared/table-view.ts';
 import type { DmContext } from './context.ts';
 import { announce, ask, button, el, setText } from './dom.ts';
 import { pair, squaresGroup } from './marks.ts';
 import { buildPad } from './pad.ts';
+import { errorText } from './panel-ui.ts';
 import { placeLabel } from './stage.ts';
 import { isAtTable, NOT_AT_TABLE, NOT_SENT, UNLOCK_FIRST } from './tools.ts';
 import type { MapParts, Tool } from './tools.ts';
@@ -19,10 +20,8 @@ const SCALE_WORDS: Record<Scale, string> = {
   0.25: '1/4 inch', 0.5: '1/2 inch', 0.75: '3/4 inch', 1: '1 inch', 1.5: '1 1/2 inches', 2: '2 inches',
 };
 
-const errorText = (error: ErrorCode | 'lost'): string => (error === 'table-locked' ? UNLOCK_FIRST : NOT_SENT);
-
-/** Asks, then changes the map at the table. Returns what to tell the DM, or null after "Not yet". */
-export async function showAtTable(ctx: DmContext, mapId: string): Promise<string | null> {
+/** Asks, then changes the map at the table. Null after "Not yet", otherwise what to tell the DM. */
+export async function showAtTable(ctx: DmContext, mapId: string): Promise<{ ok: boolean; text: string } | null> {
   const view = ctx.view();
   const next = view?.maps.find((m) => m.id === mapId);
   const now = view?.maps.find((m) => m.id === view.tableView.mapId);
@@ -31,8 +30,8 @@ export async function showAtTable(ctx: DmContext, mapId: string): Promise<string
     : `${next.revealedCount} of ${next.size.cols * next.size.rows} squares are revealed.`;
   if (!await ask(`Show "${next.name}" at the table instead of "${now.name}"?\n${revealed}`, 'Not yet', 'Show')) return null;
   const result = await ctx.send({ name: 'table.show', mapId });
-  if (!result.ok) return errorText(result.error);
-  return next.revealedCount === 0 ? EMPTY_AT_TABLE : '';
+  if (!result.ok) return { ok: false, text: errorText(result.error) };
+  return { ok: true, text: next.revealedCount === 0 ? EMPTY_AT_TABLE : `"${next.name}" is now at the table.` };
 }
 
 export function createTableTool({ ctx, stage }: MapParts): Tool {

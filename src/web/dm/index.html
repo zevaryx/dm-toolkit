@@ -37,6 +37,11 @@
 
   <p id="notice-storage" class="notice warn page-notice" role="alert" hidden></p>
   <p id="notice-saved" class="notice page-notice" hidden>Table fit saved.</p>
+  <p id="notice-map" class="notice page-notice" hidden></p>
+  <div id="notice-other" class="notice page-notice" hidden>
+    <span><span id="other-text"></span> <span id="other-why" class="hint"></span></span>
+    <button id="show-at-table" type="button" aria-describedby="other-why">Show at table</button>
+  </div>
 
   <div id="play">
     <section id="map-panel" aria-label="Map">
@@ -50,11 +55,6 @@
         <p id="notice-offline" class="notice warn" hidden>Not connected. Trying again.</p>
         <p id="notice-table" class="notice warn" hidden></p>
         <p id="notice-screen" class="notice warn" hidden>The table screen size changed. Do table fit again.</p>
-        <p id="notice-map" class="notice" hidden></p>
-        <div id="notice-other" class="notice" hidden>
-          <span><span id="other-text"></span> <span id="other-why" class="hint"></span></span>
-          <button id="show-at-table" type="button" aria-describedby="other-why">Show at table</button>
-        </div>
       </div>
       <div id="viewport">
         <img id="map-image" alt="" draggable="false">

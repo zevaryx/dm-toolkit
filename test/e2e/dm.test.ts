@@ -4,9 +4,9 @@ import { join as joinPath } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { BrowserContextOptions, Page } from 'playwright';
-import { addToken, restartWith, wire } from './helpers.ts';
+import { addToken, restartWith, shortServerTest, wire } from './helpers.ts';
 import type { Wire } from './helpers.ts';
-import { CODE, joinAsDm as join, openPage, startBrowser, startServer, until } from './real-helpers.ts';
+import { CODE, joinAsDm as join, openPage, openTable, startBrowser, startServer, until } from './real-helpers.ts';
 import type { Server } from './real-helpers.ts';
 
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
@@ -27,7 +27,8 @@ async function setUp(t: TestContext, options: BrowserContextOptions = {}): Promi
 
 const moves = (net: Wire): number => net.commands.filter((c) => c.name === 'token.move').length;
 
-const token = (page: Page) => page.getByRole('button', { name: /^Token, / });
+/** On the map. The Tokens tab lists it too. */
+const token = (page: Page) => page.getByRole('button', { name: /^Token, player, / });
 const selected = (page: Page) => page.locator('.token.selected');
 
 /** Signs in, with one token called Token where phase 1 had it. */
@@ -382,5 +383,36 @@ test('phone: tabs, touch tap and touch drag', async (t) => {
   await page.getByRole('heading', { name: 'Setup' }).waitFor();
   assert.ok(await token(page).isHidden());
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  assert.deepEqual(problems, []);
+});
+
+test('phone: the question and the result of a load test are brought into view', async (t) => {
+  shortServerTest(t, 2500);
+  const server = await startServer(t);
+  const browser = await startBrowser(t);
+  await openTable(browser, server.url);
+  const { page, problems } = await openPage(browser, server.url, PHONE);
+  await join(page);
+  await page.getByRole('button', { name: 'Setup' }).click();
+  await page.getByLabel('Include YouTube video').uncheck();
+  await page.getByRole('button', { name: 'Start test' }).click();
+  await page.getByRole('button', { name: 'Stop test' }).waitFor();
+  const heading = page.getByRole('heading', { name: 'Load test' });
+  const focused = () => heading.evaluate((h) => h === document.activeElement);
+
+  // The DM goes back to the map while the test runs.
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  const yes = page.getByRole('button', { name: 'Yes' });
+  await yes.waitFor({ timeout: 20_000 });
+  assert.ok(await focused());
+  const box = await yes.boundingBox();
+  assert.ok(box && box.y >= 0 && box.y + box.height <= 844);
+
+  await yes.focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#result-verdict').waitFor();
+  assert.ok(await focused(), 'focus is not lost with the buttons');
+  const verdict = await page.locator('#result-verdict').boundingBox();
+  assert.ok(verdict && verdict.y >= 0 && verdict.y + verdict.height <= 844);
   assert.deepEqual(problems, []);
 });

@@ -484,7 +484,7 @@ test('a lost connection keeps the selection, the open map and the camera', async
 test('a token or map deleted on another device is reported', async (t) => {
   const { server, net, page } = await setUp(t);
   const id = await addToken(net, { name: 'Kira', at: { col: 5, row: 5 } });
-  await page.getByRole('button', { name: /^Kira, / }).click();
+  await page.getByRole('button', { name: /^Kira, player, / }).click();
   await net.inject({ name: 'token.delete', tokenId: id });
   await says(page, 'This token was deleted.');
   const added = await net.inject({ name: 'map.starter', starterId: 'cave' });
@@ -498,6 +498,88 @@ test('a token or map deleted on another device is reported', async (t) => {
   await page.getByRole('button', { name: 'Move', exact: true, pressed: true }).waitFor();
   assert.ok(server.lines.length > 0);
 });
+
+test('numbers and conditions are marked on the tokens', async (t) => {
+  const { net, page } = await setUp(t);
+  const one = await addToken(net, { name: 'Goblin 1', kind: 'monster', at: { col: 5, row: 5 } });
+  await addToken(net, { name: 'Goblin 12', kind: 'monster', at: { col: 8, row: 5 } });
+  await addToken(net, { name: 'Ogre', kind: 'monster', at: { col: 12, row: 5 } });
+  const onMap = (name: string) => page.getByRole('button', { name: new RegExp(`^${name}, monster, `) });
+  await onMap('Ogre').waitFor();
+  assert.equal(await onMap('Goblin 1').locator('.number').innerText(), '1');
+  assert.equal(await onMap('Goblin 12').locator('.number').innerText(), '12');
+  assert.ok(await onMap('Ogre').locator('.number').isHidden());
+  const ring = onMap('Goblin 1').locator('.ring-light');
+  assert.ok(await ring.isHidden());
+  await net.inject({ name: 'token.conditions', tokenId: one, conditions: ['prone'] });
+  await ring.waitFor();
+  assert.notEqual(await ring.evaluate((r) => getComputedStyle(r).strokeDasharray), 'none');
+  assert.ok(await onMap('Goblin 12').locator('.ring-light').isHidden());
+});
+
+test('phone: the other-map banner is on every tab, once', async (t) => {
+  const { net, page } = await setUp(t, PHONE);
+  const added = await net.inject({ name: 'map.starter', starterId: 'cave' });
+  assert.ok(added.ok && added.id);
+  await net.inject({ name: 'table.show', mapId: added.id });
+  const banner = page.getByText('You are looking at "Sample map". The table shows "Cave".');
+  for (const name of ['Tokens', 'Maps', 'Setup', 'Map']) {
+    await page.locator('#tabs').getByRole('button', { name, exact: true }).click();
+    await banner.waitFor();
+  }
+  await page.locator('#tabs').getByRole('button', { name: 'Tokens' }).click();
+  await page.locator('#notice-other').getByRole('button', { name: 'Show at table' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Show', exact: true }).click();
+  await page.locator('#notice-map').getByText('"Sample map" is now at the table.').waitFor();
+  assert.ok(await banner.isHidden());
+});
+
+test('a question stays open when something else changes', async (t) => {
+  const { net, page } = await setUp(t);
+  await chooseTool(page, 'Areas');
+  await hide(net, [0, 0], [3, 3]);
+  await button(page, 'Select all').click();
+  await button(page, 'Reveal').click();
+  const dialog = page.getByRole('dialog', { name: 'Reveal the whole map to players?' });
+  await dialog.waitFor();
+  await addToken(net, { name: 'Kira', at: { col: 5, row: 5 } });
+  await page.getByRole('button', { name: /^Kira, player, / }).waitFor({ state: 'attached' });
+  assert.ok(await dialog.isVisible());
+});
+
+for (const [size, options] of Object.entries({ ...SIZES, landscape: LANDSCAPE })) {
+  test(`grid steps, ${size}: placed by the map, with every tool put away`, async (t) => {
+    const { net, page, problems } = await setUp(t, options);
+    await chooseTool(page, 'Table');
+    await page.locator('#tabs').getByRole('button', { name: 'Maps' }).click();
+    await page.getByRole('button', { name: 'More: Sample map' }).click();
+    await page.getByRole('button', { name: 'Grid: Sample map' }).click();
+    const steps = page.locator('#grid-steps');
+    await steps.getByRole('button', { name: 'Back' }).click();
+    await steps.getByRole('button', { name: 'Yes, match them' }).click();
+    for (const id of ['tools', 'action-bar', 'tabs', 'panel']) assert.ok(await page.locator(`#${id}`).isHidden(), id);
+    const [map, box] = [await page.locator('#viewport').boundingBox(), await steps.boundingBox()];
+    assert.ok(map && box);
+    if (size === 'phone') assert.ok(box.y >= map.y + map.height - 1 && box.width === 390);
+    else assert.ok(box.x >= map.x + map.width - 1 && box.y <= map.y + 1);
+
+    // The keys no longer work the Table tool.
+    await page.getByRole('application', { name: 'Map' }).focus();
+    await page.keyboard.press('ArrowRight');
+    const mark = page.locator('#overlay').getByRole('button', { name: 'Bottom right mark' });
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    assert.ok(await mark.evaluate((m) => m === document.activeElement), 'Tab reaches the marks');
+    await steps.getByRole('button', { name: 'Next' }).click();
+    await steps.getByText('Put the mark where lines cross.').waitFor();
+    assert.equal(await steps.evaluate((s) => s.scrollHeight - s.clientHeight), 0, 'nothing is cut off');
+    await sleep(200);
+    assert.equal(sent(net, 'table.move').length, 0);
+    await steps.getByRole('button', { name: 'Cancel' }).click();
+    await page.locator('#maps').waitFor();
+    assert.deepEqual(problems, []);
+  });
+}
 
 test('the action bar has one height, and controls are large enough', async (t) => {
   const { page } = await setUp(t);

@@ -1,106 +1,183 @@
-/** Writes screenshots for checking by eye: SHOTS=/some/dir npm run test:e2e */
-import { mkdir } from 'node:fs/promises';
+/**
+ * Pictures of the real app for looking at by eye:
+ * SHOTS=/some/dir node --disable-warning=ExperimentalWarning --test test/e2e/screenshots.test.ts
+ */
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import type { Page } from 'playwright';
-import { fakeYouTube, shortServerTest, skewableClock, wire } from './helpers.ts';
-import type { Wire } from './helpers.ts';
-import { joinAsDm, openPage, startBrowser, startServer, tokenButton, until } from './real-helpers.ts';
+import type { Locator, Page } from 'playwright';
+import type { Point } from '../../src/shared/protocol.ts';
+import { openDm, openPage, pictureReady, startBrowser, startDmClient, startServer, until } from './real-helpers.ts';
 
 const dir = process.env['SHOTS'];
-const SIZES = {
-  desktop: { viewport: { width: 1920, height: 1080 } },
-  portrait: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
-  landscape: { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true },
-};
+const LAPTOP = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 };
+const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
+const TABLE = { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 2 };
+/** The cave of the starter maps, in squares. */
+const COLS = 30;
+const ROWS = 22;
+
+/** Screen point at the middle of a square of the open map, counted from 0. */
+async function square(page: Page, col: number, row: number): Promise<Point> {
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const box = await page.locator('#map-image').boundingBox();
+  assert.ok(box);
+  return { x: box.x + ((col + 0.5) / COLS) * box.width, y: box.y + ((row + 0.5) / ROWS) * box.height };
+}
+
+async function drag(page: Page, from: Point, to: Point): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 6 });
+  await page.mouse.up();
+}
+
+const press = (inside: Locator | Page, name: string | RegExp): Promise<void> =>
+  inside.getByRole('button', { name, exact: true }).click();
+const tab = (page: Page, name: string): Promise<void> => press(page.locator('#tabs'), name);
+const tool = (page: Page, name: string): Promise<void> => press(page.getByRole('group', { name: 'Tools' }), name);
+const mapReady = (page: Page): Promise<void> => page.locator('#viewport[data-picture="ready"]').waitFor();
+
+/** Uploads a picture in the Maps tab, which leads on to the grid steps. */
+async function upload(page: Page, name: string, buffer: Buffer): Promise<void> {
+  await tab(page, 'Maps');
+  await press(page.locator('#maps'), 'Add map');
+  const chooser = page.waitForEvent('filechooser');
+  await press(page.locator('#maps'), 'Upload a picture');
+  await (await chooser).setFiles({ name, mimeType: 'image/png', buffer });
+  await press(page.locator('#maps'), 'Upload');
+  await page.locator('#grid-steps').waitFor();
+  await page.locator('#grid-steps').getByText('Loading map…').waitFor({ state: 'hidden' });
+  await mapReady(page);
+}
+
+async function moveMark(page: Page, name: string, by: number): Promise<void> {
+  const mark = page.locator('#overlay').getByRole('button', { name });
+  for (const key of ['ArrowRight', 'ArrowDown']) {
+    for (let i = 0; i < Math.floor(by / 10); i += 1) await mark.press(`Shift+${key}`);
+    for (let i = 0; i < by % 10; i += 1) await mark.press(key);
+  }
+}
 
 test('screenshots', { skip: dir ? false : 'set SHOTS to a directory' }, async (t) => {
   await mkdir(dir ?? '', { recursive: true });
-  shortServerTest(t, 6000);
+  const temple = await readFile(new URL('../../assets/maps/temple.png', import.meta.url));
   const server = await startServer(t);
-  const browser = await startBrowser(t, 'document-user-activation-required');
-  const [desktop, portrait, landscape] = await Promise.all(
-    Object.values(SIZES).map(async (options) => (await openPage(browser, server.url, options)).page),
-  );
-  if (!desktop || !portrait || !landscape) throw new Error('No page');
-  const dms: [string, Page][] = [['desktop', desktop], ['portrait', portrait], ['landscape', landscape]];
-  const phones = dms.slice(1);
-  const tv = (await openPage(browser, `${server.url}/table`, SIZES.desktop, async (page) => {
-    await fakeYouTube(page);
-    await skewableClock(page);
-  })).page;
-  const pause = (): Promise<void> => tv.waitForTimeout(400);
-  const shot = (page: Page, name: string) => page.screenshot({ path: `${dir}/${name}.png` });
-  const all = async (state: string): Promise<void> => {
-    await pause();
-    for (const [name, page] of dms) await shot(page, `dm-${name}-${state}`);
-    await shot(tv, `table-${state}`);
-  };
-  const connected = async (): Promise<void> => {
-    for (const [, page] of dms) await page.locator('#status-text').getByText('Connected', { exact: true }).waitFor();
+  const browser = await startBrowser(t);
+  const shot = async (page: Page, name: string): Promise<void> => {
+    await page.waitForTimeout(400); // moves and transitions
+    await page.screenshot({ path: join(dir ?? '', `${name}.png`) });
   };
 
-  await all('join');
-  for (const [, page] of dms) await joinAsDm(page);
-  await tv.getByRole('button', { name: 'Start session' }).click();
-  await all('play');
+  // The scene.
+  const dm = await startDmClient(t, server.url);
+  const { page: tv } = await openPage(browser, `${server.url}/table`, TABLE);
+  await dm.starterMap('forest-road', false);
+  await dm.starterMap('cave');
+  const { grid } = dm.play();
+  await dm.must({ name: 'map.grid', mapId: dm.view().open.id, grid, drawLines: true });
+  await dm.areas('reveal', [0, 9, 14, 12]);
+  await dm.areas('reveal', [1, 1, 27, 10]);
+  await dm.addToken({ text: 'Kira', art: 'ranger', at: { col: 8, row: 13 } });
+  await dm.addToken({ text: 'Tom', art: 'paladin', at: { col: 4, row: 12 }, conditions: ['poisoned'] });
+  await dm.addToken({ text: 'Ash', art: 'wizard', at: { col: 6, row: 11 } });
+  await dm.addToken({ text: 'Goblin', art: 'goblin', kind: 'monster', at: { col: 10, row: 17 }, count: 3 });
+  await dm.moveToken(dm.tokenId('Goblin 1'), { col: 10, row: 15 });
+  await dm.moveToken(dm.tokenId('Goblin 2'), { col: 8, row: 16 });
+  await dm.must({ name: 'token.conditions', tokenId: dm.tokenId('Goblin 2'), conditions: ['prone'] });
+  await dm.moveToken(dm.tokenId('Goblin 3'), { col: 24, row: 17 });
+  await dm.must({ name: 'token.shown', tokenId: dm.tokenId('Goblin 3'), shown: false });
+  await dm.addToken({ text: 'Ogre', label: '', art: 'ogre', kind: 'monster', size: 'large', at: { col: 7, row: 6 } });
+  await dm.moveToken(dm.tokenId('Ogre'), { col: 7, row: 6 });
+  await dm.must({ name: 'backup.make' });
+  await pictureReady(tv);
+  await tv.getByRole('button', { name: 'Start session' }).waitFor({ state: 'hidden' });
+  await until(async () => (await tv.locator('.token').count()) === 6, 'the tokens at the table');
 
-  for (const [name, page] of phones) {
-    await tokenButton(page).tap();
-    await shot(page, `dm-${name}-selected`);
-    await tokenButton(page).tap();
-    await page.getByRole('button', { name: 'Setup' }).click();
-    await shot(page, `dm-${name}-setup`);
-  }
+  const { page: laptop, problems } = await openDm(browser, server.url, LAPTOP);
+  await press(laptop, /^Kira, player/);
+  await shot(laptop, '01-laptop-move');
+  await tool(laptop, 'Areas');
+  await drag(laptop, await square(laptop, 19, 12), await square(laptop, 28, 20));
+  await shot(laptop, '02-laptop-areas');
+  await tool(laptop, 'Measure');
+  await laptop.getByLabel('Show at the table').check();
+  await drag(laptop, await square(laptop, 6, 11), await square(laptop, 7, 7));
+  await shot(laptop, '03-laptop-measure');
+  await tv.locator('#measure').waitFor();
+  await shot(tv, '16-table-play');
+  await tool(laptop, 'Table');
+  await press(laptop, 'Larger squares');
+  await laptop.locator('#scale-text').getByText('1 square = 1 1/2 inches').waitFor();
+  await shot(laptop, '04-laptop-table-tool');
+  await press(laptop, '1 inch squares');
+  await tool(laptop, 'Move');
+  await shot(laptop, '05-laptop-tokens');
+  await press(laptop.locator('#tokens'), /^Goblin 2/);
+  await shot(laptop, '06-laptop-token-edit');
+  await tab(laptop, 'Setup');
+  await shot(laptop, '09-laptop-setup');
 
-  await desktop.getByRole('button', { name: 'Table fit' }).click();
-  await all('fit1');
-  await desktop.getByRole('button', { name: 'Next' }).click();
-  await tv.locator('#top-edge').waitFor();
-  // A visibly skewed table, by the table mouse. Default corners are at (80, 60) and so on.
-  for (const [from, to] of [[[80, 60], [230, 170]], [[1840, 60], [1790, 80]], [[1840, 1020], [1660, 1000]], [[80, 1020], [120, 880]]] as const) {
-    await tv.mouse.click(from[0], from[1]);
-    await tv.mouse.move(to[0], to[1], { steps: 5 });
-    await tv.mouse.click(to[0], to[1]);
-    await pause();
-  }
-  await desktop.getByRole('button', { name: 'Corner 2' }).click();
-  await all('fit2');
-  await desktop.locator('#to-3').click();
-  await desktop.getByRole('button', { name: 'Squares measure wrong?' }).click();
-  await desktop.getByLabel('10 squares across measure').fill('9.9');
-  await desktop.getByLabel('10 squares down measure').fill('10');
-  await desktop.getByRole('button', { name: 'Adjust' }).click();
-  await desktop.getByText('Adjusted. Measure again.').first().waitFor();
-  await all('fit3');
-  await desktop.getByRole('button', { name: 'Save' }).click();
-  await all('play-skewed');
+  const kira = await tv.locator('.token[data-label="Kira"]').boundingBox();
+  assert.ok(kira);
+  await tv.mouse.click(kira.x + kira.width / 2, kira.y + kira.height / 2);
+  await tv.mouse.move(kira.x + kira.width / 2 + 120, kira.y + kira.height / 2 + 160, { steps: 4 }); // 40 px a square
+  await shot(tv, '17-table-held-token');
+  await tv.keyboard.press('Escape');
 
-  for (const [, page] of phones) await page.getByRole('button', { name: 'Map', exact: true }).click();
-  await server.stop();
-  await tv.waitForTimeout(8000);
-  await all('lost');
-  await server.start();
-  await connected();
+  const { page: phone, problems: phoneProblems } = await openDm(browser, server.url, PHONE);
+  await press(phone, 'Zoom in');
+  await press(phone, 'Zoom in');
+  await press(phone, 'Zoom in');
+  for (let i = 0; i < 3; i += 1) await press(phone.locator('#move-pad'), 'Left');
+  await press(phone.locator('#move-pad'), 'Down');
+  await press(phone.locator('#token-layer'), /^Goblin 1/);
+  await shot(phone, '10-phone-map');
+  await tab(phone, 'Tokens');
+  await shot(phone, '12-phone-tokens');
+  await tab(phone, 'Map');
+  await tool(phone, 'Table');
+  await press(phone, 'Whole map');
+  await shot(phone, '15-phone-table-tool');
+  await tool(phone, 'Areas');
+  const [from, to] = [await square(phone, 19, 12), await square(phone, 28, 20)];
+  const cdp = await phone.context().newCDPSession(phone);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: (from.x + to.x) / 2, y: to.y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [to] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await shot(phone, '11-phone-areas');
 
-  await desktop.getByRole('button', { name: 'Start test' }).click();
-  await desktop.locator('#test-fps', { hasText: 'frames per second' }).waitFor({ timeout: 15_000 });
-  await all('test');
-  await tv.evaluate(() => { document.documentElement.dataset['skew'] = '119950'; });
-  await desktop.getByRole('button', { name: 'No', exact: true }).waitFor({ timeout: 15_000 });
-  await all('asking');
-  await portrait.getByRole('button', { name: 'No', exact: true }).click();
-  await portrait.locator('#result-verdict').waitFor();
-  await all('result');
+  await upload(phone, 'Old temple.png', temple);
+  await press(phone.locator('#grid-steps'), 'Yes, match them');
+  await phone.waitForTimeout(200); // the view is set after the layout
+  await moveMark(phone, 'Bottom right mark', 118);
+  await moveMark(phone, 'Top left mark', 67);
+  await drag(phone, { x: 60, y: 480 }, { x: 25, y: 440 });
+  await shot(phone, '14-phone-grid-match');
+  await press(phone.locator('#grid-steps'), 'Cancel');
+  await press(phone.locator('#maps'), 'Open: Forest road');
+  await phone.getByText(/^You are looking at "Forest road"/).waitFor();
+  await mapReady(phone);
+  await tab(phone, 'Maps');
+  await shot(phone, '13-phone-maps');
 
-  let net: Wire | null = null;
-  const fresh = (await openPage(browser, `${server.url}/table`, SIZES.desktop, async (page) => {
-    net = await wire(page);
-  })).page;
-  await fresh.getByRole('button', { name: 'Start session' }).waitFor();
-  await shot(fresh, 'table-start');
-  await until(() => net !== null, 'the page');
-  (net as Wire | null)?.down();
-  await fresh.reload();
-  await pause();
-  await shot(fresh, 'table-waiting');
+  await tab(laptop, 'Maps');
+  await press(laptop.locator('#maps'), 'More: Old temple');
+  await press(laptop.locator('#maps'), 'Grid: Old temple');
+  await press(laptop.locator('#grid-steps'), 'No, or I know how many');
+  await laptop.getByRole('textbox', { name: 'Squares across', exact: true }).fill('24');
+  await press(laptop.locator('#grid-steps'), 'Next');
+  await laptop.locator('#grid-steps').getByText('24 x 18 squares', { exact: true }).waitFor();
+  await shot(laptop, '08-laptop-grid-check');
+  await press(laptop.locator('#grid-steps'), 'Save');
+  await laptop.locator('#maps').getByText('Grid saved.').waitFor();
+  await press(laptop.locator('#maps'), 'More: Old temple');
+  await press(laptop.locator('#maps'), 'Open: Cave');
+  await until(async () => laptop.locator('#notice-other').isHidden(), 'the map at the table');
+  await mapReady(laptop);
+  await laptop.locator('#maps').evaluate((panel) => panel.scrollTo(0, 0));
+  await shot(laptop, '07-laptop-maps');
+  assert.deepEqual([...problems, ...phoneProblems], []);
 });

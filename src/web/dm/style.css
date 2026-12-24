@@ -1,7 +1,7 @@
 /*
  * Shared look of the DM page. panels.css and other files build on these.
  *
- * Properties (see :root): colours --bg --surface --raised --line --border --text --muted --accent
+ * Properties (see :root): colours --bg --surface --raised --hover --chip --line --border --text --muted --accent
  *   --accent-ink --tint --select --warn --error; spacing --s1 (4 px) to --s6 (32 px); corners --r1
  *   --r2 --r3; type --t-small --t-body --t-title.
  *
@@ -24,7 +24,7 @@
  * Text      .hint .error .notice .notice.warn .badge .sr (screen readers only)
  */
 :root {
-  --bg: #121212; --surface: #1a1a1c; --raised: #27272b; --line: #323237; --border: #74747d;
+  --bg: #121212; --surface: #1a1a1c; --raised: #27272b; --hover: #33333a; --chip: #3b3b43; --line: #323237; --border: #74747d;
   --text: #e8e8e8; --muted: #b2b2ba;
   --accent: #8ab4f8; --accent-ink: #0b1a33; --tint: #22324c;
   --select: #ffd23f; --warn: #ffc861; --error: #ffaaa0;
@@ -54,7 +54,7 @@ button {
   -webkit-tap-highlight-color: transparent;
 }
 @media (hover: hover) {
-  button:hover:enabled { background: #33333a; }
+  button:hover:enabled { background: var(--hover); }
   button.primary:hover:enabled { background: #a6c6fa; }
 }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
@@ -95,6 +95,7 @@ input:not([type="checkbox"], [type="radio"], [type="range"]), select {
 input:disabled, select:disabled { opacity: .45; }
 input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--accent); }
 .field { display: flex; flex-direction: column; gap: var(--s1); margin-bottom: var(--s3); }
+.field > label { font-size: .9375rem; font-weight: 600; }
 .field p { margin: 0; }
 .fields { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: flex-end; }
 .fields > * { flex: 1 1 160px; }
@@ -131,7 +132,7 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; margin:
 }
 .notice {
   margin: 0; padding: var(--s2) var(--s3); font-size: var(--t-small);
-  background: var(--surface); border-left: 4px solid var(--accent); border-radius: var(--r1);
+  background: var(--raised); border-left: 4px solid var(--accent); border-radius: var(--r1);
 }
 .notice.warn { border-left-color: var(--warn); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -165,7 +166,10 @@ header {
 #status[data-state="ok"] .icon-ok, #status[data-state="wait"] .icon-wait, #status[data-state="off"] .icon-off { display: inline; }
 #status[data-state="ok"] #status-icon { color: #8fd6a0; }
 #status[data-state="wait"], #status[data-state="off"] { color: var(--warn); }
-.page-notice { margin: var(--s2) var(--s3) 0; }
+.page-notice { flex: none; margin: var(--s1) var(--s3); }
+#notice-other { display: flex; align-items: center; gap: var(--s1) var(--s3); padding-block: var(--s1); }
+#notice-other > span { flex: 1; min-width: 0; }
+#notice-other button { flex: none; }
 
 #play { flex: 1; min-height: 0; display: grid; grid-template: "tabs" auto "panel" minmax(0, 1fr) / minmax(0, 1fr); }
 #map-panel { grid-area: map; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -191,8 +195,6 @@ header {
 #tools svg { width: 20px; height: 20px; }
 #notices { display: flex; flex-direction: column; gap: var(--s1); padding: 0 var(--s3) var(--s2); }
 #notices:not(:has(> :not([hidden]))) { display: none; }
-#notice-other { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1) var(--s3); padding-block: var(--s1); }
-#notice-other > span { flex: 1 1 160px; }
 
 /* ---- Map */
 #viewport {
@@ -216,8 +218,14 @@ header {
 #zoom button { background: rgb(26 26 28 / .94); border-radius: 0; margin-top: -1px; }
 #zoom button:first-child { border-radius: var(--r2) var(--r2) 0 0; }
 #zoom button:last-child { border-radius: 0 0 var(--r2) var(--r2); }
-#zoom button:hover:enabled { background: #33333a; }
+#zoom button:hover:enabled { background: var(--hover); }
 #zoom button:focus-visible { z-index: 1; }
+
+/* Out of the way of the marks, whose handles are below them. */
+#app[data-grid] #zoom { top: var(--s3); bottom: auto; flex-direction: row; }
+#app[data-grid] #zoom button { margin: 0 0 0 -1px; }
+#app[data-grid] #zoom button:first-child { border-radius: var(--r2) 0 0 var(--r2); }
+#app[data-grid] #zoom button:last-child { border-radius: 0 var(--r2) var(--r2) 0; }
 
 #marks g, #frame g { fill: none; }
 #marks path, #marks line, #marks rect, #frame polygon { vector-effect: non-scaling-stroke; }
@@ -252,10 +260,25 @@ button.token:hover:enabled { background: none; }
 .token svg:not(.eye) { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; }
 .token svg:not(.eye) path { vector-effect: non-scaling-stroke; }
 .token img { position: relative; }
+.token .disc { --rim: 3px; }
+.token.small .disc { --rim: 2px; }
 .token .halo { stroke: none; }
 .token .edge { stroke: #000; stroke-width: calc(var(--rim) + 2.5px); fill: #222; }
 .token .rim { stroke: var(--player); stroke-width: var(--rim); }
 .token[data-kind="monster"] .rim { stroke: var(--monster); }
+.token .ring-dark, .token .ring-light { display: none; }
+.token.has-condition .ring-dark { display: inline; stroke: #000; stroke-width: calc(var(--rim) + 2px); }
+.token.has-condition .ring-light { display: inline; stroke: var(--select); stroke-width: var(--rim); stroke-dasharray: 6 4; }
+/* In the corner that the table uses too. */
+.token .number:empty { display: none; }
+.token .number {
+  position: absolute; right: -3px; bottom: -3px; min-width: 1.05em; padding: 0 .18em; text-align: center;
+  font-size: var(--number); font-weight: 700; line-height: 1.05; color: #fff; background: #000; border-radius: .2em;
+}
+/* The marks of a small token hang off it, to leave some of the picture. */
+.token.small.has-condition .ring-light { stroke-dasharray: 4 3; }
+.token.small .number { right: -6px; bottom: -6px; }
+.token.small .eye { right: -7px; top: -7px; width: 13px; padding: 1px; }
 .token.not-shown img { opacity: .5; }
 .token.not-shown .edge { fill: #aaa; }
 .token.not-shown .rim { stroke: #fff; stroke-dasharray: 5 4; }
@@ -313,6 +336,7 @@ button.token:hover:enabled { background: none; }
 #table-main:not([data-text]) #table-text { display: none; }
 
 /* ---- Setup */
+#setup > h2 { margin-bottom: var(--s4); }
 #screens { margin: 0; padding-left: 20px; overflow-wrap: anywhere; }
 #join-code { font-size: var(--t-title); white-space: nowrap; }
 .code-line { display: flex; align-items: baseline; justify-content: space-between; }
@@ -385,7 +409,11 @@ button.token:hover:enabled { background: none; }
   #areas-main .tool-buttons { display: grid; grid-template-columns: 1fr 1fr; }
   #tabs button { min-height: 44px; flex-direction: row; gap: 6px; font-size: var(--t-small); }
   #play { grid-template: "map steps" minmax(0, 1fr) "tabs tabs" auto / minmax(0, 1fr) auto; }
-  #grid-steps { width: 320px; max-height: none; border-top: 0; border-left: 1px solid var(--line); }
+  #grid-steps { width: 320px; max-height: none; border-top: 0; border-left: 1px solid var(--line); padding-block: var(--s2); }
+  #grid-steps :is(form, .pn-steps-body) { gap: var(--s1); }
+  #grid-steps .pn-pad { grid-template: repeat(3, 44px) / repeat(3, 46px); }
+  #grid-steps :is(.pn-pad button, .pn-mark-buttons .pn-button) { height: 44px; min-height: 44px; }
+  #grid-steps :is(.pn-match, .pn-counts) { margin-top: var(--s1); }
   #fit { width: min(760px, 100%); padding: var(--s2) var(--s4); }
   .adjust { flex-direction: row; align-items: center; justify-content: space-between; }
 }
@@ -395,8 +423,8 @@ button.token:hover:enabled { background: none; }
   #tabs { border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); min-height: 60px; }
   #tabs #tab-map, #tabs svg { display: none; }
   #panel { border-left: 1px solid var(--line); }
-  #app[data-grid] #tabs, #app[data-grid] #panel { display: none; }
+  #app[data-grid] #panel { display: none; }
   #grid-steps { grid-area: tabs / tabs / panel / panel; border-left: 1px solid var(--line); }
   #action-bar { padding: var(--s3) var(--s4); }
 }
-#app[data-grid] :is(#tools, #action-bar, #tabs, #token-layer, #frame, #marks, #frame-label, #measure-label) { display: none; }
+#app[data-grid] :is(#notice-other, #tools, #action-bar, #tabs, #token-layer, #frame, #marks, #frame-label, #measure-label) { display: none; }

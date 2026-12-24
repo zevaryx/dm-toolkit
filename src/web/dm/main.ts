@@ -12,6 +12,7 @@ import { createJoin, readSession } from './join.ts';
 import { createMoveTool } from './map.ts';
 import { createMapsPanel } from './maps-panel.ts';
 import { createMeasure } from './measure.ts';
+import { STORAGE_FAILED } from './panel-ui.ts';
 import { createSetup } from './setup.ts';
 import { createStage } from './stage.ts';
 import { createTableTool, showAtTable } from './table-tool.ts';
@@ -26,7 +27,6 @@ const OFFLINE_MS = 5000;
 const SAVED_MS = 5000;
 const NOTICE_MS = 10_000;
 const TABS: readonly Tab[] = ['map', 'tokens', 'maps', 'setup'];
-const STORAGE_FAILED = 'Changes cannot be saved. Free some disk space on the computer running the app, then try again.';
 
 type Link = 'live' | 'quiet' | 'reconnecting' | 'offline';
 
@@ -120,7 +120,7 @@ function showTab(tab: Tab): void {
 }
 isWide.addEventListener('change', () => showTab(shownTab));
 
-/** A message above the map that goes by itself. */
+/** A message on every tab that goes by itself. */
 function notify(text: string): void {
   window.clearTimeout(noticeTimer);
   el('notice-map').hidden = text === '';
@@ -135,7 +135,7 @@ function renderOther(now: DmView): void {
   const { maps, open, tableView } = now;
   const here = maps.find((m) => m.id === open.id);
   const there = maps.find((m) => m.id === tableView.mapId);
-  const differs = here !== undefined && there !== undefined && here !== there;
+  const differs = here !== undefined && there !== undefined && here !== there && now.activity.kind !== 'fit';
   el('notice-other').hidden = !differs;
   if (!differs) return;
   setText(el('other-text'), `You are looking at "${here.name}". The table shows "${there.name}".`);
@@ -144,11 +144,13 @@ function renderOther(now: DmView): void {
   button('show-at-table').disabled = !isLive() || why !== '';
 }
 button('show-at-table').addEventListener('click', async () => {
-  const text = view && await showAtTable(ctx, view.open.id);
-  if (text !== null) {
-    notify(text);
-    el('map-focus').focus({ preventScroll: true });
-  }
+  const answer = view && await showAtTable(ctx, view.open.id);
+  if (!answer) return;
+  notify(answer.text);
+  if (!answer.ok) return;
+  // The pressed button is gone with its banner. On a phone the map may be behind another tab.
+  if (isWide.matches || shownTab === 'map') el('map-focus').focus({ preventScroll: true });
+  else button(`tab-${shownTab}`).focus();
 });
 
 function render(): void {
@@ -224,7 +226,8 @@ function onView(next: DmView): void {
       void openWanted(next);
       return;
     }
-    if (deletingMap !== wantedMap) notify('This map was deleted.');
+    // The grid steps end by themselves then, and the Maps tab says why.
+    if (deletingMap !== wantedMap && !el('app').hasAttribute('data-grid')) notify('This map was deleted.');
   }
   adopt(next);
 }

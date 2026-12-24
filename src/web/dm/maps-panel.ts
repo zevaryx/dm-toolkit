@@ -1,7 +1,7 @@
 /** The Maps tab: the list of maps, adding one, and the way into the grid steps. */
 import { cleanName } from '../../shared/parse.ts';
 import { LIMITS } from '../../shared/protocol.ts';
-import type { DmView, MapSummary } from '../../shared/protocol.ts';
+import type { MapSummary } from '../../shared/protocol.ts';
 import { STARTER_MAPS } from '../../shared/starters.ts';
 import type { DmContext } from './context.ts';
 import { announce, ask, setText } from './dom.ts';
@@ -11,6 +11,7 @@ import {
   pressButton, screenTitle, textField, tidy, uid,
 } from './panel-ui.ts';
 import type { IconName, Row } from './panel-ui.ts';
+import { showAtTable } from './table-tool.ts';
 import { checkFile, nameFromFile, NO_NAME, startUpload, TOO_MANY_MAPS } from './upload.ts';
 import type { Upload } from './upload.ts';
 
@@ -20,13 +21,6 @@ const PREPARING = 'Preparing the map…';
 const STARTER_ICONS: Partial<Record<string, IconName>> = { 'forest-road': 'road', cave: 'cave', temple: 'temple' };
 
 const squares = ({ cols, rows }: { cols: number; rows: number }): string => `${cols} x ${rows} squares`;
-
-/** What players will see of a map that is about to be shown. */
-function revealedText(map: MapSummary): string {
-  const total = map.size ? map.size.cols * map.size.rows : 0;
-  return map.revealedCount === 0 ? 'Nothing is revealed yet, so the table will be black.'
-    : `${map.revealedCount} of ${total} squares are revealed.`;
-}
 
 export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: DmContext): void {
   const note = createNote(host);
@@ -43,7 +37,6 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     note.clear();
     setText(problem, '');
   };
-  const nameOf = (view: DmView, id: string): string => view.maps.find((m) => m.id === id)?.name ?? '';
 
   const grid = createGridSteps(gridHost, ctx, (text) => {
     ctx.showTab('maps');
@@ -52,22 +45,17 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     if (text) say(text);
   });
 
-  async function showAtTable(mapId: string): Promise<void> {
-    const view = ctx.view();
-    const map = view?.maps.find((m) => m.id === mapId);
-    if (!view || !map) return;
+  async function toTable(mapId: string): Promise<void> {
     quiet();
-    const question = `Show "${map.name}" at the table instead of "${nameOf(view, view.tableView.mapId)}"? ${revealedText(map)}`;
-    if (!(await ask(question, 'Not yet', 'Show'))) return;
-    const result = await ctx.send({ name: 'table.show', mapId });
-    if (!result.ok) {
-      fail(errorText(result.error));
+    const answer = await showAtTable(ctx, mapId);
+    if (!answer) return;
+    if (!answer.ok) {
+      fail(answer.text);
       return;
     }
     // The pressed button is now off or gone.
     title.focus();
-    say(map.revealedCount === 0 ? 'Everything on this map is hidden. Use Areas to reveal part of it.'
-      : `"${map.name}" is now at the table.`);
+    say(answer.text);
   }
 
   function openHere(mapId: string): void {
@@ -84,17 +72,10 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     show('add');
     addTitle.heading.focus();
   });
-  const bannerText = h('p', {});
-  const bannerShow = pressButton('Show at table', { icon: 'screen' }, oneAtATime(async () => {
-    const view = ctx.view();
-    if (view) await showAtTable(view.open.id);
-  }));
-  const bannerWhy = h('p', { class: 'pn-hint', id: uid() });
-  const banner = h('div', { class: 'pn-banner' }, bannerText, bannerShow, bannerWhy);
   const locked = h('p', { class: 'pn-hint pn-locked', id: uid() }, `Show at table is off. ${LOCKED}`);
   const list = h('ul', { class: 'pn-list pn-maps' });
   const listScreen = h('div', {}, h('div', { class: 'pn-title' }, title), addButton,
-    h('p', { class: 'pn-hint' }, 'Players do not see map names.'), banner, locked, list);
+    h('p', { class: 'pn-hint' }, 'Players do not see map names.'), locked, list);
 
   function describe(button: HTMLButtonElement, off: boolean, reason: HTMLElement | null): void {
     button.disabled = off;
@@ -112,7 +93,7 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     const here = h('span', { class: 'pn-badge', id: uid() }, icon('here'), 'Open here');
 
     const open = pressButton('Open', {}, () => openHere(id));
-    const showButton = pressButton('Show at table', {}, oneAtATime(() => showAtTable(id)));
+    const showButton = pressButton('Show at table', {}, oneAtATime(() => toTable(id)));
     const more = pressButton('More', { icon: 'more', look: 'quiet' }, () => {
       extra.hidden = !extra.hidden;
       more.setAttribute('aria-expanded', String(!extra.hidden));
@@ -413,15 +394,7 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     const view = ctx.view();
     host.classList.toggle('pn-waiting', !view);
     if (!view) return;
-    const { open, tableView, maps } = view;
-    const differs = open.id !== tableView.mapId;
-    banner.hidden = !differs;
-    if (differs) {
-      setText(bannerText, `You are looking at "${nameOf(view, open.id)}". The table shows "${nameOf(view, tableView.mapId)}".`);
-    }
-    const why = !open.play ? `${NO_GRID}.` : tableView.locked ? LOCKED : '';
-    setText(bannerWhy, why);
-    describe(bannerShow, !ctx.live() || why !== '', why ? bannerWhy : null);
+    const { tableView, maps } = view;
     locked.hidden = !tableView.locked;
     addButton.disabled = !ctx.live();
     rows.update(maps);

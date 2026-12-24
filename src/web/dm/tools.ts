@@ -113,14 +113,18 @@ export function createTools({ stage, ctx }: MapParts, tools: Record<ToolName, To
     choose('move');
   });
 
+  function reset(): void {
+    stage.cancelDrag();
+    for (const tool of Object.values(tools)) tool.leave();
+    name = 'move';
+    render();
+  }
+  // Otherwise the arrow keys would still work the tool that was on.
+  stage.onGridMode(reset);
+
   return {
     current: () => name,
-    reset() {
-      stage.cancelDrag();
-      for (const tool of Object.values(tools)) tool.leave();
-      name = 'move';
-      render();
-    },
+    reset,
     render,
   };
 }

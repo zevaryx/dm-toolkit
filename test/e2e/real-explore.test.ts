@@ -15,6 +15,7 @@ async function running(t: TestContext) {
     });
   });
   const dm = await openDm(browser, server.url);
+  await dm.page.getByRole('button', { name: 'Setup' }).click();
   await dm.page.getByLabel('Include YouTube video').uncheck();
   await dm.page.getByRole('button', { name: 'Start test' }).click();
   await dm.page.locator('#test-fps', { hasText: 'frames per second' }).waitFor();

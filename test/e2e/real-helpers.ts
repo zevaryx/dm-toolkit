@@ -147,8 +147,6 @@ export async function openTable(
   return table;
 }
 
-export const tokenButton = (page: Page) => page.getByRole('button', { name: /^Token, / });
-
 export async function joinAsDm(page: Page): Promise<void> {
   await page.getByLabel('Join code').fill(CODE);
   await page.getByRole('button', { name: 'Join', exact: true }).click();
