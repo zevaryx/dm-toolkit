@@ -69,7 +69,7 @@ DM during: countdown, current fps, **Stop test**. Finish or stop restores the ma
 Result: first `Did the video and sound play smoothly?` **Yes**/**No**. Ignore the first 10 s.
 - `Pass. The table display can handle it.`: average >=30, lowest second >=24, no video stalls, answer Yes.
 - `Fail. The table display struggled:` plus reasons (`picture was slow`, `video stopped to load 3 times`, `you saw or heard stutter`), then `Check its cooling and Wi-Fi, then run it again.`
-- `Not finished:` `video could not load (is there internet?)` / `sound did not play` / `table disconnected` / `you stopped it`.
+- `Not finished:` `video could not load (is there internet?)` / `sound did not play` / `table disconnected` / `a second table display connected` / `you stopped it`.
 If the video was included and the test failed, add: `Run it again without YouTube. If that passes, play YouTube from your own computer instead.` Show average and lowest and whether YouTube was included; keep the last result with its date.
 
 ## Accessibility (WCAG 2.2 AA)

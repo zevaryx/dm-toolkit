@@ -34,7 +34,7 @@ export interface FitDraft {
 export type TestPhase = 'starting' | 'running' | 'asking';
 export type TestReason =
   | 'slow-picture' | 'video-stalls' | 'stutter-reported' // fail
-  | 'video-not-loaded' | 'no-sound' | 'table-disconnected' | 'stopped'; // not finished
+  | 'video-not-loaded' | 'no-sound' | 'table-disconnected' | 'second-table' | 'stopped'; // not finished
 export interface TestResult {
   verdict: 'pass' | 'fail' | 'not-finished'; reasons: TestReason[];
   withVideo: boolean;
