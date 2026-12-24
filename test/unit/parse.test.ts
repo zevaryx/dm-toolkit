@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isClientId, parseClientMessage } from '../../src/shared/parse.ts';
+import { cleanName, isClientId, parseClientMessage } from '../../src/shared/parse.ts';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import type { Command, CommandName } from '../../src/shared/protocol.ts';
 
@@ -29,6 +29,41 @@ const valid: { [K in CommandName]: Extract<Command, { name: K }> } = {
     sample: { second: 119, frames: 0, videoStalls: 2, soundOk: true },
   },
   'test.failed': { name: 'test.failed', reason: 'no-sound' },
+  'map.open': { name: 'map.open', mapId: 'AbC_-012345678901234567' },
+  'map.starter': { name: 'map.starter', starterId: 'forest-road' },
+  'map.rename': { name: 'map.rename', mapId: 'm1', text: 'Cave' },
+  'map.grid': {
+    name: 'map.grid', mapId: 'm1', drawLines: false,
+    grid: { x0: -10, y0: -30, cellW: 70, cellH: 60.5, cols: 15, rows: 14 },
+  },
+  'map.delete': { name: 'map.delete', mapId: 'm1' },
+  'token.add': {
+    name: 'token.add', mapId: 'm1', kind: 'monster', art: 'goblin', text: 'Goblin boss', label: '',
+    size: 'large', count: 20, near: { col: 3, row: 4 },
+  },
+  'token.edit': { name: 'token.edit', tokenId: 't1', text: 'Kira', label: 'Kira', size: 'medium' },
+  'token.shown': { name: 'token.shown', tokenId: 't1', shown: true },
+  'token.conditions': { name: 'token.conditions', tokenId: 't1', conditions: ['prone', 'blinded'] },
+  'token.place': { name: 'token.place', mapId: 'm1', near: { col: 0, row: 0 } },
+  'token.takeOff': { name: 'token.takeOff', mapId: 'm1', tokenId: 't1' },
+  'token.delete': { name: 'token.delete', tokenId: 't1' },
+  'areas.set': { name: 'areas.set', gridId: 'g1', action: 'reveal', squares: 'BQE=' },
+  'areas.undo': { name: 'areas.undo', gridId: 'g1', changeId: 'c1' },
+  'table.show': { name: 'table.show', mapId: 'm1' },
+  'table.move': { name: 'table.move', mapId: 'm1', centre: { x: 20.5, y: -5 }, follow: true },
+  'table.scale': { name: 'table.scale', mapId: 'm1', scale: 0.25 },
+  'table.follow': { name: 'table.follow', on: true, centre: { x: 1, y: 2 } },
+  'table.lock': { name: 'table.lock', locked: true },
+  'measure.show': {
+    name: 'measure.show', mapId: 'm1', from: { col: 2, row: 3 }, to: { col: 9, row: 5 },
+  },
+  'measure.clear': { name: 'measure.clear' },
+  'campaign.edition': { name: 'campaign.edition', edition: '2014' },
+  'campaign.moves': { name: 'campaign.moves', allowed: false },
+  'backup.make': { name: 'backup.make' },
+  'backup.restore': {
+    name: 'backup.restore', backupId: '2026-05-03T19-40-12-345Z.made-by-you.db',
+  },
 };
 
 const send = (cmd: unknown, id: unknown = 1): ReturnType<typeof parseClientMessage> =>
@@ -129,4 +164,126 @@ test('number ranges include their ends and nothing beyond', () => {
 test('client ids', () => {
   for (const id of ['a', 'A-z_09', 'x'.repeat(64)]) assert.ok(isClientId(id), id);
   for (const id of [null, '', 'x'.repeat(65), 'a b', 'a\n', 'é', '../x']) assert.ok(!isClientId(id), String(id));
+});
+
+const cmdOf = (cmd: unknown): Command | undefined => send(cmd)?.cmd;
+
+test('token.move takes an optional mapId and whole squares', () => {
+  const move = valid['token.move'];
+  assert.deepEqual(cmdOf({ ...move, mapId: 'm1' }), { ...move, mapId: 'm1' });
+  assert.equal('mapId' in (cmdOf(move) ?? {}), false);
+  // Off the map is for the server to answer.
+  assert.ok(send({ ...move, to: { col: -1, row: 500 } }));
+  for (const bad of [
+    { mapId: null }, { mapId: '' }, { mapId: 'a/b' }, { to: { col: 1.5, row: 1 } },
+    { to: { col: 1, row: 1e300 } },
+  ]) {
+    assert.equal(send({ ...move, ...bad }), null, JSON.stringify(bad));
+  }
+});
+
+test('every id field is checked', () => {
+  const fields = ['mapId', 'tokenId', 'gridId', 'changeId'];
+  for (const cmd of Object.values(valid)) {
+    for (const field of Object.keys(cmd).filter((key) => fields.includes(key))) {
+      for (const bad of ['', 'x'.repeat(65), 'a b', '../x', 7, null]) {
+        assert.equal(send({ ...cmd, [field]: bad }), null, `${cmd.name} ${field} ${String(bad)}`);
+      }
+    }
+  }
+});
+
+test('every field of a new command is required', () => {
+  for (const cmd of Object.values(valid)) {
+    if (!/^(map|token|areas|table|measure|campaign|backup)\./.test(cmd.name)) continue;
+    if (cmd.name === 'table.status') continue;
+    for (const key of Object.keys(cmd).filter((k) => k !== 'name')) {
+      const missing: unknown = Object.fromEntries(Object.entries(cmd).filter(([k]) => k !== key));
+      assert.equal(send(missing), null, `${cmd.name} without ${key}`);
+    }
+  }
+});
+
+test('names are trimmed, counted in code points and free of control characters', () => {
+  const dragon = '\u{1F409}';
+  assert.equal(cleanName('  Kira \n', 12), 'Kira');
+  assert.equal(cleanName(dragon.repeat(12), 12), dragon.repeat(12));
+  assert.equal(cleanName(dragon.repeat(13), 12), null);
+  for (const bad of ['', '   ', 'a\u0000b', 'a\nb', 'a\u007fb', 'a\u0085b', 'a\ud800b', 5, null]) {
+    assert.equal(cleanName(bad, 12), null, JSON.stringify(bad));
+  }
+  assert.equal(cleanName('  ', 12, 0), '');
+});
+
+test('name limits of each command', () => {
+  const rename = valid['map.rename'];
+  const add = valid['token.add'];
+  const edit = valid['token.edit'];
+  const x = (n: number): string => 'x'.repeat(n);
+  assert.ok(send({ ...rename, text: x(60) }));
+  assert.equal(send({ ...rename, text: x(61) }), null);
+  assert.equal(send({ ...rename, text: ' ' }), null);
+  assert.ok(send({ ...add, text: x(40), label: x(12) }));
+  assert.equal(send({ ...add, text: x(41) }), null);
+  assert.equal(send({ ...add, label: x(13) }), null);
+  assert.ok(send({ ...add, kind: 'player', text: x(12) }));
+  assert.equal(send({ ...add, kind: 'player', text: x(13) }), null);
+  assert.ok(send({ ...edit, text: x(40), label: '' }));
+  assert.equal(send({ ...edit, text: x(41) }), null);
+  assert.equal(send({ ...edit, label: 'a\tb' }), null);
+  assert.deepEqual(cmdOf({ ...rename, text: ' Road ' }), { ...rename, text: 'Road' });
+});
+
+test('values outside the lists and ranges are refused', () => {
+  const bad: unknown[] = [
+    { ...valid['map.starter'], starterId: 'castle' },
+    { ...valid['map.grid'], grid: { ...valid['map.grid'].grid, cellW: '70' } },
+    { ...valid['map.grid'], grid: null },
+    { ...valid['map.grid'], drawLines: 1 },
+    { ...valid['token.add'], art: 'castle' },
+    { ...valid['token.add'], kind: 'npc' },
+    { ...valid['token.add'], size: 'colossal' },
+    { ...valid['token.add'], count: 0 },
+    { ...valid['token.add'], count: 21 },
+    { ...valid['token.add'], count: 1.5 },
+    { ...valid['token.add'], near: { col: 0.5, row: 0 } },
+    { ...valid['token.edit'], size: 'Large' },
+    { ...valid['token.conditions'], conditions: ['prone', 'prone'] },
+    { ...valid['token.conditions'], conditions: ['sleepy'] },
+    { ...valid['token.conditions'], conditions: 'prone' },
+    { ...valid['areas.set'], action: 'toggle' },
+    { ...valid['areas.set'], squares: '' },
+    { ...valid['areas.set'], squares: 'BQE' },
+    { ...valid['areas.set'], squares: 'B!E=' },
+    { ...valid['areas.set'], squares: 'A'.repeat(6672) },
+    { ...valid['table.move'], centre: { x: 1 } },
+    { ...valid['table.scale'], scale: 3 },
+    { ...valid['table.scale'], scale: '1' },
+    { ...valid['table.follow'], centre: { x: '1', y: 2 } },
+    { ...valid['measure.show'], to: { col: 1, row: 2.5 } },
+    { ...valid['campaign.edition'], edition: '5e' },
+    { ...valid['backup.restore'], backupId: '..' },
+    { ...valid['backup.restore'], backupId: 'a/b' },
+  ];
+  for (const cmd of bad) assert.equal(send(cmd), null, JSON.stringify(cmd));
+  assert.equal(
+    parseClientMessage(
+      '{"t":"cmd","id":1,"cmd":{"name":"table.move","mapId":"m","follow":false,"centre":{"x":1e999,"y":0}}}',
+    ),
+    null,
+  );
+});
+
+test('the largest square set and an empty condition list are accepted', () => {
+  assert.ok(send({ ...valid['areas.set'], squares: `${'A'.repeat(6667)}=` }));
+  assert.ok(send({ ...valid['token.conditions'], conditions: [] }));
+  assert.ok(send({ ...valid['table.follow'], on: false, centre: null }));
+});
+
+test('only token.move and the table messages are open to the table', () => {
+  const open = Object.entries(COMMAND_ROLES).filter(([, roles]) => roles.includes('table'));
+  assert.deepEqual(open.map(([name]) => name).sort(), [
+    'fit.corner', 'fit.nudge', 'fit.select', 'table.status', 'test.failed', 'test.running',
+    'test.sample', 'token.move',
+  ]);
 });

@@ -1,0 +1,20 @@
+/** What the parts of the DM page share. See section 12 of docs/design/phase-2.md. */
+import type { Camera, Size } from '../../shared/camera.ts';
+import type { DmView, Square } from '../../shared/protocol.ts';
+import type { Ask } from './fit.ts';
+
+export type Tab = 'map' | 'tokens' | 'maps' | 'setup';
+export interface Stage {
+  viewport(): Size; camera(): Camera; setCamera(c: Camera): void;
+  onDraw(run: () => void): void;            // after each camera, size or view change
+  readonly overlay: SVGSVGElement;          // covers the viewport, CSS px, for the grid steps
+  setGridMode(on: boolean): void;           // hides tokens, areas and tools
+}
+export interface DmContext {
+  send: Ask; view(): DmView | null; live(): boolean;
+  onChange(run: () => void): void;          // new view, or live changed
+  openMap(mapId: string): void;             // remembers the wanted map
+  middleSquare(): Square;                   // nearest square to the middle of this screen
+  showTab(tab: Tab): void;
+  stage: Stage;
+}

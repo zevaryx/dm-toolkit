@@ -156,21 +156,3 @@ export function rescale(
   if (!measureOk(acrossIn) || !measureOk(downIn)) return null;
   return { widthIn: (widthIn * acrossIn) / 10, heightIn: (heightIn * downIn) / 10 };
 }
-
-/** Table point, in inches, of the top left of a map centred on the rectangle. */
-export function mapOrigin(widthIn: number, heightIn: number, cols: number, rows: number): Point {
-  return { x: widthIn / 2 - cols / 2, y: heightIn / 2 - rows / 2 };
-}
-
-/** True if part of the map falls outside the projector's picture. */
-export function mapOverflows(f: Fit, cols: number, rows: number): boolean {
-  const h = homography(f.corners, f.widthIn, f.heightIn);
-  const { x, y } = mapOrigin(f.widthIn, f.heightIn, cols, rows);
-  const mapCorners = [
-    { x, y }, { x: x + cols, y }, { x: x + cols, y: y + rows }, { x, y: y + rows },
-  ];
-  // Half a pixel of slack, so a map that exactly fills the screen does not count.
-  return mapCorners.some(
-    (p) => lastComponent(h, p) <= 0 || !isOnScreen(project(h, p), f.screen, 0.5),
-  );
-}

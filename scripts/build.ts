@@ -1,7 +1,7 @@
 /** Bundles the two pages into dist/web and writes the build hash. */
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -25,6 +25,13 @@ async function bundle(entry: string, buildId: string): Promise<Uint8Array> {
   return output.contents;
 }
 
+/** Every stylesheet in the page's folder, joined in name order. */
+async function styles(folder: string): Promise<Buffer> {
+  const names = (await readdir(folder)).filter((name) => name.endsWith('.css')).sort();
+  const parts = await Promise.all(names.map((name) => readFile(join(folder, name), 'utf8')));
+  return Buffer.from(parts.join('\n'));
+}
+
 /** Builds `<root>/src/web/{dm,table}` into `<root>/dist/web` and returns the build hash. */
 export async function buildWeb(root: string): Promise<string> {
   const source = (page: string, file: string): string => join(root, 'src', 'web', page, file);
@@ -41,7 +48,7 @@ export async function buildWeb(root: string): Promise<string> {
     PAGES.map(async (page) => ({
       page,
       html: await readFile(source(page, 'index.html')),
-      css: await readFile(source(page, 'style.css')),
+      css: await styles(join(root, 'src', 'web', page)),
       unstamped: await bundle(source(page, 'main.ts'), ''),
     })),
   );

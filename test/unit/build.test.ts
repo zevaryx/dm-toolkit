@@ -38,6 +38,20 @@ test('writes the pages with the same hash in build.txt and each bundle', async (
   assert.notEqual(await buildWeb(root), id);
 });
 
+test('joins every stylesheet of a page in name order', async (t) => {
+  const root = await project(t);
+  const dm = join(root, 'src', 'web', 'dm');
+  const out = (file: string): Promise<string> => readFile(join(root, 'dist', 'web', file), 'utf8');
+  await writeFile(join(dm, 'panels.css'), 'b {}');
+  await writeFile(join(dm, 'a.css'), 'a {}');
+  await writeFile(join(dm, 'notes.txt'), 'not a stylesheet');
+  const id = await buildWeb(root);
+  assert.equal(await out('dm.css'), 'a {}\nb {}\np {}');
+  assert.equal(await out('table.css'), 'p {}');
+  await writeFile(join(dm, 'panels.css'), 'b { color: red }');
+  assert.notEqual(await buildWeb(root), id);
+});
+
 test('names every missing page file', async (t) => {
   const root = await project(t);
   await rm(join(root, 'src', 'web', 'table'), { recursive: true });

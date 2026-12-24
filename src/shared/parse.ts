@@ -1,6 +1,10 @@
-import type { ClientMessage, Command, CommandName, CornerIndex, TableStatus, TestSample } from './protocol.ts';
+import { CONDITIONS, LIMITS, SCALES, TOKEN_SIZES } from './protocol.ts';
+import type {
+  ClientMessage, Command, CommandName, Condition, CornerIndex, Grid, Point, Square, TableStatus,
+  TestSample,
+} from './protocol.ts';
+import { STARTER_MAPS, STARTER_TOKENS } from './starters.ts';
 
-const MAX_ID_LENGTH = 64;
 const MAX_LINK_LENGTH = 500;
 const MAX_NUDGE = 20;
 const LAST_SECOND = 119;
@@ -12,6 +16,14 @@ const MAX_CORNER = 16384;
 /** Highest frames or video stalls in one sample. */
 const MAX_SAMPLE_COUNT = 1000;
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** A backup's id may be its file name, so dots are allowed, but not first. */
+const BACKUP_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/;
+/** Control characters, and halves of a surrogate pair on their own. */
+const UNPRINTABLE = /[\p{Cc}\p{Cs}]/u;
+/** Base64 of the largest square set. */
+const MAX_SET_LENGTH = 4 * Math.ceil(Math.ceil((LIMITS.squares * LIMITS.squares) / 8) / 3);
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 type Fields = Record<string, unknown>;
 type CommandOf<K extends CommandName> = Extract<Command, { name: K }>;
@@ -33,6 +45,62 @@ function isCount(v: unknown): v is number {
 }
 function isCorner(v: unknown): v is CornerIndex {
   return v === 0 || v === 1 || v === 2 || v === 3;
+}
+
+function isId(v: unknown): v is string {
+  return typeof v === 'string' && ID.test(v);
+}
+function isBool(v: unknown): v is boolean {
+  return typeof v === 'boolean';
+}
+function oneOf<T>(list: readonly T[], v: unknown): v is T {
+  return (list as readonly unknown[]).includes(v);
+}
+function isSquareSetText(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= MAX_SET_LENGTH && v.length % 4 === 0 && BASE64.test(v);
+}
+
+/**
+ * The trimmed name, or null if it is not text, has control characters, or its length in code
+ * points is outside `min` to `max`.
+ */
+export function cleanName(v: unknown, max: number, min: 0 | 1 = 1): string | null {
+  if (typeof v !== 'string') return null;
+  const name = v.trim();
+  const length = [...name].length;
+  return length >= min && length <= max && !UNPRINTABLE.test(name) ? name : null;
+}
+
+function parseSquare(v: unknown): Square | null {
+  if (!isFields(v)) return null;
+  const { col, row } = v;
+  if (typeof col !== 'number' || typeof row !== 'number') return null;
+  return Number.isSafeInteger(col) && Number.isSafeInteger(row) ? { col, row } : null;
+}
+
+function parsePoint(v: unknown): Point | null {
+  return isFields(v) && isNum(v.x) && isNum(v.y) ? { x: v.x, y: v.y } : null;
+}
+
+/** Only that the numbers are finite. Whether the grid suits the picture is isGoodGrid's job. */
+function parseGrid(v: unknown): Grid | null {
+  if (!isFields(v)) return null;
+  const { x0, y0, cellW, cellH, cols, rows } = v;
+  if (!isNum(x0) || !isNum(y0) || !isNum(cellW) || !isNum(cellH) || !isNum(cols) || !isNum(rows)) {
+    return null;
+  }
+  return { x0, y0, cellW, cellH, cols, rows };
+}
+
+/** Known conditions, each at most once. */
+function parseConditions(v: unknown): Condition[] | null {
+  if (!Array.isArray(v) || v.length > CONDITIONS.length) return null;
+  const found: Condition[] = [];
+  for (const item of v as unknown[]) {
+    if (!oneOf(CONDITIONS, item) || found.includes(item)) return null;
+    found.push(item);
+  }
+  return found;
 }
 
 function parseStatus(v: unknown): TableStatus | null {
@@ -57,12 +125,13 @@ function parseSample(v: unknown): TestSample | null {
 
 /** One parser per command. Each builds a new object from named fields only. */
 const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
-  'token.move': ({ tokenId, to, input }) => {
-    if (typeof tokenId !== 'string' || tokenId === '' || tokenId.length > MAX_ID_LENGTH) return null;
-    // Whole numbers and map bounds are applyMove's job, so it can answer 'off-map'.
-    if (!isFields(to) || !isNum(to.col) || !isNum(to.row)) return null;
+  'token.move': ({ mapId, tokenId, to, input }) => {
+    // Map bounds are applyMove's job, so it can answer 'off-map'. Who must send mapId is too.
+    const square = parseSquare(to);
+    if (!isId(tokenId) || !square) return null;
     if (input !== 'drag' && input !== 'tap' && input !== 'keys' && input !== 'pad') return null;
-    return { name: 'token.move', tokenId, to: { col: to.col, row: to.row }, input };
+    if (mapId === undefined) return { name: 'token.move', tokenId, to: square, input };
+    return isId(mapId) ? { name: 'token.move', mapId, tokenId, to: square, input } : null;
   },
   'fit.open': () => ({ name: 'fit.open' }),
   'fit.size': ({ widthIn, heightIn }) =>
@@ -102,6 +171,97 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
   },
   'test.failed': ({ reason }) =>
     reason === 'video-not-loaded' || reason === 'no-sound' ? { name: 'test.failed', reason } : null,
+  'map.open': ({ mapId }) => (isId(mapId) ? { name: 'map.open', mapId } : null),
+  'map.starter': ({ starterId }) =>
+    typeof starterId === 'string' && STARTER_MAPS.some((m) => m.id === starterId)
+      ? { name: 'map.starter', starterId }
+      : null,
+  'map.rename': ({ mapId, text }) => {
+    const name = cleanName(text, LIMITS.mapName);
+    return isId(mapId) && name !== null ? { name: 'map.rename', mapId, text: name } : null;
+  },
+  'map.grid': (c) => {
+    const { mapId, drawLines } = c;
+    const grid = parseGrid(c.grid);
+    return isId(mapId) && grid && isBool(drawLines)
+      ? { name: 'map.grid', mapId, grid, drawLines }
+      : null;
+  },
+  'map.delete': ({ mapId }) => (isId(mapId) ? { name: 'map.delete', mapId } : null),
+  'token.add': (c) => {
+    const { mapId, kind, art, size, count } = c;
+    if (kind !== 'player' && kind !== 'monster') return null;
+    const text = cleanName(c.text, kind === 'player' ? LIMITS.name : LIMITS.privateName);
+    const label = cleanName(c.label, LIMITS.name, 0);
+    const near = parseSquare(c.near);
+    if (!isId(mapId) || text === null || label === null || !near) return null;
+    if (typeof art !== 'string' || !STARTER_TOKENS.some((t) => t.id === art)) return null;
+    if (!oneOf(TOKEN_SIZES, size) || !isIntIn(count, 1, LIMITS.addAtOnce)) return null;
+    return { name: 'token.add', mapId, kind, art, text, label, size, count, near };
+  },
+  'token.edit': (c) => {
+    // The kind is not sent, so the server holds a player's name to the shorter limit.
+    const { tokenId, size } = c;
+    const text = cleanName(c.text, LIMITS.privateName);
+    const label = cleanName(c.label, LIMITS.name, 0);
+    return isId(tokenId) && text !== null && label !== null && oneOf(TOKEN_SIZES, size)
+      ? { name: 'token.edit', tokenId, text, label, size }
+      : null;
+  },
+  'token.shown': ({ tokenId, shown }) =>
+    isId(tokenId) && isBool(shown) ? { name: 'token.shown', tokenId, shown } : null,
+  'token.conditions': (c) => {
+    const { tokenId } = c;
+    const conditions = parseConditions(c.conditions);
+    return isId(tokenId) && conditions ? { name: 'token.conditions', tokenId, conditions } : null;
+  },
+  'token.place': (c) => {
+    const { mapId } = c;
+    const near = parseSquare(c.near);
+    return isId(mapId) && near ? { name: 'token.place', mapId, near } : null;
+  },
+  'token.takeOff': ({ mapId, tokenId }) =>
+    isId(mapId) && isId(tokenId) ? { name: 'token.takeOff', mapId, tokenId } : null,
+  'token.delete': ({ tokenId }) => (isId(tokenId) ? { name: 'token.delete', tokenId } : null),
+  'areas.set': ({ gridId, action, squares }) =>
+    isId(gridId) && (action === 'reveal' || action === 'hide') && isSquareSetText(squares)
+      ? { name: 'areas.set', gridId, action, squares }
+      : null,
+  'areas.undo': ({ gridId, changeId }) =>
+    isId(gridId) && isId(changeId) ? { name: 'areas.undo', gridId, changeId } : null,
+  'table.show': ({ mapId }) => (isId(mapId) ? { name: 'table.show', mapId } : null),
+  'table.move': (c) => {
+    const { mapId, follow } = c;
+    const centre = parsePoint(c.centre);
+    return isId(mapId) && centre && isBool(follow)
+      ? { name: 'table.move', mapId, centre, follow }
+      : null;
+  },
+  'table.scale': ({ mapId, scale }) =>
+    isId(mapId) && oneOf(SCALES, scale) ? { name: 'table.scale', mapId, scale } : null,
+  'table.follow': (c) => {
+    const { on } = c;
+    const centre = c.centre === null ? null : parsePoint(c.centre);
+    if (!isBool(on) || (c.centre !== null && !centre)) return null;
+    return { name: 'table.follow', on, centre };
+  },
+  'table.lock': ({ locked }) => (isBool(locked) ? { name: 'table.lock', locked } : null),
+  'measure.show': (c) => {
+    const { mapId } = c;
+    const from = parseSquare(c.from);
+    const to = parseSquare(c.to);
+    return isId(mapId) && from && to ? { name: 'measure.show', mapId, from, to } : null;
+  },
+  'measure.clear': () => ({ name: 'measure.clear' }),
+  'campaign.edition': ({ edition }) =>
+    edition === '2024' || edition === '2014' ? { name: 'campaign.edition', edition } : null,
+  'campaign.moves': ({ allowed }) =>
+    isBool(allowed) ? { name: 'campaign.moves', allowed } : null,
+  'backup.make': () => ({ name: 'backup.make' }),
+  'backup.restore': ({ backupId }) =>
+    typeof backupId === 'string' && BACKUP_ID.test(backupId)
+      ? { name: 'backup.restore', backupId }
+      : null,
 };
 
 function isCommandName(v: unknown): v is CommandName {
