@@ -5,15 +5,31 @@ import { clearedCookie } from './auth.ts';
 import type { Auth } from './auth.ts';
 import { callerOf, isAllowedHost } from './network.ts';
 import type { Caller } from './network.ts';
+import type { PictureRoutes } from './pictures-http.ts';
 import { messageOf } from './store.ts';
 
 const MAX_BODY_BYTES = 1024;
+/** For the whole body of any request. An accepted upload gets more, through giveBodyTime. */
+const BODY_TIME_MS = 10_000;
+/** How long a refused client may go on sending, so that it can read the answer. */
+const LINGER_MS = 1000;
+
+/**
+ * For both servers. Node counts `requestTimeout` from the first byte of a request to the last byte
+ * of its body and cannot change it for one request, so it has to allow the longest upload. The
+ * shorter limit on all other bodies is kept here, by giveBodyTime.
+ */
+export const SERVER_TIMEOUTS = {
+  headersTimeout: 10_000, requestTimeout: 11 * 60_000, connectionsCheckingInterval: 5000,
+} as const;
 
 export interface StaticFile { type: string; body: Buffer; etag: string }
 export interface HttpOptions {
   /** By request path. Nothing outside this list is served. */
   files: ReadonlyMap<string, StaticFile>;
   auth: Auth;
+  /** Asked first, right after the request guard. */
+  pictures: PictureRoutes;
   saveDevices(): Promise<void>;
   /** Closes the sockets signed in with this credential. */
   closeDevice(id: string): void;
@@ -67,15 +83,68 @@ function setPageHeaders(res: ServerResponse, path: string, host: string, secure:
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin'); // YouTube needs it
 }
 
-function sendText(res: ServerResponse, status: number, text: string): void {
-  res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(text);
+const bodyTimers = new WeakMap<IncomingMessage, NodeJS.Timeout>();
+
+/** Closes the connection if the body is not complete by then, whatever was answered. */
+export function giveBodyTime(req: IncomingMessage, ms: number): void {
+  clearTimeout(bodyTimers.get(req));
+  if (req.complete) return;
+  const timer = setTimeout(() => {
+    if (!req.complete) req.socket.destroy();
+  }, ms).unref();
+  bodyTimers.set(req, timer);
+  req.once('end', () => clearTimeout(timer));
 }
 
-function sendJson(res: ServerResponse, status: number, body: object, cookie?: string): void {
-  if (cookie !== undefined) res.setHeader('Set-Cookie', cookie);
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(body));
+function hasMoreToCome(req: IncomingMessage): boolean {
+  const { 'content-length': length = '0', 'transfer-encoding': encoding } = req.headers;
+  return !req.complete && (encoding !== undefined || Number(length) > 0);
+}
+
+/**
+ * Sends a whole answer. With `close`, and for every refusal that comes before the end of the body,
+ * the connection ends too. That waits a moment: closing with unread data resets the connection,
+ * and the client could lose the answer.
+ */
+export function answer(
+  req: IncomingMessage, res: ServerResponse, status: number, type: string, body: Buffer | string,
+  { close = status >= 400 && hasMoreToCome(req) } = {},
+): void {
+  res.setHeader('Content-Type', type);
+  res.setHeader('Content-Length', Buffer.byteLength(body));
+  if (!close) {
+    res.writeHead(status).end(body);
+    return;
+  }
+  res.setHeader('Connection', 'close');
+  res.writeHead(status).write(body);
+  if (!hasMoreToCome(req)) return void res.end();
+  const timer = setTimeout(() => res.end(), LINGER_MS);
+  req.once('end', () => res.end());
+  res.once('close', () => clearTimeout(timer));
+  req.resume(); // reads the rest and drops it
+}
+
+export function answerText(req: IncomingMessage, res: ServerResponse, status: number, text: string): void {
+  res.setHeader('Cache-Control', 'no-store');
+  answer(req, res, status, 'text/plain; charset=utf-8', text);
+}
+
+export function answerJson(
+  req: IncomingMessage, res: ServerResponse, status: number, body: object, options?: { close: boolean },
+): void {
+  res.setHeader('Cache-Control', 'no-store');
+  answer(req, res, status, 'application/json', JSON.stringify(body), options);
+}
+
+export function sendFile(req: IncomingMessage, res: ServerResponse, file: StaticFile): void {
+  res.setHeader('ETag', file.etag);
+  res.setHeader('Cache-Control', 'no-cache'); // always ask, so a new build is seen at once
+  if (req.headers['if-none-match'] === file.etag) {
+    res.writeHead(304).end();
+    return;
+  }
+  answer(req, res, 200, file.type, file.body);
 }
 
 /** Null if it is larger than allowed. Rejects if the client goes away. */
@@ -83,16 +152,13 @@ function readBody(req: IncomingMessage): Promise<string | null> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
-    req.on('data', (chunk: Buffer) => {
+    const add = (chunk: Buffer): void => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        chunks.length = 0;
-        req.pause();
-        resolve(null);
-      } else {
-        chunks.push(chunk);
-      }
-    });
+      if (size <= MAX_BODY_BYTES) return void chunks.push(chunk);
+      req.off('data', add);
+      resolve(null);
+    };
+    req.on('data', add);
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
     req.on('close', () => reject(new Error('The request was cut short.')));
@@ -119,13 +185,12 @@ export function createHttp(o: HttpOptions): {
   async function acceptBody(req: IncomingMessage, res: ServerResponse): Promise<string | null> {
     const text = await readBody(req);
     if (text === null) {
-      res.setHeader('Connection', 'close'); // the rest of the body is not read
-      sendText(res, 413, 'Too large');
+      answerText(req, res, 413, 'Too large');
       return null;
     }
     const type = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
     if (text !== '' && type !== 'application/json') {
-      sendText(res, 415, 'Send application/json');
+      answerText(req, res, 415, 'Send application/json');
       return null;
     }
     return text;
@@ -137,17 +202,18 @@ export function createHttp(o: HttpOptions): {
     const text = await acceptBody(req, res);
     if (text === null) return;
     const body = parseJoin(text);
-    if (!body) return sendText(res, 400, 'Bad request');
+    if (!body) return answerText(req, res, 400, 'Bad request');
     const result = o.auth.join({ ...caller, ...body, secure });
     if (result.ok) {
       if (body.remember) await o.saveDevices();
-      return sendJson(res, 200, { ok: true }, result.cookie);
+      res.setHeader('Set-Cookie', result.cookie);
+      return answerJson(req, res, 200, { ok: true });
     }
     if (result.error === 'wrong-code') {
       o.log(`Wrong join code from ${caller.address}.`);
-      return sendJson(res, 401, { error: result.error });
+      return answerJson(req, res, 401, { error: result.error });
     }
-    sendJson(res, 429, { error: result.error, retryAfterSec: result.retryAfterSec });
+    answerJson(req, res, 429, { error: result.error, retryAfterSec: result.retryAfterSec });
   }
 
   async function signOut(req: IncomingMessage, res: ServerResponse, secure: boolean): Promise<void> {
@@ -158,18 +224,8 @@ export function createHttp(o: HttpOptions): {
       o.closeDevice(device.id);
       await o.saveDevices();
     }
-    sendJson(res, 200, { ok: true }, clearedCookie(secure));
-  }
-
-  function sendFile(req: IncomingMessage, res: ServerResponse, file: StaticFile): void {
-    res.setHeader('ETag', file.etag);
-    res.setHeader('Cache-Control', 'no-cache'); // always ask, so a new build is seen at once
-    if (req.headers['if-none-match'] === file.etag) {
-      res.writeHead(304).end();
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': file.type, 'Content-Length': file.body.length });
-    res.end(req.method === 'HEAD' ? undefined : file.body);
+    res.setHeader('Set-Cookie', clearedCookie(secure));
+    answerJson(req, res, 200, { ok: true });
   }
 
   async function route(req: IncomingMessage, res: ServerResponse, secure: boolean): Promise<void> {
@@ -179,22 +235,24 @@ export function createHttp(o: HttpOptions): {
       res.destroy();
       return;
     }
-    if (!passesGuard(req, secure, false)) return sendText(res, 403, 'Forbidden');
+    if (!passesGuard(req, secure, false)) return answerText(req, res, 403, 'Forbidden');
     const { path } = splitUrl(req);
     const host = req.headers.host ?? '';
     setPageHeaders(res, path, host, secure);
 
     const tlsPort = o.tlsPort();
     const dmAllowed = mayActAsDm(caller, secure, tlsPort !== null);
+    const isDm = (): boolean => dmAllowed && 'id' in o.auth.check(req.headers.cookie, secure);
+    if (await o.pictures.handle(req, res, isDm)) return;
     if (path === '/api/join' || path === '/api/signout') {
-      if (req.method !== 'POST') return sendText(res, 405, 'Method not allowed');
-      if (!dmAllowed) return sendText(res, 403, 'Use the https address');
+      if (req.method !== 'POST') return answerText(req, res, 405, 'Method not allowed');
+      if (!dmAllowed) return answerText(req, res, 403, 'Use the https address');
       return path === '/api/join' ? join(req, res, secure, caller) : signOut(req, res, secure);
     }
-    if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'Method not allowed');
+    if (req.method !== 'GET' && req.method !== 'HEAD') return answerText(req, res, 405, 'Method not allowed');
     if (path === '/api/session') {
       const device = dmAllowed ? o.auth.check(req.headers.cookie, secure) : { reason: 'none' };
-      return sendJson(res, 200, 'id' in device
+      return answerJson(req, res, 200, 'id' in device
         ? { signedIn: true }
         : { signedIn: false, reason: device.reason });
     }
@@ -204,7 +262,7 @@ export function createHttp(o: HttpOptions): {
       return;
     }
     const file = o.files.get(path);
-    if (!file) return sendText(res, 404, 'Not found');
+    if (!file) return answerText(req, res, 404, 'Not found');
     sendFile(req, res, file);
   }
 
@@ -213,11 +271,12 @@ export function createHttp(o: HttpOptions): {
       const ignore = (): void => undefined; // a broken connection needs no answer
       req.on('error', ignore);
       res.on('error', ignore);
+      giveBodyTime(req, BODY_TIME_MS);
       route(req, res, secure).catch((error: unknown) => {
         if (res.destroyed || req.socket.destroyed) return; // the client went away
         o.log(`A request failed: ${messageOf(error)}`);
         if (res.headersSent) res.destroy();
-        else sendText(res, 500, 'Something went wrong');
+        else answerText(req, res, 500, 'Something went wrong');
       });
     },
   };
