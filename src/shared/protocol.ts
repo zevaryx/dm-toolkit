@@ -119,7 +119,7 @@ export type ErrorCode =
   | 'not-allowed' | 'unknown-token' | 'off-map'
   | 'no-table' | 'two-tables' | 'busy' | 'wrong-step'
   | 'bad-size' | 'corners-cross' | 'out-of-reach' | 'bad-link'
-  | 'sound-locked' | 'save-failed';
+  | 'sound-locked' | 'table-signed-in' | 'save-failed';
 export type Result = { ok: true } | { ok: false; error: ErrorCode };
 
 export interface ClientMessage { t: 'cmd'; id: number; cmd: Command }

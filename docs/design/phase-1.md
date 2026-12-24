@@ -78,7 +78,13 @@ The build expects `src/web/{dm,table}/{index.html,main.ts,style.css}` and writes
 export function parseClientMessage(raw: string): ClientMessage | null;
 ```
 
-Validation is handwritten, with one parser per command in a record keyed by `CommandName`, so a missing one is a compile error. Each parser builds a new object from named fields. Numbers must be finite, ids at most 64 characters and links at most 500. `null` closes the connection with 4400. The server also limits messages to 4 KB, 60 per second per connection, and 32 connections in total.
+Validation is handwritten, with one parser per command in a record keyed by `CommandName`, so a missing one is a compile error. Each parser builds a new object from named fields. Numbers must be finite, ids at most 64 characters and links at most 500. `null` closes the connection with 4400. 
+
+Look up command names with `Object.hasOwn`; unknown names return `null`. Ranges: screen width and height are whole numbers from 200 to 16384; `dpr` is 0.25 to 8; corner coordinates are -16384 to 16384; `second` is a whole number from 0 to 119, stored once per second; `frames` and `videoStalls` are 0 to 1000; `client` is 1 to 64 characters of `[A-Za-z0-9_-]`. Test messages are refused outside the matching test phase.
+
+The server limits messages to 4 KB through the `ws` option `maxPayload`, and to 60 per second per connection. It allows at most 16 table sockets, 4 per address, and 16 signed-in DM sockets, counted separately. DM sockets without a valid cookie are closed at once and use no DM slot.
+
+No guest input may stop the server. Every WebSocket and raw upgrade socket has an `error` listener. Message and HTTP handlers catch all errors, sync and async, and close that connection or return a plain 500.
 
 ### Server core
 
@@ -170,7 +176,7 @@ export interface StateFile {
   fit: Fit | null; lastTest: TestResult | null;
 }
 export interface DevicesFile {
-  version: 1; devices: { id: string; tokenHash: string; expiresAt: string }[];
+  version: 1; devices: { id: string; tokenHash: string; secure: boolean; expiresAt: string }[];
 }
 ```
 
@@ -184,13 +190,13 @@ Write to a temporary file, then rename, one write at a time. Retry a failed rena
 
 | Threat | Defence |
 |---|---|
-| Guessing the join code | `crypto.randomInt`, new at each start, compared in constant time. Five wrong tries in 60 s locks that address for 60 s. More than 30 wrong tries a minute in total locks joining for 60 s, except from the DM's own computer. |
+| Guessing the join code | `crypto.randomInt`, new at each start, compared in constant time. Five wrong tries in 60 s locks that address for 60 s. More than 30 wrong tries a minute in total locks joining for 60 s, except from the DM's own computer. A code must match `/^[0-9]{6}$/` before the comparison; anything else counts as a wrong try. After the body is read, checking the limits, comparing the code and counting a failure happen in one synchronous step. |
 | Stealing a stored credential | 32 random bytes in the cookie. Only the SHA-256 hash is on disk, in a file with mode 0600 where supported. Expires 180 days after joining. |
-| A website opening a WebSocket (cross-site hijacking) | Every WebSocket and POST must carry an `Origin` whose scheme and host match the request. Cookies are `HttpOnly; SameSite=Strict; Path=/`. No CORS headers. |
-| DNS rebinding | Every request's `Host` name must be `localhost`, an IPv4 address, or this computer's own name with or without `.local`. Anything else gets 403. The port is not compared. |
+| A website opening a WebSocket (cross-site hijacking) | Every WebSocket and POST must carry an `Origin` whose scheme, host and port equal the listener's scheme and the request's full `Host` header. The same guard function runs for `request` and `upgrade` events, before anything else. Cookies are `HttpOnly; SameSite=Strict; Path=/`. No CORS headers. |
+| DNS rebinding | Every request's `Host` name must be `localhost`, an IPv4 address, or this computer's own name with or without `.local`. Anything else gets 403. The port is not checked against this list of allowed names. |
 | Framing, script injection | `frame-ancestors 'none'`, a strict Content-Security-Policy, `nosniff`. Pages insert text with `textContent`. |
 
-The CSP allows only this server, plus `blob:` images. `/table` also allows scripts and frames from `https://www.youtube.com`. Send `Referrer-Policy: strict-origin-when-cross-origin`, because YouTube needs it. Use the socket's address for rate limits and ignore forwarding headers.
+The CSP allows only this server, plus `blob:` images. `/table` also allows scripts and frames from `https://www.youtube.com`. Send `Referrer-Policy: strict-origin-when-cross-origin`, because YouTube needs it. Listen on `0.0.0.0` by default. Use the socket's address for rate limits and ignore forwarding headers. "The DM's own computer" means the socket's remote address is in 127.0.0.0/8 or equals its local address, never the `Host` header.
 
 If **Remember this device** is off, the cookie has no expiry and the credential stays in server memory. Remembered cookies last 400 days, longer than the credential, so the server can tell "expired" from "never joined". To sign out every remembered device, stop the app and delete `data/devices.json`.
 
@@ -199,12 +205,13 @@ If **Remember this device** is off, the cookie has no expiry and the credential 
 - A new table never pushes out an existing one.
 - Each page load makes a random `client` id. A reconnect with the same id and role (and, for a DM, the same credential) replaces its old socket at once with 4409, so the Pi is not counted twice.
 - Corner commands from the table work only at step 2 of an open fit.
+- YouTube's script must not share a browser with a DM sign-in. `test.start` with a video returns `table-signed-in` if the table's upgrade request carried a valid DM cookie, and the table page reloads after a test with video.
 
 **Accepted risks**
-- Plain HTTP can be read or altered by someone skilled on the same Wi-Fi, including the join code and cookie. HTTPS is the remedy.
-- Anyone on the Wi-Fi can open `/table`. They see what players already see, but can block fit and load test until they close it, or pose as the display while the Pi is off.
+- Without HTTPS, someone skilled on the same Wi-Fi can read or alter traffic. A copied remembered cookie gives DM access for up to 180 days, even after a restart, until that device signs out or `data/devices.json` is deleted.
+- Anyone on the Wi-Fi can open `/table`. They see what players already see, but can block fit and load test until they close it, or pose as the display while the Pi is off. Someone using several addresses can fill the table slots and keep the Pi out, but not the DM.
 - A guest can trigger the overall join lock. Remembered devices and the DM's computer still work.
-- YouTube's script runs in the table page. It loads only during a load test with video. Do not run the test in a browser that is signed in as DM.
+- YouTube's script runs in the table page. It loads only during a load test with video.
 
 ## Connection and recovery
 
@@ -323,13 +330,13 @@ Frame counts show how often the page drew, not frames dropped inside the video. 
 
 ## Optional HTTPS
 
-With `--cert` and `--key`, the app also listens on `port + 443` (3443 by default). Plain HTTP stays on, so the Pi needs no certificate. One flag without the other, or an unreadable file, is a startup error. The HTTPS cookie is `__Host-dmtk` with `Secure`; the HTTP cookie is `dmtk`. Different names stop them clashing, since cookies ignore ports. The README explains making a certificate with mkcert, installing only `rootCA.pem` on the phone, and never copying the key. Ignore `*.pem` in git.
+With `--cert` and `--key`, the app also listens on `port + 443` (3443 by default). Plain HTTP stays on, so the Pi needs no certificate, but it serves DM functions only to the DM's own computer. For other addresses, `GET /` redirects to HTTPS, `POST /api/join` returns 403, and `role=dm` sockets close with 4401. Each credential records `secure`, and each listener accepts only its own kind. One flag without the other, or an unreadable file, is a startup error. The HTTPS cookie is `__Host-dmtk` with `Secure`; the HTTP cookie is `dmtk`. Different names stop them clashing, since cookies ignore ports. The README explains making a certificate with mkcert, installing only `rootCA.pem` on the phone, and never copying the key. Ignore `*.pem` in git.
 
 ## Raspberry Pi kiosk
 
 `pi/setup-kiosk.sh http://192.168.1.20:3000/table` is one script, safe to run again:
 
-1. Refuse to run as root. Accept only an `http(s)://host[:port]/table` address, and quote it everywhere.
+1. Refuse to run as root. Accept only an `http(s)://host[:port]/table` address, where host contains only `[A-Za-z0-9.-]` and port is 1 to 5 digits, and quote it everywhere. Never use `--no-sandbox`, `--disable-web-security`, `--ignore-certificate-errors` or a remote debugging port.
 2. Check for `chromium`, `curl`, `raspi-config` and a running labwc session. If any is missing, stop and say what to do.
 3. Write a launcher that waits until the server answers, starts Chromium full screen with sound allowed and its own profile folder, and starts it again if it exits.
 4. Add one marked block to `~/.config/labwc/autostart`, replacing any earlier block.
@@ -350,7 +357,7 @@ The README recommends a reserved address for the laptop on the router. If the ad
 - **Wi-Fi drop.** The table connects through a small TCP proxy that can stop passing data without closing. Block it for 15 s, move the token meanwhile, unblock, and expect the new position within 8 s. A variable set on `window` must survive, proving there was no reload. Repeat with a server restart on the same port.
 - **Phone wake.** Test `connection.ts` with a fake clock and socket.
 - **Role privacy.** Plant marked extra fields throughout the state, and check that neither they nor the join code appear in anything sent to a table.
-- **Security.** Check wrong `Host`, wrong or missing `Origin`, no cookie, an expired credential, both rate limits, malformed messages, and every command from the wrong role.
+- **Security.** Check wrong `Host`, wrong or missing `Origin`, no cookie, an expired credential, both rate limits, malformed and oversized messages, a command named `constructor`, a short join code, an `Origin` with the right host and wrong port, connection limits, and every command from the wrong role.
 
 Real Wi-Fi, the Pi, the ruler and iPhone warnings need checking by hand.
 

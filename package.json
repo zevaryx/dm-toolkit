@@ -1,0 +1,26 @@
+{
+  "name": "dm-toolkit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "prestart": "node --disable-warning=ExperimentalWarning scripts/build.ts",
+    "start": "node --disable-warning=ExperimentalWarning src/server/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/unit/*.test.ts\" \"test/server/*.test.ts\"",
+    "test:e2e": "node --disable-warning=ExperimentalWarning scripts/build.ts && node --disable-warning=ExperimentalWarning --test \"test/e2e/*.test.ts\""
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/ws": "^8.18.2",
+    "playwright": "1.63.0",
+    "typescript": "^7.1.2"
+  }
+}
