@@ -1,4 +1,4 @@
-/** Eight arrow buttons, for the token and for the fit corners. */
+/** Eight arrow buttons: for the map, a token, the table view and the fit corners. */
 const DIRECTIONS = [
   { name: 'Up left', dx: -1, dy: -1, angle: -45 }, { name: 'Up', dx: 0, dy: -1, angle: 0 },
   { name: 'Up right', dx: 1, dy: -1, angle: 45 }, { name: 'Left', dx: -1, dy: 0, angle: -90 },
