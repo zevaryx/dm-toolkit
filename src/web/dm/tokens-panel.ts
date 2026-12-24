@@ -1,6 +1,486 @@
-/** Stand-in until the real panel is merged. */
+/** The Tokens tab: the list, adding tokens, and one token's details. */
+import { cleanName } from '../../shared/parse.ts';
+import { CONDITIONS, LIMITS, TOKEN_SIZES } from '../../shared/protocol.ts';
+import type { Command, Condition, DmToken, DmView, TokenKind, TokenSize } from '../../shared/protocol.ts';
+import { STARTER_TOKENS } from '../../shared/starters.ts';
 import type { DmContext } from './context.ts';
+import { announce, ask, setText } from './dom.ts';
+import {
+  choice, createNote, errorLine, errorText, h, icon, isWide, keyedList, oneAtATime, pressButton,
+  screenTitle, sizeName, textField, tidy, toggle, tokenArt, TOKEN_DELETED, uid,
+} from './panel-ui.ts';
+import type { Row } from './panel-ui.ts';
 
-export function createTokensPanel(_host: HTMLElement, _ctx: DmContext): { open(tokenId: string): void } {
-  return { open: () => undefined };
+const NO_NAME = 'Enter a name.';
+const FULL_MAP = `This map has ${LIMITS.tokensOnMap} tokens. Delete some first.`;
+const TOO_LARGE = 'This size does not fit on this map.';
+const IN_HIDDEN_AREA = 'In a hidden area';
+const HIDDEN = 'Hidden from players';
+const FIRST_ART: Record<TokenKind, string> = { player: 'fighter', monster: 'goblin' };
+
+export interface TokensPanel { open(tokenId: string): void }
+
+const conditionName = (c: Condition): string => `${c.charAt(0).toUpperCase()}${c.slice(1)}`;
+const whyNotSeen = (t: DmToken): string => (!t.shown ? HIDDEN : t.inHiddenArea ? IN_HIDDEN_AREA : '');
+
+function sizeField(): { box: HTMLElement; select: HTMLSelectElement; value(): TokenSize } {
+  const select = h('select', { id: uid() },
+    ...TOKEN_SIZES.map((size) => h('option', { value: size }, sizeName(size))));
+  select.value = 'medium';
+  return {
+    box: h('div', { class: 'pn-field' }, h('label', { for: select.id }, 'Size'), select),
+    select,
+    value: () => TOKEN_SIZES.find((size) => size === select.value) ?? 'medium',
+  };
+}
+
+const nameField = () => textField('Name', 'Players see this name.', { maxlength: LIMITS.name });
+const privateField = () => textField('Private name', 'Only you see this.', { maxlength: LIMITS.privateName });
+const labelField = () => textField('Label players see',
+  'Leave empty to show no label. Numbers tell players how many there are.', { maxlength: LIMITS.name });
+
+function tokenRow(token: DmToken, open: (id: string) => void): Row<DmToken> {
+  const art = tokenArt();
+  const name = h('span', { class: 'pn-name' });
+  const size = h('span', { class: 'pn-detail' });
+  const chips = h('span', { class: 'pn-chips' });
+  const state = h('span', { class: 'pn-state' });
+  const element = h('button', { type: 'button', class: 'pn-row' }, art.element,
+    h('span', { class: 'pn-row-text' }, h('span', { class: 'pn-row-line' }, name, size), chips, state),
+    icon('next'));
+  element.addEventListener('click', () => open(token.id));
+  return {
+    element: h('li', {}, element),
+    update(t) {
+      const why = whyNotSeen(t);
+      const conditions = t.conditions.map(conditionName);
+      art.set(t.art, t.kind, !t.shown);
+      setText(name, t.name);
+      setText(size, sizeName(t.size));
+      if (chips.textContent !== conditions.join('')) {
+        chips.replaceChildren(...conditions.map((c) => h('span', { class: 'pn-chip' }, c)));
+      }
+      if (state.textContent !== why) state.replaceChildren(...(why ? [icon('hidden'), why] : []));
+      element.setAttribute('aria-label', [t.name, sizeName(t.size), ...conditions, why].filter(Boolean).join(', '));
+    },
+  };
+}
+
+export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPanel {
+  type Screen = 'list' | 'add' | 'details';
+  let screen: Screen = 'list';
+  const note = createNote(host);
+
+  // ---- The list
+
+  const listTitle = h('h2', { tabindex: -1 }, 'Tokens');
+  const moves = toggle('Players can move their tokens', async (allowed) => {
+    note.clear();
+    const result = await ctx.send({ name: 'campaign.moves', allowed });
+    if (!result.ok) note.say(errorText(result.error));
+  });
+  const addButton = pressButton('Add token', { icon: 'add', look: 'primary' }, () => {
+    note.clear();
+    show('add');
+  });
+  const noGrid = h('p', { class: 'pn-hint', id: uid() }, 'Grid not set. Set the grid of this map in Maps to add tokens.');
+  const empty = h('p', { class: 'pn-empty' }, 'No tokens on this map. Add a player or a monster.');
+  const elsewhere = h('p', { class: 'pn-hint' });
+  const placeButton = pressButton('Place players here', { icon: 'here' }, oneAtATime(async () => {
+    const view = ctx.view();
+    if (!view) return;
+    note.clear();
+    const names = view.open.playersElsewhere.map((p) => p.name).join(', ');
+    const result = await ctx.send({ name: 'token.place', mapId: view.open.id, near: ctx.middleSquare() });
+    if (result.ok) listTitle.focus();
+    note.say(result.ok ? `Placed on this map: ${names}.`
+      : errorText(result.error, { limit: FULL_MAP, 'off-map': TOO_LARGE }));
+  }));
+  const missing = h('div', { class: 'pn-missing' }, elsewhere, placeButton);
+  function group(title: string) {
+    const count = h('span', { class: 'pn-count' });
+    const list = h('ul', { class: 'pn-list' });
+    const element = h('section', {}, h('h3', {}, `${title} `, count), list);
+    const rows = keyedList<DmToken>(list, (t) => tokenRow(t, openDetails));
+    return {
+      element, rows,
+      update(tokens: DmToken[]) {
+        setText(count, String(tokens.length));
+        rows.update(tokens);
+        list.hidden = tokens.length === 0;
+      },
+    };
+  }
+  const players = group('Players');
+  const monsters = group('Monsters');
+  players.element.append(missing);
+  const listScreen = h('div', {}, h('div', { class: 'pn-title' }, listTitle), moves.element, addButton,
+    noGrid, empty, players.element, monsters.element);
+
+  // ---- Adding
+
+  const title = screenTitle('Add token', 'Tokens', () => leaveAdd());
+  let pickedArt = false;
+  const kind = choice<TokenKind>('Kind',
+    [{ value: 'player', text: 'Player' }, { value: 'monster', text: 'Monster' }], 'pn-segments', () => {
+      if (!pickedArt) art.set(FIRST_ART[kind.value()]);
+      setText(addError, '');
+      showKind();
+    });
+  const art = choice<string>('Picture', STARTER_TOKENS.map(({ id, name }) => ({
+    value: id, text: name, picture: h('img', { src: `/art/${id}.svg`, alt: '', width: 48, height: 48 }),
+  })), 'pn-art-grid', () => (pickedArt = true));
+  const newName = nameField();
+  const newPrivate = privateField();
+  const newLabel = labelField();
+  const newSize = sizeField();
+  const count = textField('How many', `1 to ${LIMITS.addAtOnce}. With more than 1, the names and labels get numbers.`,
+    { inputmode: 'numeric', value: '1', maxlength: 3 });
+  const step = (by: number): void => {
+    const now = Number(count.input.value.trim());
+    const from = Number.isInteger(now) ? now : 1;
+    count.input.value = String(Math.min(LIMITS.addAtOnce, Math.max(1, from + by)));
+    count.fail('');
+  };
+  const stepper = h('div', { class: 'pn-stepper' });
+  const less = pressButton('-', {}, () => step(-1));
+  const more = pressButton('+', {}, () => step(1));
+  less.setAttribute('aria-label', 'One fewer');
+  more.setAttribute('aria-label', 'One more');
+  count.input.replaceWith(stepper);
+  stepper.append(less, count.input, more);
+  const addError = errorLine();
+  const submitAdd = pressButton('Add', { look: 'primary', submit: true });
+  const cancelAdd = pressButton('Cancel', {}, () => leaveAdd());
+  const addForm = h('form', { novalidate: true }, kind.element, art.element, newName.box, newPrivate.box,
+    newLabel.box, newSize.box, count.box,
+    h('div', { class: 'pn-footer' }, addError, h('div', { class: 'pn-actions' }, cancelAdd, submitAdd)));
+  const addScreen = h('div', {}, title.element, addForm);
+
+  function showKind(): void {
+    const isPlayer = kind.value() === 'player';
+    newName.box.hidden = !isPlayer;
+    for (const { box } of [newPrivate, newLabel, count]) box.hidden = isPlayer;
+  }
+
+  function clearAdd(): void {
+    pickedArt = false;
+    kind.set('player');
+    art.set(FIRST_ART.player);
+    for (const field of [newName, newPrivate, newLabel, count]) {
+      field.input.value = '';
+      field.fail('');
+    }
+    count.input.value = '1';
+    newSize.select.value = 'medium';
+    setText(addError, '');
+    showKind();
+  }
+
+  function leaveAdd(): void {
+    clearAdd();
+    show('list');
+    addButton.focus();
+  }
+
+  /** Null after pointing at the field that is wrong. */
+  function readAdd(): { text: string; label: string; count: number } | null {
+    const fail = (field: typeof newName, text: string): null => {
+      field.fail(text);
+      field.input.focus();
+      return null;
+    };
+    if (kind.value() === 'player') {
+      const text = cleanName(tidy(newName.input.value), LIMITS.name);
+      return text === null ? fail(newName, NO_NAME) : { text, label: '', count: 1 };
+    }
+    const text = tidy(newPrivate.input.value);
+    const label = tidy(newLabel.input.value);
+    const typed = count.input.value.trim();
+    const many = /^\d+$/.test(typed) ? Number(typed) : 0;
+    if (cleanName(text, LIMITS.privateName) === null) return fail(newPrivate, NO_NAME);
+    if (many < 1 || many > LIMITS.addAtOnce) {
+      return fail(count, `Enter a whole number from 1 to ${LIMITS.addAtOnce}.`);
+    }
+    // The spec allows a label of 9, which leaves room for " 20" however many are added.
+    const room = many > 1 ? 3 : 0;
+    if (cleanName(text, LIMITS.privateName - room) === null) {
+      return fail(newPrivate, `With numbers, the name can have at most ${LIMITS.privateName - room} characters.`);
+    }
+    if (cleanName(label, LIMITS.name - room, 0) === null) {
+      return fail(newLabel, `With numbers, the label can have at most ${LIMITS.name - room} characters.`);
+    }
+    return { text, label, count: many };
+  }
+
+  const add = oneAtATime(async () => {
+    const view = ctx.view();
+    setText(addError, '');
+    const names = readAdd();
+    if (!names || !view || !ctx.live()) return;
+    const isPlayer = kind.value() === 'player';
+    const result = await ctx.send({
+      name: 'token.add', mapId: view.open.id, kind: kind.value(), art: art.value(), ...names,
+      size: newSize.value(), near: ctx.middleSquare(),
+    });
+    if (!result.ok) {
+      setText(addError, errorText(result.error, {
+        limit: FULL_MAP, 'off-map': TOO_LARGE, 'bad-name': NO_NAME, stale: 'The open map changed. Try again.',
+      }));
+      return;
+    }
+    clearAdd();
+    show('list');
+    if (isWide()) addButton.focus();
+    else ctx.showTab('map');
+    note.say(isPlayer ? 'Added. Drag it into place.' : 'Added, hidden from players.');
+  });
+  addForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    add();
+  });
+
+  // ---- Details
+
+  let token: DmToken | null = null;
+  /** Set while the token's map is not open, as during a reconnect. What was typed is kept. */
+  let away: { mapId: string; focus: HTMLElement | null } | null = null;
+  let detailsMap = '';
+  let sending = 0;
+
+  const details = screenTitle('', 'Tokens', () => {
+    const id = token?.id;
+    note.clear();
+    show('list');
+    const row = id === undefined ? undefined : players.rows.row(id) ?? monsters.rows.row(id);
+    (row?.element.querySelector('button') ?? listTitle).focus();
+  });
+  const bigArt = tokenArt();
+  const about = h('p', { class: 'pn-detail' });
+  const unseen = h('p', { class: 'pn-hint' });
+  const detailsError = errorLine();
+
+  /** Sends a change that applies at once. The controls follow the server again when all are answered. */
+  async function apply(cmd: Command, thenLeave = false): Promise<boolean> {
+    sending += 1;
+    setText(detailsError, '');
+    const result = await ctx.send(cmd);
+    sending -= 1;
+    if (!result.ok) setText(detailsError, errorText(result.error));
+    if (!result.ok || !thenLeave) update();
+    return result.ok;
+  }
+
+  const shown = toggle('Shown to players', async (on) => {
+    if (token) await apply({ name: 'token.shown', tokenId: token.id, shown: on });
+  });
+  const boxes = CONDITIONS.map((condition) => {
+    const input = h('input', { type: 'checkbox', value: condition });
+    input.addEventListener('change', () => {
+      if (!token) return;
+      const conditions = boxes.filter((b) => b.input.checked).map((b) => b.condition);
+      void apply({ name: 'token.conditions', tokenId: token.id, conditions });
+    });
+    return { condition, input };
+  });
+  const conditionHint = h('p', { class: 'pn-hint', id: uid() }, 'Players see these when they can see the token.');
+  const conditionBox = h('fieldset', { 'aria-describedby': conditionHint.id }, h('legend', {}, 'Conditions'),
+    h('div', { class: 'pn-conditions' },
+      ...boxes.map(({ condition, input }) => h('label', {}, input, h('span', {}, conditionName(condition))))),
+    conditionHint);
+
+  const name = nameField();
+  const privateName = privateField();
+  const label = labelField();
+  const size = sizeField();
+  const save = pressButton('Save', { icon: 'save', look: 'primary', submit: true });
+  const saveError = errorLine();
+  const saved = h('p', { class: 'pn-saved' });
+  const editForm = h('form', { novalidate: true }, h('h3', {}, 'Name and size'), name.box, privateName.box,
+    label.box, size.box, saveError, h('div', { class: 'pn-actions' }, saved, save));
+  const takeOff = pressButton('Take off this map', { icon: 'leave' }, oneAtATime(async () => {
+    if (!token) return;
+    const { id, name: gone } = token;
+    if (!(await apply({ name: 'token.takeOff', mapId: detailsMap, tokenId: id }, true))) return;
+    leaveDetails(`${gone} is off this map.`);
+  }));
+  const remove = pressButton('Delete', { icon: 'remove', look: 'danger' }, oneAtATime(async () => {
+    if (!token) return;
+    const { id, name: gone, kind: goneKind } = token;
+    const question = goneKind === 'player' ? `Delete ${gone} from every map?` : `Delete ${gone}?`;
+    if (!(await ask(question, 'Keep', 'Delete'))) return;
+    if (screen !== 'details' || token?.id !== id) return;
+    if (!(await apply({ name: 'token.delete', tokenId: id }, true))) return;
+    leaveDetails(`${gone} deleted.`);
+  }));
+  const detailsScreen = h('div', {}, details.element,
+    h('div', { class: 'pn-identity' }, bigArt.element, h('div', {}, details.heading, about)),
+    detailsError, shown.element, unseen, conditionBox, editForm,
+    h('div', { class: 'pn-end' }, takeOff, remove));
+
+  const edited = (): HTMLInputElement[] => [name.input, privateName.input, label.input];
+  for (const control of [...edited(), size.select]) control.addEventListener('input', () => setText(saved, ''));
+
+  function leaveDetails(text: string): void {
+    show('list');
+    listTitle.focus();
+    note.say(text);
+  }
+
+  /** Puts the saved values in the fields. With `before`, only where nothing else was typed. */
+  function fill(now: DmToken, before: DmToken | null): void {
+    const put = (field: HTMLInputElement | HTMLSelectElement, value: string, old: string | undefined): void => {
+      if (old === undefined || (field.value === old && old !== value)) field.value = value;
+    };
+    put(name.input, now.name, before?.name);
+    put(privateName.input, now.name, before?.name);
+    put(label.input, now.label, before?.label);
+    put(size.select, now.size, before?.size);
+  }
+
+  const saveEdit = oneAtATime(async () => {
+    if (!token || !ctx.live()) return;
+    const { id } = token;
+    const isPlayer = token.kind === 'player';
+    const field = isPlayer ? name : privateName;
+    const text = cleanName(tidy(field.input.value), isPlayer ? LIMITS.name : LIMITS.privateName);
+    const newText = cleanName(tidy(label.input.value), LIMITS.name, 0);
+    setText(saveError, '');
+    if (text === null) {
+      field.fail(NO_NAME);
+      field.input.focus();
+      return;
+    }
+    const sent = { text, label: isPlayer ? '' : newText ?? '', size: size.value() };
+    const result = await ctx.send({ name: 'token.edit', tokenId: id, ...sent });
+    if (token?.id !== id) return;
+    if (!result.ok) {
+      setText(saveError, errorText(result.error, { 'off-map': TOO_LARGE, 'bad-name': NO_NAME }));
+      return;
+    }
+    // Trimmed as the server did it, unless the DM typed on meanwhile.
+    if (tidy(field.input.value) === sent.text) field.input.value = sent.text;
+    if (tidy(label.input.value) === sent.label) label.input.value = sent.label;
+    setText(saved, 'Saved.');
+    announce('Saved.');
+  });
+  editForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveEdit();
+  });
+
+  function openDetails(id: string): void {
+    const view = ctx.view();
+    const found = view?.open.tokens.find((t) => t.id === id);
+    if (!view || !found) return;
+    note.clear();
+    if (screen !== 'details' || token?.id !== id) {
+      token = found;
+      detailsMap = view.open.id;
+      away = null;
+      fill(found, null);
+      for (const field of [name, privateName, label]) field.fail('');
+      for (const line of [detailsError, saveError, saved]) setText(line, '');
+    }
+    show('details');
+    details.heading.focus();
+  }
+
+  // ---- What the server says
+
+  function updateList(view: DmView): void {
+    const { tokens, playersElsewhere, play } = view.open;
+    moves.set(view.campaign.playersMayMove);
+    moves.element.disabled = !ctx.live();
+    addButton.disabled = !ctx.live() || !play;
+    noGrid.hidden = play !== null;
+    if (play) addButton.removeAttribute('aria-describedby');
+    else addButton.setAttribute('aria-describedby', noGrid.id);
+    const kinds = { player: tokens.filter((t) => t.kind === 'player'), monster: tokens.filter((t) => t.kind === 'monster') };
+    players.update(kinds.player);
+    monsters.update(kinds.monster);
+    const hasMissing = play !== null && playersElsewhere.length > 0;
+    players.element.hidden = kinds.player.length === 0 && !hasMissing;
+    monsters.element.hidden = kinds.monster.length === 0;
+    empty.hidden = tokens.length > 0 || !play;
+    missing.hidden = !hasMissing;
+    placeButton.disabled = !ctx.live();
+    setText(elsewhere, `Not on this map: ${playersElsewhere.map((p) => p.name).join(', ')}.`);
+  }
+
+  function updateDetails(view: DmView): void {
+    const found = view.open.tokens.find((t) => t.id === token?.id);
+    if (!found) {
+      const active = document.activeElement;
+      const focus = active instanceof HTMLElement && detailsScreen.contains(active) ? active : null;
+      if (view.open.id !== detailsMap) {
+        away = { mapId: detailsMap, focus };
+        show('list');
+      } else if (sending === 0) {
+        show('list');
+        if (focus) listTitle.focus();
+        note.say(TOKEN_DELETED);
+      }
+      return;
+    }
+    fill(found, token);
+    token = found;
+    detailsMap = view.open.id;
+    const isPlayer = found.kind === 'player';
+    const live = ctx.live();
+    setText(details.heading, found.name);
+    setText(about, `${isPlayer ? 'Player' : 'Monster'}, ${sizeName(found.size)}`);
+    bigArt.set(found.art, found.kind, !found.shown);
+    setText(unseen, !found.inHiddenArea ? ''
+      : `${IN_HIDDEN_AREA}.${found.shown ? ' Players will see it when the area is revealed.' : ''}`);
+    if (sending === 0) {
+      shown.set(found.shown);
+      for (const { condition, input } of boxes) input.checked = found.conditions.includes(condition);
+    }
+    for (const control of [shown.element, save, takeOff, remove]) control.disabled = !live;
+    for (const { input } of boxes) input.disabled = !live;
+    name.box.hidden = !isPlayer;
+    privateName.box.hidden = isPlayer;
+    label.box.hidden = isPlayer;
+    takeOff.hidden = !isPlayer;
+  }
+
+  function show(next: Screen): void {
+    if (next !== 'list') away = null;
+    if (next !== screen) host.scrollTop = 0;
+    screen = next;
+    listScreen.hidden = next !== 'list';
+    addScreen.hidden = next !== 'add';
+    detailsScreen.hidden = next !== 'details';
+    if (next === 'add') title.heading.focus();
+    update();
+  }
+
+  function update(): void {
+    const view = ctx.view();
+    host.classList.toggle('pn-waiting', !view);
+    if (!view) return;
+    if (away && screen === 'list' && view.open.id === away.mapId
+      && view.open.tokens.some((t) => t.id === token?.id)) {
+      const { focus } = away;
+      show('details');
+      focus?.focus();
+      return;
+    }
+    updateList(view);
+    submitAdd.disabled = !ctx.live() || !view.open.play;
+    if (screen === 'details') updateDetails(view);
+  }
+
+  host.append(note.element, listScreen, addScreen, detailsScreen);
+  clearAdd();
+  show('list');
+  ctx.onChange(update);
+
+  return {
+    open(id) {
+      ctx.showTab('tokens');
+      openDetails(id);
+    },
+  };
 }
