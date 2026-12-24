@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D&amp;D DM Toolkit</title>
+<link rel="stylesheet" href="/web/dm.css">
+<script type="module" src="/web/dm.js"></script>
+</head>
+<body>
+<main id="join" hidden>
+  <form id="join-form" novalidate>
+    <h1>Join as DM</h1>
+    <p>Enter the 6-digit code shown in the window where you started the app.</p>
+    <label for="code">Join code</label>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="join-error">
+    <label class="check"><input id="remember" type="checkbox" checked> Remember this device</label>
+    <p id="join-error" class="error" role="alert"></p>
+    <button id="join-button" type="submit" class="primary">Join</button>
+    <p id="join-live" class="sr" aria-live="polite"></p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <p id="status">
+      <svg id="status-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+        <path class="icon-ok" d="M2 8.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.5"/>
+        <path class="icon-wait" d="M13.5 8a5.5 5.5 0 1 1-2-4.2M12 1v3.5H8.500" fill="none" stroke="currentColor" stroke-width="2"/>
+        <path class="icon-off" d="M3 3l10 10M13 3L3 13" fill="none" stroke="currentColor" stroke-width="2.5"/>
+      </svg>
+      <span id="status-text"></span>
+    </p>
+    <button id="try-now" type="button" hidden>Try now</button>
+  </header>
+
+  <div id="play">
+    <section id="map-panel" aria-label="Map">
+      <div id="notices">
+        <p id="notice-offline" class="notice warn" hidden>Not connected. Trying again.</p>
+        <p id="notice-table" class="notice warn" hidden></p>
+        <p id="notice-screen" class="notice warn" hidden>The table screen size changed. Do table fit again.</p>
+        <p id="notice-overflow" class="notice" hidden>This map is bigger than the table. Edges are cut off.</p>
+        <p id="notice-move" class="notice warn" role="alert" hidden>Move not sent. Try again.</p>
+        <p id="notice-saved" class="notice" hidden>Table fit saved.</p>
+      </div>
+      <div id="map-row">
+        <div id="map-box">
+          <p id="map-loading">Loading map…</p>
+          <div id="map-failed" hidden>
+            <p>The map did not load.</p>
+            <button id="map-retry" type="button">Try again</button>
+          </div>
+          <div id="stage" hidden>
+            <img id="map-image" alt="Map" draggable="false">
+          </div>
+          <p id="selected-hint" hidden>Token selected. Tap a square.</p>
+        </div>
+        <div id="move-pad" class="pad" role="group" aria-label="Move token"></div>
+      </div>
+    </section>
+
+    <aside id="setup" aria-labelledby="setup-heading">
+      <h2 id="setup-heading">Setup</h2>
+      <section>
+        <h3>Screens</h3>
+        <ul id="screens"></ul>
+      </section>
+      <p class="code-line">Join code <strong id="join-code"></strong></p>
+      <section>
+        <div class="row">
+          <button id="fit-open" type="button" aria-describedby="fit-state fit-why">Table fit</button>
+          <span id="fit-state"></span>
+        </div>
+        <p id="fit-why" class="hint"></p>
+      </section>
+      <section aria-labelledby="test-heading">
+        <h3 id="test-heading" tabindex="-1">Load test</h3>
+        <form id="test-form" novalidate>
+          <p id="test-about"></p>
+          <label class="check"><input id="test-video" type="checkbox" checked> Include YouTube video</label>
+          <label for="test-link">YouTube link</label>
+          <input id="test-link" type="url" value="https://www.youtube.com/watch?v=M7lc1UVf-VE" aria-describedby="test-error">
+          <p id="test-error" class="error" role="alert"></p>
+          <button id="test-start" type="submit" aria-describedby="test-why">Start test</button>
+          <p id="test-why" class="hint"></p>
+        </form>
+        <div id="test-run" hidden>
+          <p id="test-time" class="big"></p>
+          <p id="test-fps"></p>
+          <button id="test-stop" type="button">Stop test</button>
+        </div>
+        <div id="test-ask" hidden>
+          <p id="test-question"></p>
+          <div class="row">
+            <button id="test-yes" type="button">Yes</button>
+            <button id="test-no" type="button">No</button>
+          </div>
+        </div>
+        <div id="test-result" hidden>
+          <p id="result-verdict" class="verdict"></p>
+          <p id="result-advice"></p>
+          <p id="result-numbers"></p>
+          <p id="result-when" class="hint"></p>
+        </div>
+      </section>
+      <button id="sign-out" type="button">Sign out this device</button>
+    </aside>
+  </div>
+
+  <nav id="tabs" aria-label="Views">
+    <button id="tab-map" type="button" aria-current="page">Map</button>
+    <button id="tab-setup" type="button">Setup</button>
+  </nav>
+
+  <main id="fit" hidden>
+    <p id="fit-waiting" class="notice warn" role="status" hidden></p>
+    <section id="fit-1" aria-labelledby="fit-1-title">
+      <h2 id="fit-1-title" tabindex="-1">Step 1 of 3: Mark the table</h2>
+      <form id="size-form" novalidate>
+        <p>With a tape measure and dry-erase marker, mark the 4 corners of a rectangle in the middle of the table.</p>
+        <div class="row fields">
+          <label>Width (inches) <input id="width" inputmode="decimal" aria-describedby="size-error"></label>
+          <label>Height (inches) <input id="height" inputmode="decimal" aria-describedby="size-error"></label>
+        </div>
+        <p id="diagonal" class="hint"></p>
+        <p id="size-error" class="error" role="alert"></p>
+        <div class="row actions">
+          <button type="button" class="cancel">Cancel</button>
+          <button id="size-next" type="submit" class="primary">Next</button>
+        </div>
+      </form>
+    </section>
+    <section id="fit-2" aria-labelledby="fit-2-title" hidden>
+      <h2 id="fit-2-title" tabindex="-1">Step 2 of 3: Put each corner on its mark</h2>
+      <div class="adjust">
+        <div>
+          <div id="corner-buttons" class="row" role="group" aria-label="Corner">
+            <button type="button" data-corner="0">Corner 1</button>
+            <button type="button" data-corner="1">Corner 2</button>
+            <button type="button" data-corner="2">Corner 3</button>
+            <button type="button" data-corner="3">Corner 4</button>
+          </div>
+          <div class="row" role="group" aria-label="Step">
+            <span aria-hidden="true">Step:</span>
+            <button id="step-fine" type="button" aria-pressed="true">Fine</button>
+            <button id="step-coarse" type="button" aria-pressed="false">Coarse</button>
+          </div>
+          <p class="hint">Up means toward the edge marked TOP.</p>
+        </div>
+        <div id="corner-pad" class="pad" role="group" aria-label="Move corner"></div>
+      </div>
+      <p id="corner-error" class="error" role="alert"></p>
+      <div class="row actions">
+        <button id="back-1" type="button">Back</button>
+        <button id="reset" type="button">Reset corners</button>
+        <button type="button" class="cancel">Cancel</button>
+        <button id="to-3" type="button" class="primary">Next</button>
+      </div>
+    </section>
+    <section id="fit-3" aria-labelledby="fit-3-title" hidden>
+      <h2 id="fit-3-title" tabindex="-1">Step 3 of 3: Check with a ruler</h2>
+      <p>Measure 10 squares across and down, at the centre and each corner. Each should be 10 in, within 1/8 in.</p>
+      <button id="wrong" type="button" aria-expanded="false" aria-controls="rescale-form">Squares measure wrong?</button>
+      <form id="rescale-form" novalidate hidden>
+        <div class="row fields">
+          <label>10 squares across measure <input id="across" inputmode="decimal" aria-describedby="rescale-error"></label>
+          <label>10 squares down measure <input id="down" inputmode="decimal" aria-describedby="rescale-error"></label>
+        </div>
+        <button id="adjust" type="submit">Adjust</button>
+      </form>
+      <p id="rescale-error" class="error" role="alert"></p>
+      <p class="hint">If only one corner is wrong, go back and check that corner and its mark.</p>
+      <p id="save-error" class="error" role="alert"></p>
+      <div class="row actions">
+        <button id="back-2" type="button">Back</button>
+        <button type="button" class="cancel">Cancel</button>
+        <button id="save" type="button" class="primary">Save</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="drag-label" aria-hidden="true" hidden></div>
+<p id="live" class="sr" aria-live="polite"></p>
+<dialog id="confirm" aria-labelledby="confirm-text">
+  <p id="confirm-text"></p>
+  <div class="row actions">
+    <button id="confirm-safe" type="button" class="primary" autofocus></button>
+    <button id="confirm-act" type="button"></button>
+  </div>
+</dialog>
+</body>
+</html>

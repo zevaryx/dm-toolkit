@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { cp, readFile, symlink } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { banner, readFlags } from '../../src/server/main.ts';
+import { cookieOf, fakePages, openDm, post, tempDir, until } from './helpers.ts';
+
+const REPO = fileURLToPath(new URL('../..', import.meta.url));
+
+/** A copy of the app with fake pages, so that the real data folder is not touched. */
+async function copyApp(t: TestContext, withPages = true): Promise<string> {
+  const root = await tempDir(t);
+  await cp(join(REPO, 'src'), join(root, 'src'), { recursive: true });
+  await cp(join(REPO, 'package.json'), join(root, 'package.json'));
+  await symlink(join(REPO, 'node_modules'), join(root, 'node_modules'), 'junction');
+  if (withPages) await fakePages(root);
+  return root;
+}
+
+interface Run { child: ChildProcess; out(): string; err(): string; exit: Promise<number | null> }
+
+function run(t: TestContext, root: string, ...args: string[]): Run {
+  const child = spawn(process.execPath,
+    ['--disable-warning=ExperimentalWarning', join(root, 'src', 'server', 'main.ts'), ...args]);
+  let out = '';
+  let err = '';
+  child.stdout.on('data', (chunk) => (out += chunk));
+  child.stderr.on('data', (chunk) => (err += chunk));
+  t.after(() => child.kill('SIGKILL'));
+  return { child, out: () => out, err: () => err, exit: once(child, 'close').then(([code]) => code) };
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer().listen(0);
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address !== null && typeof address === 'object');
+  server.close();
+  await once(server, 'close');
+  return address.port;
+}
+
+test('the terminal text matches the design', () => {
+  const base = { port: 3000, tlsPort: null, joinCode: '482913', platform: 'linux' as const };
+  assert.equal(banner({ ...base, addresses: ['192.168.1.20'] }), `D&D DM Toolkit is running.
+
+DM screen (laptop, this computer):  http://localhost:3000
+DM screen (phone, same Wi-Fi):      http://192.168.1.20:3000
+Table display (projector):          http://192.168.1.20:3000/table
+
+Join code: 482 913
+
+Keep this window open. Press Ctrl+C to stop.
+`);
+  const several = banner({ ...base, addresses: ['192.168.1.20', '10.0.0.5'], platform: 'win32' });
+  assert.match(several, /If phones cannot connect, try: http:\/\/10\.0\.0\.5:3000\n/);
+  assert.match(several, /If Windows asks, allow access on private networks\./);
+  const offline = banner({ ...base, addresses: [] });
+  assert.match(offline, /No Wi-Fi or network found\. Only this computer can connect\./);
+  assert.doesNotMatch(offline, /phone|Raspberry/);
+  const secure = banner({ ...base, tlsPort: 3443, addresses: ['192.168.1.20'] });
+  assert.match(secure, /phone, same Wi-Fi\): {6}https:\/\/192\.168\.1\.20:3443\n/);
+  assert.match(secure, /http:\/\/192\.168\.1\.20:3000\/table/);
+});
+
+test('flags', () => {
+  assert.deepEqual(readFlags([]), { show: null, port: 3000, tls: null });
+  assert.deepEqual(readFlags(['-p', '3001', '--cert', 'c', '--key', 'k']),
+    { show: null, port: 3001, tls: { cert: 'c', key: 'k' } });
+  assert.deepEqual(readFlags(['-h']), { show: 'help' });
+  for (const args of [['--port', '0'], ['--port', '65536'], ['--port', 'x'], ['--port', '1e3'], ['--port', '']]) {
+    assert.throws(() => readFlags(args), /The port must be a number/, args.join(' '));
+  }
+  for (const args of [['--cert', 'c'], ['--key', 'k'], ['--nope'], ['extra'], ['--port']]) {
+    assert.throws(() => readFlags(args), Error, args.join(' '));
+  }
+});
+
+test('start, busy port, Ctrl+C with a save still waiting', { skip: process.platform === 'win32' }, async (t) => {
+  const root = await copyApp(t);
+  const port = await freePort();
+  const app = run(t, root, '--port', String(port));
+  await until(() => app.out().includes('Press Ctrl+C'), `the banner; stderr: ${app.err()}`);
+  const code = /Join code: (\d{3}) (\d{3})/.exec(app.out());
+  assert.ok(code);
+
+  const second = run(t, await copyApp(t), '--port', String(port));
+  assert.equal(await second.exit, 1);
+  assert.equal(second.err(), `Port ${port} is already in use. The app may already be open in another window. ` +
+    `Close it, or start with --port ${port + 1}.\n`);
+
+  const cookie = cookieOf(await post(port, '/api/join', { code: `${code[1]}${code[2]}`, remember: true }));
+  const dm = await openDm(port, cookie);
+  await until(() => app.out().includes('\nDM screen connected.\n'), 'the event line');
+  await dm.send({ name: 'token.move', tokenId: 'token-1', to: { col: 2, row: 3 }, input: 'keys' });
+  app.child.kill('SIGINT');
+  app.child.kill('SIGINT');
+  assert.equal(await app.exit, 0);
+  assert.equal(app.err(), '');
+  const saved = JSON.parse(await readFile(join(root, 'data', 'state.json'), 'utf8'));
+  assert.deepEqual(saved.tokens, [{ id: 'token-1', col: 2, row: 3 }]);
+});
+
+test('start errors go to stderr with a non-zero exit', async (t) => {
+  const root = await copyApp(t, false);
+  const cases: [string[], RegExp][] = [
+    [[], /^Cannot read .*dm\.html\. The pages are not built\. Start the app with npm start/],
+    [['--cert', 'missing.pem', '--key', 'missing.pem'], /^Cannot read the --cert file: /],
+    [['--cert', 'c.pem'], /^Use --cert and --key together\.\n$/],
+  ];
+  for (const [args, message] of cases) {
+    const failed = run(t, root, ...args);
+    assert.equal(await failed.exit, 1);
+    assert.match(failed.err(), message);
+    assert.equal(failed.out(), '');
+  }
+  const version = run(t, root, '--version');
+  assert.equal(await version.exit, 0);
+  assert.equal(version.out(), '0.1.0\n');
+});

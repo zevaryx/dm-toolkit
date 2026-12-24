@@ -8,7 +8,7 @@ D&D DM Toolkit is running.
 
 DM screen (laptop, this computer):  http://localhost:3000
 DM screen (phone, same Wi-Fi):      http://192.168.1.20:3000
-Table display (Raspberry Pi):       http://192.168.1.20:3000/table
+Table display (projector):          http://192.168.1.20:3000/table
 
 Join code: 482 913
 
@@ -33,7 +33,7 @@ Heading **Join as DM**. Text `Enter the 6-digit code shown in the window where y
 Laptop (>=900 px): header, map filling the left, 320 px right panel **Setup**. Phone: header, map, move pad, bottom tabs **Map** and **Setup**; landscape puts the pad beside the map. Later features become panel sections / tabs (do not build).
 - Header: connection status, icon plus words: `Connected`, `Reconnecting…`, or `Not connected` with **Try now**.
 - Setup: **Screens** list, **Join code 482 913**, **Table fit** (`Done`/`Not done`), **Load test**, **Sign out this device**.
-- Screens list: `DM (this device)`, `DM (another device)`, `Table display: ready`, `Table display: waiting for Start session`. None: `Table display: not connected. On the Pi, open http://192.168.1.20:3000/table`. Two tables: fit and load test disabled, `Two table displays are open. Close one.`
+- Screens list: `DM (this device)`, `DM (another device)`, `Table display: ready`, `Table display: waiting for Start session`. None: `Table display: not connected. On the table computer, open http://192.168.1.20:3000/table`. Two tables: fit and load test disabled, `Two table displays are open. Close one.`
 ### Moving the token
 - Drag: grab area at least 44 px. Label above the finger `Column 12, row 7`. Dropping off the map or Esc cancels.
 - Tap the token (ring, `Token selected. Tap a square.`), then tap a square. Deselects after the move. Tapping the token again or Esc cancels.
@@ -56,7 +56,7 @@ Black background, white text, at least 64 px, shown at the top and, rotated 180 
 - Connection lost: keep the last picture; after 3 s a dashed amber frame at the edge of the light and `Reconnecting…` in the dark margin beside the map (small edge tabs at most 0.75 in deep if no margin). Back: remove silently.
 
 ## Table fit
-Steps, fine adjustment, Save and Cancel are on the DM page (phone in hand). The Pi mouse can move corners on the projection only while the DM has fit open.
+Steps, fine adjustment, Save and Cancel are on the DM page (phone in hand). The table mouse can move corners on the projection only while the DM has fit open.
 **Step 1 of 3, "Mark the table"**: `With a tape measure and dry-erase marker, mark the 4 corners of a rectangle in the middle of the table.` Fields **Width (inches)** 44, **Height (inches)** 24, decimals allowed. Live hint `Check it is square: both diagonals should measure 50 1/8 in.` **Next**, **Cancel**. Error `Enter a size between 10 and 100 inches.`
 **Step 2, "Put each corner on its mark"**: table shows a numbered outline (1 top left, clockwise), an edge labelled `TOP`, crosshairs with open centres. Mouse: click a corner to pick up, click to drop. DM page: buttons **Corner 1**..**4**, move pad, **Step: Fine / Coarse** (1 or 20 projector pixels), holding repeats. Keys on either page: 1-4 select, arrows fine, Shift+arrows coarse. `Up means toward the edge marked TOP.` Selected corner thicker, boxed, labelled. **Back**, **Reset corners** (`Reset all 4 corners?` **Keep** default / **Reset**), **Next**, **Cancel**. Errors: `Corners cannot cross.`; `The projector cannot reach farther. Go back and use a smaller rectangle.`
 **Step 3, "Check with a ruler"**: table shows a 1-inch grid over all the light, numbered columns and rows, and 10-inch rulers with quarter-inch ticks, horizontal and vertical, at the centre and near each corner. `Measure 10 squares across and down, at the centre and each corner. Each should be 10 in, within 1/8 in.` **Squares measure wrong?** opens **10 squares across measure**, **10 squares down measure**, **Adjust** (app rescales). `If only one corner is wrong, go back and check that corner and its mark.` **Save**, **Back**, **Cancel**.
@@ -67,8 +67,8 @@ DM panel: `Plays a large map, sound and a YouTube video together for 2 minutes. 
 Table: large test map with a continuously moving marker, sound, official player fully visible at 480 x 270, never covered, and a large `32 frames per second`, `Load test 1:12 left`.
 DM during: countdown, current fps, **Stop test**. Finish or stop restores the map.
 Result: first `Did the video and sound play smoothly?` **Yes**/**No**. Ignore the first 10 s.
-- `Pass. The Pi can handle it.`: average >=30, lowest second >=24, no video stalls, answer Yes.
-- `Fail. The Pi struggled:` plus reasons (`picture was slow`, `video stopped to load 3 times`, `you saw or heard stutter`), then `Check the Pi's cooling and Wi-Fi, then run it again.`
+- `Pass. The table display can handle it.`: average >=30, lowest second >=24, no video stalls, answer Yes.
+- `Fail. The table display struggled:` plus reasons (`picture was slow`, `video stopped to load 3 times`, `you saw or heard stutter`), then `Check its cooling and Wi-Fi, then run it again.`
 - `Not finished:` `video could not load (is there internet?)` / `sound did not play` / `table disconnected` / `you stopped it`.
 If the video was included and the test failed, add: `Run it again without YouTube. If that passes, play YouTube from your own computer instead.` Show average and lowest and whether YouTube was included; keep the last result with its date.
 

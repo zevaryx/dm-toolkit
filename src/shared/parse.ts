@@ -4,6 +4,14 @@ const MAX_ID_LENGTH = 64;
 const MAX_LINK_LENGTH = 500;
 const MAX_NUDGE = 20;
 const LAST_SECOND = 119;
+const MIN_SCREEN = 200;
+const MAX_SCREEN = 16384;
+const MIN_DPR = 0.25;
+const MAX_DPR = 8;
+const MAX_CORNER = 16384;
+/** Highest frames or video stalls in one sample. */
+const MAX_SAMPLE_COUNT = 1000;
+const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 type Fields = Record<string, unknown>;
 type CommandOf<K extends CommandName> = Extract<Command, { name: K }>;
@@ -13,6 +21,9 @@ function isFields(v: unknown): v is Fields {
 }
 function isNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
+}
+function isNumIn(v: unknown, min: number, max: number): v is number {
+  return isNum(v) && v >= min && v <= max;
 }
 function isIntIn(v: unknown, min: number, max: number): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
@@ -28,7 +39,8 @@ function parseStatus(v: unknown): TableStatus | null {
   if (!isFields(v) || !isFields(v.screen)) return null;
   const { w, h, dpr } = v.screen;
   const { audioReady, map } = v;
-  if (!isNum(w) || !isNum(h) || !isNum(dpr) || w <= 0 || h <= 0 || dpr <= 0) return null;
+  if (!isIntIn(w, MIN_SCREEN, MAX_SCREEN) || !isIntIn(h, MIN_SCREEN, MAX_SCREEN)) return null;
+  if (!isNumIn(dpr, MIN_DPR, MAX_DPR)) return null;
   if (typeof audioReady !== 'boolean') return null;
   if (map !== 'loading' && map !== 'ready' && map !== 'failed') return null;
   return { screen: { w, h, dpr }, audioReady, map };
@@ -37,7 +49,8 @@ function parseStatus(v: unknown): TableStatus | null {
 function parseSample(v: unknown): TestSample | null {
   if (!isFields(v)) return null;
   const { second, frames, videoStalls, soundOk } = v;
-  if (!isIntIn(second, 0, LAST_SECOND) || !isCount(frames) || !isCount(videoStalls)) return null;
+  if (!isIntIn(second, 0, LAST_SECOND)) return null;
+  if (!isIntIn(frames, 0, MAX_SAMPLE_COUNT) || !isIntIn(videoStalls, 0, MAX_SAMPLE_COUNT)) return null;
   if (typeof soundOk !== 'boolean') return null;
   return { second, frames, videoStalls, soundOk };
 }
@@ -62,7 +75,8 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
       ? { name: 'fit.nudge', corner, dx, dy }
       : null,
   'fit.corner': ({ corner, to }) =>
-    isCorner(corner) && isFields(to) && isNum(to.x) && isNum(to.y)
+    isCorner(corner) && isFields(to) &&
+    isNumIn(to.x, -MAX_CORNER, MAX_CORNER) && isNumIn(to.y, -MAX_CORNER, MAX_CORNER)
       ? { name: 'fit.corner', corner, to: { x: to.x, y: to.y } }
       : null,
   'fit.reset': () => ({ name: 'fit.reset' }),
@@ -93,6 +107,11 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
 function isCommandName(v: unknown): v is CommandName {
   // hasOwn, so that names such as 'toString' are not found on the prototype.
   return typeof v === 'string' && Object.hasOwn(parsers, v);
+}
+
+/** True for a usable `client` value from the WebSocket address. */
+export function isClientId(v: string | null): v is string {
+  return v !== null && CLIENT_ID.test(v);
 }
 
 /** Returns null for anything that is not a well-formed client message. Unknown keys are dropped. */

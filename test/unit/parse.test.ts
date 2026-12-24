@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseClientMessage } from '../../src/shared/parse.ts';
+import { isClientId, parseClientMessage } from '../../src/shared/parse.ts';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import type { Command, CommandName } from '../../src/shared/protocol.ts';
 
@@ -100,4 +100,33 @@ test('bad fields are refused', () => {
     parseClientMessage('{"t":"cmd","id":1,"cmd":{"name":"fit.size","widthIn":1e999,"heightIn":1}}'),
     null,
   );
+});
+
+test('number ranges include their ends and nothing beyond', () => {
+  const status = valid['table.status'].status;
+  const sample = valid['test.sample'].sample;
+  const screen = (part: object): unknown =>
+    ({ name: 'table.status', status: { ...status, screen: { ...status.screen, ...part } } });
+  const corner = (x: number, y: number): unknown => ({ name: 'fit.corner', corner: 0, to: { x, y } });
+  const sampled = (part: object): unknown => ({ name: 'test.sample', sample: { ...sample, ...part } });
+
+  const good = [
+    screen({ w: 200, h: 16384 }), screen({ w: 16384, h: 200 }), screen({ dpr: 0.25 }), screen({ dpr: 8 }),
+    corner(-16384, 16384), corner(0.5, -0.5),
+    sampled({ second: 0 }), sampled({ frames: 1000 }), sampled({ videoStalls: 1000 }),
+  ];
+  for (const cmd of good) assert.ok(send(cmd), JSON.stringify(cmd));
+
+  const bad = [
+    screen({ w: 199 }), screen({ h: 16385 }), screen({ w: 1920.5 }), screen({ dpr: 0.24 }), screen({ dpr: 8.1 }),
+    corner(-16385, 0), corner(0, 16384.5),
+    sampled({ second: 0.5 }), sampled({ second: -1 }), sampled({ frames: 1001 }), sampled({ frames: 1.5 }),
+    sampled({ videoStalls: 1001 }),
+  ];
+  for (const cmd of bad) assert.equal(send(cmd), null, JSON.stringify(cmd));
+});
+
+test('client ids', () => {
+  for (const id of ['a', 'A-z_09', 'x'.repeat(64)]) assert.ok(isClientId(id), id);
+  for (const id of [null, '', 'x'.repeat(65), 'a b', 'a\n', 'é', '../x']) assert.ok(!isClientId(id), String(id));
 });

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Table display</title>
+<link rel="stylesheet" href="/web/table.css">
+<script type="module" src="/web/table.js"></script>
+</head>
+<body>
+<div id="board" hidden>
+  <div id="map-layer" hidden><img id="map-image" alt="Map"></div>
+  <div id="test-layer" hidden><div id="marker"></div></div>
+  <svg id="fit-layer" hidden aria-hidden="true"></svg>
+</div>
+<p id="top-edge" aria-hidden="true" hidden>TOP</p>
+<div id="video" hidden></div>
+<div id="message-top" class="message top" role="status" hidden><span></span><span></span></div>
+<div id="message-bottom" class="message bottom" aria-hidden="true" hidden><span></span><span></span></div>
+<div id="start" hidden>
+  <button id="start-button" type="button">Start session</button>
+  <p>Press once to turn on sound.</p>
+</div>
+<div id="lost" hidden>
+  <p id="lost-top" class="top" role="status">Reconnecting…</p>
+  <p id="lost-bottom" class="bottom" aria-hidden="true">Reconnecting…</p>
+</div>
+</body>
+</html>

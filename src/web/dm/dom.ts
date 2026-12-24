@@ -1,0 +1,38 @@
+/** Small DOM helpers for the DM page. */
+export function byId<T extends Element>(id: string, type: new () => T): T {
+  const element = document.getElementById(id);
+  if (!(element instanceof type)) throw new Error(`Missing #${id}`);
+  return element;
+}
+
+export const el = (id: string): HTMLElement => byId(id, HTMLElement);
+export const button = (id: string): HTMLButtonElement => byId(id, HTMLButtonElement);
+export const input = (id: string): HTMLInputElement => byId(id, HTMLInputElement);
+
+/** Sets text only when it changes, so screen readers do not repeat it. */
+export function setText(element: Element, text: string): void {
+  if (element.textContent !== text) element.textContent = text;
+}
+
+export function announce(text: string): void {
+  setText(el('live'), text);
+}
+
+/** A question with a safe default. Resolves true only for the other answer; Esc is safe. */
+export function ask(question: string, safe: string, act: string): Promise<boolean> {
+  const dialog = byId('confirm', HTMLDialogElement);
+  setText(el('confirm-text'), question);
+  setText(button('confirm-safe'), safe);
+  setText(button('confirm-act'), act);
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'act'), { once: true });
+  });
+}
+
+export function setUpDialog(): void {
+  const dialog = byId('confirm', HTMLDialogElement);
+  button('confirm-safe').addEventListener('click', () => dialog.close(''));
+  button('confirm-act').addEventListener('click', () => dialog.close('act'));
+}

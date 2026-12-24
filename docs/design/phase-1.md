@@ -15,6 +15,7 @@ What the screens show and say is in [phase-1-interface.md](phase-1-interface.md)
 - The map is centred on the marked rectangle, not on the edge of the light.
 - An unfinished table fit survives a sleeping phone but not a server restart.
 - The table display runs on a Raspberry Pi 4 at 1080p. It may be too slow for YouTube, so the load test can run with or without the video. If only the run without it passes, phase 3 plays YouTube on the DM's computer.
+- Nothing in the app depends on the Raspberry Pi: any computer with a current Chromium-based browser can show the table page. Only `pi/setup-kiosk.sh` is specific to Raspberry Pi OS.
 - HTTPS needs two flags, `--cert` and `--key`.
 
 ## Stack
