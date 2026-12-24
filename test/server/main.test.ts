@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, readFile, symlink } from 'node:fs/promises';
+import { cp, symlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { banner, readFlags } from '../../src/server/main.ts';
+import { firstCampaign } from './campaign-rig.ts';
 import { cookieOf, fakePages, openDm, post, tempDir, until } from './helpers.ts';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
@@ -19,7 +20,13 @@ async function copyApp(t: TestContext, withPages = true): Promise<string> {
   await cp(join(REPO, 'src'), join(root, 'src'), { recursive: true });
   await cp(join(REPO, 'package.json'), join(root, 'package.json'));
   await symlink(join(REPO, 'node_modules'), join(root, 'node_modules'), 'junction');
-  if (withPages) await fakePages(root);
+  if (withPages) {
+    await fakePages(root);
+    // The fake starter map is no picture, so the first start is made here.
+    const db = await firstCampaign(join(root, 'data'), { col: 1, row: 1 });
+    await db.backup('made-by-you');
+    db.close();
+  }
   return root;
 }
 
@@ -77,12 +84,13 @@ test('flags', () => {
   for (const args of [['--port', '0'], ['--port', '65536'], ['--port', 'x'], ['--port', '1e3'], ['--port', '']]) {
     assert.throws(() => readFlags(args), /The port must be a number/, args.join(' '));
   }
-  for (const args of [['--cert', 'c'], ['--key', 'k'], ['--nope'], ['extra'], ['--port']]) {
+  assert.deepEqual(readFlags(['--restore', 'latest']), { show: 'restore', which: 'latest' });
+  for (const args of [['--restore'], ['--cert', 'c'], ['--key', 'k'], ['--nope'], ['extra'], ['--port']]) {
     assert.throws(() => readFlags(args), Error, args.join(' '));
   }
 });
 
-test('start, busy port, Ctrl+C with a save still waiting', { skip: process.platform === 'win32' }, async (t) => {
+test('start, busy port, Ctrl+C, and going back to a backup', { skip: process.platform === 'win32' }, async (t) => {
   const root = await copyApp(t);
   const port = await freePort();
   const app = run(t, root, '--port', String(port));
@@ -98,13 +106,29 @@ test('start, busy port, Ctrl+C with a save still waiting', { skip: process.platf
   const cookie = cookieOf(await post(port, '/api/join', { code: `${code[1]}${code[2]}`, remember: true }));
   const dm = await openDm(port, cookie);
   await until(() => app.out().includes('\nDM screen connected.\n'), 'the event line');
-  await dm.send({ name: 'token.move', tokenId: 'token-1', to: { col: 2, row: 3 }, input: 'keys' });
+  const { id: mapId, tokens } = dm.dm.open;
+  const moved = { name: 'token.move', mapId, tokenId: tokens[0]?.id, to: { col: 2, row: 3 }, input: 'keys' };
+  assert.deepEqual(await dm.send(moved), { ok: true });
+
+  const tooEarly = run(t, root, '--restore', 'latest');
+  assert.equal(await tooEarly.exit, 1);
+  assert.equal(tooEarly.err(), 'The app is running. Stop it first, then try again. Nothing was changed.\n');
   app.child.kill('SIGINT');
   app.child.kill('SIGINT');
   assert.equal(await app.exit, 0);
   assert.equal(app.err(), '');
-  const saved = JSON.parse(await readFile(join(root, 'data', 'state.json'), 'utf8'));
-  assert.deepEqual(saved.tokens, [{ id: 'token-1', col: 2, row: 3 }]);
+
+  const colOf = async (): Promise<unknown> => {
+    const db = await firstCampaign(join(root, 'data'));
+    const col = db.sql.prepare('SELECT col FROM placement').get()?.col;
+    db.close();
+    return col;
+  };
+  assert.equal(await colOf(), 2);
+  const restore = run(t, root, '--restore', 'latest');
+  assert.equal(await restore.exit, 0, restore.err());
+  assert.equal(restore.out(), 'Backup restored. Start the app with: npm start\n');
+  assert.equal(await colOf(), 1);
 });
 
 test('start errors go to stderr with a non-zero exit', async (t) => {
