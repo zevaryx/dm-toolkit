@@ -2,13 +2,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import type { BrowserContextOptions, CDPSession, Page } from 'playwright';
+import type { BrowserContextOptions, CDPSession, Locator, Page } from 'playwright';
 import { WebSocket } from 'ws';
 import type { Command, CommandName, Point, ServerMessage, TableView } from '../../src/shared/protocol.ts';
 import { countSquares, decodeSet, emptySet, encodeSet, putSquare } from '../../src/shared/squares.ts';
 import { addToken, wire } from './helpers.ts';
 import type { Wire } from './helpers.ts';
-import { joinAsDm, openPage, sleep, startBrowser, startServer, until } from './real-helpers.ts';
+import { joinAsDm, openPage, sleep, startBrowser, startDmClient, startServer, until } from './real-helpers.ts';
 import type { Server } from './real-helpers.ts';
 
 const LAPTOP = { viewport: { width: 1440, height: 900 } };
@@ -511,7 +511,7 @@ test('numbers and conditions are marked on the tokens', async (t) => {
   assert.ok(await onMap('Ogre').locator('.number').isHidden());
   const ring = onMap('Goblin 1').locator('.ring-light');
   assert.ok(await ring.isHidden());
-  await net.inject({ name: 'token.conditions', tokenId: one, conditions: ['prone'] });
+  await net.inject({ name: 'token.condition', tokenId: one, condition: 'prone', on: true });
   await ring.waitFor();
   assert.notEqual(await ring.evaluate((r) => getComputedStyle(r).strokeDasharray), 'none');
   assert.ok(await onMap('Goblin 12').locator('.ring-light').isHidden());
@@ -599,4 +599,310 @@ test('the action bar has one height, and controls are large enough', async (t) =
     assert.deepEqual(small, []);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   }
+});
+
+// ---- What a second press, a lost press or another device must not do
+
+const hasMapFocus = (page: Page): Promise<boolean> =>
+  page.getByRole('application', { name: 'Map' }).evaluate((m) => m === document.activeElement);
+/** Presses Enter on the button and holds it down until well after `answered`. */
+async function holdEnter(page: Page, on: Locator, answered: () => Promise<unknown>): Promise<void> {
+  await on.focus();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await answered();
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.down('Enter');
+    await sleep(30);
+  }
+  await page.keyboard.up('Enter');
+}
+const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+async function followThisScreen(page: Page): Promise<void> {
+  await chooseTool(page, 'Table');
+  await button(page, 'Follow this screen').click();
+  await until(async () => await button(page, 'Follow this screen').getAttribute('aria-pressed') === 'true', 'follow');
+  await chooseTool(page, 'Move');
+}
+/** Presses buttons in one go, faster than any timer in the page. */
+const pressAtOnce = (page: Page, ...selectors: string[]): Promise<void> => page.evaluate((all) => {
+  for (const s of all) document.querySelector<HTMLElement>(s)?.click();
+}, selectors);
+const PAN_LEFT = '#move-pad [aria-label="Left"]';
+
+test('a held or second Enter on Hide, Undo or Hide from players reveals nothing', async (t) => {
+  const { net, page, table } = await setUp(t);
+  await chooseTool(page, 'Areas');
+  await drag(page, await square(page, 2, 2), await square(page, 7, 5));
+  await holdEnter(page, button(page, 'Hide'), () => says(page, '24 squares hidden.'));
+  assert.ok(await hasMapFocus(page));
+  await page.keyboard.press('Enter');
+  await sleep(200);
+  assert.equal(revealedCount(table), 856);
+
+  await hide(net, [20, 10], [20, 10]);
+  const one = await square(page, 20, 10);
+  await page.mouse.click(one.x, one.y);
+  await holdEnter(page, button(page, 'Reveal'), () => says(page, '1 square revealed.'));
+  await button(page, 'Undo reveal').waitFor();
+  assert.ok(await hasMapFocus(page));
+  await until(() => revealedCount(table) === 856, 'the reveal');
+  await holdEnter(page, button(page, 'Undo reveal'), () => says(page, 'Reveal undone.'));
+  await button(page, 'Undo hide').waitFor();
+  await page.keyboard.press('Enter');
+  await sleep(200);
+  assert.ok(await hasMapFocus(page));
+  assert.equal(revealedCount(table), 855, 'the hides before it stay');
+  assert.equal(sent(net, 'areas.undo').length, 1);
+
+  await chooseTool(page, 'Move');
+  await addToken(net, { name: 'Goblin', kind: 'monster', at: { col: 12, row: 12 } });
+  await page.getByRole('button', { name: /^Goblin, monster, / }).click();
+  await holdEnter(page, button(page, 'Hide from players'), () => says(page, 'Goblin is now hidden from players.'));
+  await page.keyboard.press('Enter');
+  await sleep(200);
+  assert.ok(await hasMapFocus(page));
+  assert.equal(sent(net, 'token.shown').length, 1);
+  assert.equal(table.view().tokens.length, 0);
+});
+
+test('follow: pans in the grid steps never move the table', async (t) => {
+  const { net, page } = await setUp(t);
+  await followThisScreen(page);
+  await press(page, 'Zoom in');
+  // A pan is still waiting to be sent when the steps open.
+  await pressAtOnce(page, PAN_LEFT, '#tab-maps', '[aria-label="More: Sample map"]', '[aria-label="Grid: Sample map"]');
+  await page.locator('#grid-steps').getByText('40 x 22 squares').waitFor();
+  await sleep(200);
+  const before = await picture(page);
+  await press(page, 'Zoom in');
+  await drag(page, { x: 500, y: 400 }, { x: 420, y: 380 });
+  assert.notEqual((await picture(page)).x, before.x);
+  await sleep(500);
+  assert.equal(sent(net, 'table.move').length, 0);
+});
+
+test('follow: the table goes where the pan ended, and waits for a new press', async (t) => {
+  const { net, page } = await setUp(t);
+  await followThisScreen(page);
+  await press(page, 'Zoom in');
+  await pressAtOnce(page, PAN_LEFT, PAN_LEFT, '#zoom-whole');
+  await until(() => sent(net, 'table.move').length === 1, 'the pan');
+  const [first] = sent(net, 'table.move');
+  assert.ok(first && first.follow && first.centre.x < 18, `not the middle of the map: ${first?.centre.x}`);
+
+  await press(page, 'Zoom in');
+  await page.mouse.move(500, 400);
+  await pressAtOnce(page, PAN_LEFT);
+  await page.mouse.down();
+  await sleep(700);
+  assert.equal(sent(net, 'table.move').length, 1, 'not while the button is down');
+  await page.mouse.up();
+  await until(() => sent(net, 'table.move').length === 2, 'the pan after the press');
+});
+
+test('follow: a pan that turns into a pinch still counts', async (t) => {
+  const { net, page } = await setUp(t, PHONE);
+  await followThisScreen(page);
+  for (let i = 0; i < 3; i++) await press(page, 'Zoom in');
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...at: [number, number][]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })) });
+  await touch('touchStart', [200, 300]);
+  await touch('touchMove', [150, 300]);
+  await touch('touchMove', [100, 300]);
+  await touch('touchStart', [100, 300], [200, 300]);
+  await touch('touchMove', [98, 300], [202, 300]);
+  await touch('touchEnd');
+  await until(() => sent(net, 'table.move').length === 1, 'the table to follow');
+});
+
+test('follow: a pan that cannot move the table says so in the Move tool too', async (t) => {
+  const { net, page } = await setUp(t);
+  await followThisScreen(page);
+  await press(page, 'Zoom in');
+  net.failNext('table.move', 'busy');
+  await drag(page, { x: 500, y: 400 }, { x: 420, y: 380 });
+  await page.locator('#notice-map').getByText('The app is busy. Try again in a moment.').waitFor();
+});
+
+test('follow: another device takes over, and taking it back works', async (t) => {
+  const { server, net, page, table } = await setUp(t);
+  const other = await startDmClient(t, server.url);
+  await followThisScreen(page);
+  await press(page, 'Zoom in');
+  await other.must({ name: 'table.follow', on: true, centre: null });
+  await chooseTool(page, 'Table');
+  await says(page, 'The table follows another device.');
+  assert.equal(await button(page, 'Follow this screen').getAttribute('aria-pressed'), 'false');
+  await chooseTool(page, 'Move');
+  await drag(page, { x: 500, y: 400 }, { x: 420, y: 380 });
+  await sleep(500);
+  assert.equal(sent(net, 'table.move').length, 0);
+  assert.deepEqual(table.view().map.centre, { x: 20, y: 11 });
+  await followThisScreen(page);
+  await other.waitFor((v) => v.tableView.following === 'other', 'the page following again');
+  await until(() => table.view().map.centre.x > 20, 'the table here');
+});
+
+test('follow: after a reconnect nothing moves until the next pan', async (t) => {
+  const { net, page, table } = await setUp(t);
+  await followThisScreen(page);
+  await press(page, 'Zoom in');
+  net.down();
+  await page.getByText('Not connected. Trying again.').waitFor();
+  await drag(page, { x: 500, y: 400 }, { x: 420, y: 380 });
+  net.up();
+  await page.locator('#status-text').getByText('Connected', { exact: true }).waitFor();
+  await until(() => net.view()?.tableView.following === 'me', 'follow to be kept');
+  await sleep(600);
+  assert.equal(sent(net, 'table.move').length, 0);
+  assert.deepEqual(table.view().map.centre, { x: 20, y: 11 });
+  await drag(page, { x: 500, y: 400 }, { x: 440, y: 400 });
+  await until(() => table.view().map.centre.x > 20, 'the next pan');
+});
+
+test('the shown measurement goes when its DM disconnects', async (t) => {
+  const { server, page, table } = await setUp(t);
+  const other = await startDmClient(t, server.url);
+  await chooseTool(page, 'Measure');
+  await drag(page, await square(page, 2, 3), await square(page, 9, 5));
+  await page.getByLabel('Show at the table').check();
+  await until(() => table.view().measure !== null, 'the line at the table');
+  await other.waitFor((v) => v.measure !== null, 'the line on the other device');
+  await page.close();
+  await until(() => table.view().measure === null, 'the line to go');
+  await other.waitFor((v) => v.measure === null, 'the line to go on the other device');
+});
+
+test('a token dropped after the connection is lost goes back and says why', async (t) => {
+  const { net, page } = await setUp(t);
+  await addToken(net, { name: 'Kira', at: { col: 10, row: 10 } });
+  const kira = page.getByRole('button', { name: /^Kira, player, / });
+  await kira.waitFor();
+  const before = await kira.boundingBox();
+  const [from, to] = [await square(page, 10, 10), await square(page, 15, 10)];
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 4 });
+  net.down();
+  await page.getByText('Not connected. Trying again.').waitFor();
+  await page.mouse.up();
+  await says(page, 'Move not sent. Try again.');
+  await sleep(300);
+  // The notice has made the map smaller, so its place is compared with the map.
+  const [now, at] = [await kira.boundingBox(), await square(page, 10, 10)];
+  assert.ok(before && now && Math.abs(now.x + now.width / 2 - at.x) < 2 && Math.abs(now.y + now.height / 2 - at.y) < 2);
+});
+
+test('a press whose end was missed does not break the next one', async (t) => {
+  const { net, page } = await setUp(t);
+  await addToken(net, { name: 'Kira', at: { col: 10, row: 10 } });
+  const kira = page.getByRole('button', { name: /^Kira, player, / });
+  await kira.waitFor();
+  const place = () => net.view()?.open.tokens[0]?.col;
+  const [from, to] = [await square(page, 10, 10), await square(page, 15, 10)];
+  const hold = async (): Promise<void> => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+  };
+
+  // The capture is taken away: as good as a cancel.
+  await hold();
+  await page.locator('#viewport').evaluate((v) => v.releasePointerCapture(1));
+  await page.mouse.move(to.x + 5, to.y);
+  await until(async () => Math.abs((await kira.boundingBox())!.x + (await kira.boundingBox())!.width / 2 - from.x) < 2, 'Kira to go back');
+  await page.mouse.up();
+  assert.equal(sent(net, 'token.move').length, 0);
+
+  // Not even that is heard.
+  await page.evaluate(() => {
+    const deaf = (e: Event): void => e.stopImmediatePropagation();
+    for (const type of ['pointerup', 'lostpointercapture']) window.addEventListener(type, deaf, { capture: true, once: true });
+  });
+  await hold();
+  await page.mouse.up();
+  await hold();
+  await page.mouse.up();
+  await until(() => place() === 15, 'the second drag');
+  assert.equal(sent(net, 'token.move').length, 1);
+});
+
+for (const [size, options] of Object.entries(SIZES)) {
+  test(`grid marks, ${size}: a release that was missed does not leave a mark stuck`, async (t) => {
+    const { page } = await setUp(t, options);
+    await page.locator('#tabs').getByRole('button', { name: 'Maps' }).click();
+    await press(page, 'More: Sample map');
+    await press(page, 'Grid: Sample map');
+    await press(page, 'Back');
+    await press(page, 'Yes, match them');
+    await sleep(300);
+    const mark = page.locator('#overlay').getByRole('button', { name: 'Top left mark' });
+    const handle = async (): Promise<Point> => {
+      const b = await mark.boundingBox() ?? assert.fail('No mark');
+      return { x: b.x + b.width / 2, y: b.y + b.height - 25 };
+    };
+    const pull = async (dx: number): Promise<void> => {
+      const from = await handle();
+      await drag(page, from, { x: from.x + dx, y: from.y });
+    };
+    // A mouse keeps its number, so there the lost capture has to end the drag. The next finger has another one.
+    await page.evaluate((missed) => {
+      const deaf = (e: Event): void => e.stopImmediatePropagation();
+      for (const type of missed) window.addEventListener(type, deaf, { capture: true, once: true });
+    }, size === 'phone' ? ['pointerup', 'lostpointercapture'] : ['pointerup']);
+    await pull(-30);
+    const before = (await handle()).x;
+    if (size === 'laptop') {
+      // Still over the mark, which hears the mouse there.
+      const { x, y } = await handle();
+      await page.mouse.move(x + 6, y);
+      await page.mouse.move(x + 12, y);
+      assert.ok(Math.abs((await handle()).x - before) < 1, 'no button is down');
+    }
+    await pull(30);
+    assert.ok((await handle()).x - before > 20, 'the second drag');
+  });
+}
+
+test('a drag cut short by another map leaves that map whole', async (t) => {
+  const { net, page } = await setUp(t);
+  await net.inject({ name: 'map.starter', starterId: 'cave' });
+  await net.inject({ name: 'map.starter', starterId: 'temple' });
+  await page.locator('#tabs').getByRole('button', { name: 'Maps' }).click();
+  await press(page, 'Open: Cave');
+  await page.getByText('You are looking at "Cave".').waitFor();
+  await page.locator('#viewport[data-picture="ready"]').waitFor();
+  for (let i = 0; i < 4; i++) await press(page, 'Zoom in');
+  await page.mouse.move(500, 400);
+  await page.mouse.down();
+  await page.mouse.move(420, 380, { steps: 3 });
+  await page.getByRole('button', { name: 'Open: Ruined temple' }).dispatchEvent('click');
+  await page.getByText('You are looking at "Ruined temple".').waitFor();
+  await page.locator('#viewport[data-picture="ready"]').waitFor();
+  await page.mouse.up();
+  const [map, view] = [await picture(page), await page.locator('#viewport').boundingBox()];
+  assert.ok(view && map.width <= view.width + 1 && map.height <= view.height + 1, `${map.width} x ${map.height}`);
+});
+
+test('a refused measurement is read out, and so are the same words twice', async (t) => {
+  const { net, page } = await setUp(t);
+  await chooseTool(page, 'Measure');
+  await drag(page, await square(page, 2, 3), await square(page, 9, 5));
+  net.failNext('measure.show', 'busy');
+  await page.getByLabel('Show at the table').click();
+  await until(async () => (await page.locator('#live').textContent()) === 'Not sent. Try again.', 'the refusal');
+
+  await page.evaluate(() => {
+    const live = document.querySelector('#live');
+    if (!live) return;
+    live.setAttribute('data-count', '0');
+    new MutationObserver(() => live.setAttribute('data-count', String(Number(live.getAttribute('data-count')) + 1)))
+      .observe(live, { childList: true, characterData: true, subtree: true });
+  });
+  const map = page.getByRole('application', { name: 'Map' });
+  await map.focus();
+  for (let i = 0; i < ROWS + 3; i++) await map.press('ArrowUp');
+  assert.equal(await page.locator('#live').getAttribute('data-count'), String(ROWS + 3));
 });

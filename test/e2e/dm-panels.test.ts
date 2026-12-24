@@ -7,10 +7,11 @@ import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Locator, Page } from 'playwright';
 import sharp from 'sharp';
-import type { DmView } from '../../src/shared/protocol.ts';
+import { numberGrid } from '../../src/shared/grid.ts';
+import type { Command, DmView } from '../../src/shared/protocol.ts';
 import { wire } from './helpers.ts';
 import type { Wire } from './helpers.ts';
-import { CODE, openPage, startBrowser, startServer, until } from './real-helpers.ts';
+import { CODE, openPage, startBrowser, startDmClient, startServer, until } from './real-helpers.ts';
 import type { Server } from './real-helpers.ts';
 
 const LAPTOP = { viewport: { width: 1440, height: 900 } };
@@ -287,7 +288,7 @@ test('a refused change is taken back, and typed text outlives a disconnect', asy
   await addToken(d, 'Player', 'Tom');
   await press(tokens, /^Tom/);
   const prone = tokens.getByRole('checkbox', { name: 'Prone' });
-  d.wire.failNext('token.conditions', 'save-failed');
+  d.wire.failNext('token.condition', 'save-failed');
   await prone.click();
   await tokens.getByText('Changes cannot be saved.', { exact: false }).waitFor();
   assert.equal(await prone.isChecked(), false);
@@ -569,4 +570,125 @@ test('a locked table view turns off what would change it, and says why', async (
   await press(d.maps, 'More: Sample map');
   assert.equal(await d.maps.getByRole('button', { name: 'Grid: Sample map' }).isDisabled(), true);
   assert.equal(await d.maps.getByRole('button', { name: 'Open: Cave' }).isEnabled(), true);
+});
+
+for (const [size, options] of SIZES) {
+  test(`${size}: no field is under the Add button when it gets the focus`, async (t) => {
+    const { page, tokens } = await dm(t, options);
+    await tab(page, 'Tokens');
+    await press(tokens, 'Add token');
+    await tokens.getByRole('radio', { name: 'Monster', exact: true }).check();
+    await press(tokens, 'Add');
+    await tokens.getByText('Enter a name.').first().waitFor();
+    await tokens.getByRole('radio', { name: 'Monster', exact: true }).focus();
+    const covered: string[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      await page.keyboard.press('Tab');
+      const found = await tokens.evaluate((host) => {
+        const at = document.activeElement;
+        const footer = host.querySelector('.pn-footer');
+        if (!at || !footer || !host.contains(at) || footer.contains(at)) return null;
+        const over = at.getBoundingClientRect().bottom - footer.getBoundingClientRect().top;
+        return over > 0 ? `${at.getAttribute('aria-label') ?? at.id}: ${over}` : '';
+      });
+      if (found === null) break;
+      if (found) covered.push(found);
+    }
+    assert.deepEqual(covered, []);
+  });
+}
+
+test('names are limited in characters, and what was put in last is cut', async (t) => {
+  const { page, tokens } = await dm(t, LAPTOP);
+  await tab(page, 'Tokens');
+  await press(tokens, 'Add token');
+  const name = field(tokens, 'Name');
+  await name.fill('🐉'.repeat(14));
+  assert.equal(await name.inputValue(), '🐉'.repeat(12));
+  await name.fill('Kira of Oaks');
+  await name.press('Home');
+  await page.keyboard.insertText('🐉');
+  assert.equal(await name.inputValue(), 'Kira of Oaks');
+  await page.keyboard.press('Delete');
+  await page.keyboard.insertText('🐉🐉');
+  assert.equal(await name.inputValue(), '🐉ira of Oaks');
+});
+
+test('players who do not fit the map are named', async (t) => {
+  const d = await dm(t, LAPTOP);
+  const { tokens, page } = d;
+  const must = async (cmd: Command): Promise<string> => {
+    const result = await d.wire.inject(cmd);
+    return result.ok ? result.id ?? '' : assert.fail(`${cmd.name}: ${result.error}`);
+  };
+  const mapId = d.view().open.id;
+  for (const [text, size] of [['Tom', 'medium'], ['Kira', 'gargantuan']] as const) {
+    await must({ name: 'token.add', mapId, kind: 'player', art: 'fighter', text, label: '', size, count: 1, near: { col: 5, row: 5 } });
+  }
+  const small = await must({ name: 'map.starter', starterId: 'cave' });
+  await until(() => d.view().maps.some((m) => m.id === small), 'the cave');
+  const cave = d.view().maps.find((m) => m.id === small) ?? assert.fail();
+  const grid = numberGrid({ w: cave.widthPx, h: cave.heightPx }, 3) ?? assert.fail('No grid');
+  await must({ name: 'map.grid', mapId: small, grid, drawLines: true });
+  await tab(page, 'Maps');
+  await press(d.maps, 'Open: Cave');
+  await until(() => d.view().open.id === small, 'the cave to open');
+  await tab(page, 'Tokens');
+  await tokens.getByText('Not on this map: Tom, Kira.').waitFor();
+  await press(tokens, 'Place players here');
+  await tokens.getByText('Placed on this map: Tom. Too big for this map: Kira.').waitFor();
+  await press(tokens, 'Place players here');
+  await tokens.getByText('Too big for this map: Kira.', { exact: true }).waitFor();
+});
+
+test('a count of squares that was pressed past its limit comes back at once', async (t) => {
+  const { page, maps, steps } = await dm(t, LAPTOP);
+  await tab(page, 'Maps');
+  await press(maps, 'More: Sample map');
+  await press(maps, 'Grid: Sample map');
+  await press(steps, 'Back');
+  await press(steps, 'Yes, match them');
+  await press(steps, 'Next');
+  const down = steps.locator('.pn-count-value').last();
+  await down.waitFor();
+  const count = Number.parseInt(await down.innerText(), 10);
+  for (let i = 0; i < count + 3; i += 1) await press(steps, 'One fewer down');
+  assert.equal(await down.innerText(), '1 down');
+  await press(steps, 'One more down');
+  assert.equal(await down.innerText(), '2 down');
+});
+
+test('saving asks first when another device has changed the grid meanwhile', async (t) => {
+  const d = await dm(t, LAPTOP);
+  const { page, maps, steps, dialog } = d;
+  const other = await startDmClient(t, d.server.url);
+  await tab(page, 'Maps');
+  await press(maps, 'More: Sample map');
+  await press(maps, 'Grid: Sample map');
+  await steps.getByText('40 x 22 squares').waitFor();
+  const [map] = other.view().maps;
+  const grid = numberGrid({ w: map?.widthPx ?? 0, h: map?.heightPx ?? 0 }, 20) ?? assert.fail('No grid');
+  await other.must({ name: 'map.grid', mapId: map?.id ?? '', grid, drawLines: true });
+  await other.areas('reveal');
+  await until(() => (d.view().maps[0]?.revealedCount ?? 0) > 0 && d.view().open.play?.grid.cols === 20, 'the other grid');
+  await press(steps, 'Save');
+  await dialog.getByText('Change the grid? The whole map will be hidden again.').waitFor();
+  await press(dialog, 'Keep');
+  assert.equal(d.view().open.play?.grid.cols, 20);
+});
+
+test('a held Enter on Shown to players hides a token once', async (t) => {
+  const d = await dm(t, LAPTOP);
+  await addToken(d, 'Player', 'Kira');
+  await press(d.tokens, /^Kira/);
+  await d.tokens.getByRole('button', { name: 'Shown to players' }).focus();
+  await d.page.keyboard.down('Enter');
+  await until(() => d.view().open.tokens[0]?.shown === false, 'the token to be hidden');
+  for (let i = 0; i < 4; i += 1) {
+    await d.page.keyboard.down('Enter');
+    await d.page.waitForTimeout(50);
+  }
+  await d.page.keyboard.up('Enter');
+  assert.equal(d.wire.commands.filter((c) => c.name === 'token.shown').length, 1);
+  assert.equal(d.view().open.tokens[0]?.shown, false);
 });

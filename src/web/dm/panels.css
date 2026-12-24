@@ -236,6 +236,7 @@
   display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px;
 }
 :is(#tokens, #maps, #grid-steps, #campaign, #backups) .pn-steps-body:has(> :not([hidden], :empty)) { display: flex; flex-direction: column; gap: 14px; }
+:is(#tokens, #maps, #grid-steps, #campaign, #backups) :is(.pn-steps-head .pn-detail, .pn-note) { min-width: 0; overflow-wrap: anywhere; }
 :is(#tokens, #maps, #grid-steps, #campaign, #backups) .pn-ask { font-weight: 600; line-height: 1.4; }
 :is(#tokens, #maps, #grid-steps, #campaign, #backups) .pn-start { display: flex; flex-direction: column; gap: 10px; }
 :is(#tokens, #maps, #grid-steps, #campaign, #backups) .pn-match { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; }
@@ -287,6 +288,9 @@
   background: var(--surface); border-top: 1px solid var(--line);
 }
 #tokens .pn-footer .pn-error { margin: 0 0 8px; }
+/* A field that gets the focus must not end up under it. */
+#tokens { scroll-padding-bottom: 84px; }
+#tokens:has(.pn-footer .pn-error:not(:empty)) { scroll-padding-bottom: 136px; }
 #maps section .pn-card { gap: 14px; }
 #maps section .pn-card .pn-primary { margin-left: auto; }
 #maps .pn-progress .pn-button { flex: 1; }
@@ -310,7 +314,7 @@
   position: fixed; z-index: 20; top: 64px; left: 12px; right: 12px; margin: 0 auto; width: fit-content; max-width: calc(100% - 24px);
   padding: 10px 14px; color: var(--text); background: var(--raised); font-size: .9375rem;
   border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--r2);
-  box-shadow: 0 4px 16px rgb(0 0 0 / .5); pointer-events: none;
+  box-shadow: 0 4px 16px rgb(0 0 0 / .5); pointer-events: none; overflow-wrap: anywhere;
 }
 
 @media (max-width: 899px) {

@@ -43,9 +43,10 @@ Extends [phase-1-interface.md](phase-1-interface.md); anything not changed here 
 - Drag, tap, keyboard and pad work as in phase 1, for any token. Tapping a second token selects that one instead.
 - **Nothing selected:** the pad is labelled `Pan map`. Text: `Tap a token to select it.`
 - **Token selected:** the pad is labelled `Move Goblin boss`. Beside it: `Goblin boss. Tap a square.`, then **Show to players** or **Hide from players**, and **Edit** (opens it in Tokens).
-- After either button: `Goblin boss is now shown to players.` / `Goblin boss is now hidden from players.` The other button undoes it.
+- After either button: `Goblin boss is now shown to players.` / `Goblin boss is now hidden from players.` The other button undoes it. The focus goes to the map, so a second or held Enter does not undo it by accident.
 - If it stands in a hidden area, **Show to players** adds `Players will see it when the area is revealed.`
 - Hidden tokens have a crossed-out eye, a dashed outline and a faded picture. Shown tokens in a hidden area have the crossed-out eye only.
+- If another device changes the grid while a token is held, the token goes back. A token dropped after the connection is lost goes back too: `Move not sent. Try again.`
 - A token larger than one square stays wholly on the map. Its position is its top left square.
 
 ## Areas tool (hidden areas)
@@ -61,6 +62,7 @@ Action bar: a text line, then **Reveal**, **Hide**, **Select all** (**Clear** on
 - Whole map: `Reveal the whole map to players?` **Not yet** (default) / **Reveal**.
 - Sending: `Revealing…` or `Hiding…`. Failed: `Not sent. Try again.` and the selection stays.
 - Done: `24 squares revealed.` or `24 squares hidden.` The selection clears and the tool stays on for the next room.
+- After **Reveal**, **Hide** or **Undo** the focus goes to the map, never to a button that can reveal. A held Enter counts once.
 
 **Undoing a mistake.** The Undo button names what it does: **Undo reveal** or **Undo hide**. It puts back exactly those squares, one press per change, for the last 20 changes on this map since the app started. If another device made a newer change, the press does nothing and says `Something else changed first. Check the button and try again.` Undo covers areas only. It cannot make players forget what they saw.
 
@@ -89,6 +91,8 @@ Action bar: the pad, labelled `Move table view`; scale **-**, `1 square = 1 inch
 - The table's scale never follows the DM's zoom.
 - One device at a time. Another device shows `The table follows another device.` Turning it on there takes over.
 - Opening another map does not change the table. Following waits until the table's map is open again, and then until the next pan.
+- If a pan cannot move the table, the reason shows whichever tool is on.
+- Panning during the grid steps never moves the table.
 - A short connection loss keeps it on, and nothing moves until the next pan. Reloading the page or restarting the app turns it off.
 - Moving the frame or pressing **Bring table here** works while following. The next pan centres the table again.
 
@@ -104,7 +108,7 @@ Action bar: the pad, labelled `Move table view`; scale **-**, `1 square = 1 inch
 Top: toggle **Players can move their tokens** (on). Then **Add token**, **Players**, **Monsters**.
 - A row shows picture, name, size, conditions, and `Hidden from players` or `In a hidden area` when true. Pressing it opens the token.
 - Empty: `No tokens on this map. Add a player or a monster.`
-- Players missing from this map: `Not on this map: Kira, Tom.` **Place players here** puts them near the middle of this screen. It does not change other maps.
+- Players missing from this map: `Not on this map: Kira, Tom.` **Place players here** puts everyone who fits near the middle of this screen. It does not change other maps. Then `Placed on this map: Tom.`, and for players whose size does not fit `Too big for this map: Kira.`
 
 **Add token**
 - **Player** or **Monster**; **Picture** (starter set, each with a text name); names as below; **Size** (Medium); **How many** (monsters only, 1 to 20, numbers the names and any label, which then can have at most 9 characters); **Add**, **Cancel**.
@@ -114,6 +118,7 @@ Top: toggle **Players can move their tokens** (on). Then **Add token**, **Player
 - **Player:** one field, **Name**, up to 12 characters. Hint: `Players see this name.`
 - **Monster:** **Private name**, up to 40 characters: `Only you see this.` **Label players see**, up to 12 characters, optional: `Leave empty to show no label. Numbers tell players how many there are.` The label starts empty and is never filled from the private name or picture.
 - Error: `Enter a name.`
+- Lengths count Unicode code points, here and in map names, so a letter in any script and a simple emoji are one each.
 
 **Token details**
 - **Conditions:** 15 checkboxes, applied at once: Blinded, Charmed, Deafened, Exhaustion, Frightened, Grappled, Incapacitated, Invisible, Paralyzed, Petrified, Poisoned, Prone, Restrained, Stunned, Unconscious. Hint: `Players see these when they can see the token.`
@@ -152,7 +157,7 @@ These use the map area. The steps replace the panel on a laptop and the action b
 
 **Check.** The whole map with grid lines. `Do the lines match everywhere? Zoom in to check the corners and the middle.` Checkbox **Draw grid lines at the table**: off after matching, on after entering a number. **Save** shows `Preparing the map…` until `Grid saved.`
 - Lines are never drawn over hidden areas.
-- Changing the grid of a map with revealed areas first asks `Change the grid? The whole map will be hidden again.` **Keep** (default) / **Change**. Tokens keep their place on the picture, moved to the nearest square.
+- Changing the grid of a map with revealed areas (compared with the grid it has now, which another device may have changed) first asks `Change the grid? The whole map will be hidden again.` **Keep** (default) / **Change**. Tokens keep their place on the picture, moved to the nearest square.
 - Failed: `Could not save. Your changes are still here. Try again.`
 
 ## Setup additions

@@ -37,6 +37,7 @@ export interface GridJob {
 }
 export interface GridSteps { start(job: GridJob): void }
 
+const keepCount = (n: number): number => Math.min(LIMITS.squares, Math.max(1, n));
 const sameGrid = (a: Grid, b: Grid): boolean => a.x0 === b.x0 && a.y0 === b.y0
   && a.cellW === b.cellW && a.cellH === b.cellH && a.cols === b.cols && a.rows === b.rows;
 
@@ -111,7 +112,8 @@ export function createGridSteps(host: HTMLElement, ctx: DmContext, onEnd: (text:
     const value = h('span', { class: 'pn-count-value' });
     const change = (by: number) => (): void => {
       if (saving) return;
-      extra = { ...extra, [side]: extra[side] + by };
+      // From the shown count, so that presses past a limit need no presses back.
+      extra = { ...extra, [side]: keepCount(counted()[side] + by) - countedByApp()[side] };
       update();
       announce(value.textContent ?? '');
     };
@@ -202,11 +204,11 @@ export function createGridSteps(host: HTMLElement, ctx: DmContext, onEnd: (text:
     }
   }
 
+  const countedByApp = (): { across: number; down: number } =>
+    (rough ? countBetween(marks[0], marks[1], rough) : { across: 1, down: 1 });
   function counted(): { across: number; down: number } {
-    if (!rough) return { across: 1, down: 1 };
-    const app = countBetween(marks[0], marks[1], rough);
-    const keep = (n: number): number => Math.min(LIMITS.squares, Math.max(1, n));
-    return { across: keep(app.across + extra.across), down: keep(app.down + extra.down) };
+    const app = countedByApp();
+    return { across: keepCount(app.across + extra.across), down: keepCount(app.down + extra.down) };
   }
 
   // ---- Steps
@@ -311,7 +313,10 @@ export function createGridSteps(host: HTMLElement, ctx: DmContext, onEnd: (text:
     const map = currentMap();
     if (!job || !grid || !map || !ctx.live()) return;
     const saved = job;
-    const changes = before === null || !sameGrid(before.grid, grid);
+    // Another device may have changed it since the steps opened.
+    const open = ctx.view()?.open;
+    const now = open?.id === job.mapId ? open.play : null;
+    const changes = !now || !sameGrid(now.grid, grid);
     if (changes && map.revealedCount > 0
       && !(await ask('Change the grid? The whole map will be hidden again.', 'Keep', 'Change'))) return;
     if (job !== saved) return;

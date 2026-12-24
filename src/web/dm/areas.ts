@@ -2,7 +2,7 @@
 import type { DmToken, OpenMap, Square } from '../../shared/protocol.ts';
 import { countSquares, emptySet, encodeSet, footprint, hasSquare, putSquare } from '../../shared/squares.ts';
 import type { SquareSet } from '../../shared/squares.ts';
-import { announce, ask, button, el, setText } from './dom.ts';
+import { announce, ask, button, el, focusMap, ignoreHeldEnter, setText } from './dom.ts';
 import { createCursor, filled, outline, pair, squaresGroup, svg } from './marks.ts';
 import { describe, isAtTable, NOT_AT_TABLE, NOT_SENT } from './tools.ts';
 import type { MapParts, Tool } from './tools.ts';
@@ -149,7 +149,8 @@ export function createAreas({ ctx, stage }: MapParts, isOn: () => boolean): Tool
     const count = countSquares(sent);
     if (action === 'reveal' && count === p.grid.cols * p.grid.rows
       && !await ask('Reveal the whole map to players?', 'Not yet', 'Reveal')) return;
-    const hadFocus = document.activeElement;
+    // Never on to Undo, where a second press would reveal what was just hidden.
+    focusMap();
     sending = action;
     render();
     const result = await ctx.send({ name: 'areas.set', gridId: p.gridId, action, squares: encodeSet(sent) });
@@ -162,11 +163,9 @@ export function createAreas({ ctx, stage }: MapParts, isOn: () => boolean): Tool
       say(NOT_SENT, true);
     }
     render();
-    // A button that was switched off meanwhile has lost the focus.
-    if (document.activeElement === document.body && hadFocus instanceof HTMLButtonElement) {
-      (hadFocus.disabled ? button('undo') : hadFocus).focus();
-    }
   }
+  ignoreHeldEnter(button('reveal'));
+  ignoreHeldEnter(button('undo'));
   button('reveal').addEventListener('click', () => void apply('reveal'));
   button('hide').addEventListener('click', () => void apply('hide'));
 
@@ -183,6 +182,7 @@ export function createAreas({ ctx, stage }: MapParts, isOn: () => boolean): Tool
     const view = ctx.view();
     const change = view?.open.lastAreaChange;
     if (!view?.open.play || !change || sending) return;
+    focusMap();
     sending = 'undo';
     render();
     const result = await ctx.send({ name: 'areas.undo', gridId: view.open.play.gridId, changeId: change.id });
@@ -190,7 +190,6 @@ export function createAreas({ ctx, stage }: MapParts, isOn: () => boolean): Tool
     if (result.ok) say(change.action === 'reveal' ? 'Reveal undone.' : 'Hide undone.');
     else say(result.error === 'stale' ? CHANGED : NOT_SENT, true);
     render();
-    if (document.activeElement === document.body) button(button('undo').disabled ? 'select-all' : 'undo').focus();
   });
 
   return {

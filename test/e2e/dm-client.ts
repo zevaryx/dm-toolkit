@@ -154,7 +154,7 @@ export async function joinAsClient(url: string, code: string): Promise<DmClient>
       const added = client.view().open.tokens.filter((token) => !known.has(token.id));
       assert.equal(added.length, count);
       for (const { id: tokenId } of added) {
-        if (conditions.length > 0) await client.must({ name: 'token.conditions', tokenId, conditions });
+        for (const condition of conditions) await client.must({ name: 'token.condition', tokenId, condition, on: true });
         await client.must({ name: 'token.shown', tokenId, shown });
       }
       return first;

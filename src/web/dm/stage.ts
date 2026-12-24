@@ -50,7 +50,9 @@ export interface MapStage extends Stage {
   pan(dx: number, dy: number): void;
   zoom(direction: 'in' | 'out' | 'whole'): void;
   onPress(choose: (at: Point) => Gesture): void;
-  /** After a pan by the user. `mayGoOn`: with a key or button, so another may follow at once. */
+  /** A finger or the mouse button is down on the map. */
+  isPressed(): boolean;
+  /** After a pan by the user, except in the grid steps. `mayGoOn`: with a key or button, so another may follow at once. */
   onPanEnd(run: (mayGoOn: boolean) => void): void;
   onReady(run: () => void): void;
   /** While true, zoom works around the middle of the screen. */
@@ -92,6 +94,7 @@ export function createStage(): MapStage {
   let isWhole = true;
   let open: OpenMap | null = null;
   let revealed: SquareSet | null = null;
+  let gridId: string | null = null;
   let maskKey = '';
   let url = '';
   let isReady = false;
@@ -256,6 +259,9 @@ export function createStage(): MapStage {
     image.style.height = `${map.heightPx}px`;
     isWhole = true;
     camera = wholeMap(size, picture);
+    // What a cancelled pan goes back to must be on this map.
+    if (active?.kind === 'press') active.camera = camera;
+    else if (active) active = { kind: 'spent' };
     url = map.pictureUrl;
     load();
   }
@@ -275,6 +281,7 @@ export function createStage(): MapStage {
     }
   }
   function panned(mayGoOn = false): void {
+    if (gridMode) return;
     for (const run of panListeners) run(mayGoOn);
   }
   button('zoom-in').addEventListener('click', () => zoom('in'));
@@ -303,13 +310,20 @@ export function createStage(): MapStage {
     return true;
   }
 
+  /** Its squares are gone, so a press that would act on one does nothing. */
+  function dropPress(): void {
+    if (active?.kind !== 'press' || (active.dragging && !active.gesture.drag)) return;
+    if (!cancelDrag()) active = { kind: 'spent' };
+  }
+
   function startPinch(): void {
-    if (active?.kind === 'press' && active.dragging) active.gesture.drag?.cancel();
+    const drag = active?.kind === 'press' && active.dragging ? active.gesture : null;
+    drag?.drag?.cancel();
     stopMoving();
     const [a, b] = [...pointers.values()];
     if (!a || !b) return;
     const from = between(a, b);
-    active = { kind: 'pinch', from, middle: from, spread: distance(a, b), panned: false };
+    active = { kind: 'pinch', from, middle: from, spread: distance(a, b), panned: drag !== null && !drag.drag };
   }
 
   function pinch(now: Extract<Active, { kind: 'pinch' }>): void {
@@ -334,6 +348,8 @@ export function createStage(): MapStage {
   viewport.addEventListener('pointerdown', (e) => {
     const target = e.target instanceof Element ? e.target : null;
     if (e.button !== 0 || !isReady || target?.closest('#zoom, #overlay *, #map-failed')) return;
+    // The first finger, or the mouse: whatever is still known has gone without a word.
+    if (e.isPrimary) for (const id of [...pointers.keys()]) release(id, null);
     if (pointers.size === 0) active = null;
     if (pointers.size >= 2) return;
     const at = pointOf(e);
@@ -361,23 +377,27 @@ export function createStage(): MapStage {
       setCamera(panBy(active.camera, at.x - active.from.x, at.y - active.from.y, picture));
     }
   });
-  function release(e: PointerEvent, isCancelled: boolean): void {
-    if (!pointers.delete(e.pointerId)) return;
+  /** `at` is null when the press was cancelled. */
+  function release(pointer: number, at: Point | null): void {
+    if (!pointers.delete(pointer)) return;
     const was = active;
     active = pointers.size > 0 ? { kind: 'spent' } : null;
     stopMoving();
     if (was?.kind === 'pinch') {
       if (was.panned) panned();
-    } else if (was?.kind === 'press' && was.pointer === e.pointerId) {
+    } else if (was?.kind === 'press' && was.pointer === pointer) {
       const { drag, tap } = was.gesture;
       if (was.dragging && !drag) panned();
-      else if (isCancelled) drag?.cancel();
-      else if (was.dragging) drag?.drop(pointOf(e));
-      else tap(pointOf(e));
+      else if (!at) drag?.cancel();
+      else if (was.dragging) drag?.drop(at);
+      else tap(at);
     }
   }
-  viewport.addEventListener('pointerup', (e) => release(e, false));
-  viewport.addEventListener('pointercancel', (e) => release(e, true));
+  viewport.addEventListener('pointerup', (e) => release(e.pointerId, pointOf(e)));
+  viewport.addEventListener('pointercancel', (e) => release(e.pointerId, null));
+  viewport.addEventListener('lostpointercapture', (e) => {
+    if (e.target === viewport) release(e.pointerId, null);
+  });
   // A long press must not open a menu in the middle of a drag.
   viewport.addEventListener('contextmenu', (e) => {
     if (pointers.size > 0) e.preventDefault();
@@ -428,6 +448,10 @@ export function createStage(): MapStage {
         if (play && revealed) drawMask(play.grid, revealed);
       }
       if (map && map.pictureUrl !== url) showMap(map);
+      if ((play?.gridId ?? null) !== gridId) {
+        gridId = play?.gridId ?? null;
+        dropPress();
+      }
       redraw();
     },
     setDimmed(on) {
@@ -467,6 +491,7 @@ export function createStage(): MapStage {
     onPress(next) {
       choose = next;
     },
+    isPressed: () => pointers.size > 0,
     onPanEnd: (run) => void panListeners.push(run),
     onReady: (run) => void readyListeners.push(run),
     setZoomFromMiddle(on) {

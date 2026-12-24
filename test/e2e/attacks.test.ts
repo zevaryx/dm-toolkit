@@ -95,9 +95,9 @@ test('conditions ticked on two devices at the same moment are both kept', async 
   const tokens = page.locator('#tokens');
   await tab(page, 'Tokens');
   await press(tokens, /^Kira/);
-  net.hold('token.conditions'); // a slow Wi-Fi
+  net.hold('token.condition'); // a slow Wi-Fi
   await tokens.getByRole('checkbox', { name: 'Prone' }).check();
-  await other.must({ name: 'token.conditions', tokenId, conditions: ['stunned'] });
+  await other.must({ name: 'token.condition', tokenId, condition: 'stunned', on: true });
   net.release();
   await other.waitFor((v) => v.open.tokens[0]?.conditions.includes('prone') === true, 'the first one');
   assert.deepEqual(other.view().open.tokens[0]?.conditions, ['prone', 'stunned']);
@@ -142,7 +142,7 @@ test('a player holds a token while the DM changes everything', async (t) => {
   // What does not touch this token leaves it in the hand.
   await click(10, 10);
   assert.equal(await held(), true);
-  await other.must({ name: 'token.conditions', tokenId: kira, conditions: ['prone'] });
+  await other.must({ name: 'token.condition', tokenId: kira, condition: 'prone', on: true });
   await other.moveToken(tom, { col: 22, row: 12 });
   await other.areas('hide', [30, 0, 5, 5]);
   await other.areas('reveal', [30, 0, 5, 5]);

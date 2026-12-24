@@ -3,7 +3,7 @@ import { SCALES } from '../../shared/protocol.ts';
 import type { Point, Scale } from '../../shared/protocol.ts';
 import { snapCentre, tableToSquare } from '../../shared/table-view.ts';
 import type { DmContext } from './context.ts';
-import { announce, ask, button, el, setText } from './dom.ts';
+import { announce, ask, button, el, focusMap, setText } from './dom.ts';
 import { pair, squaresGroup } from './marks.ts';
 import { buildPad } from './pad.ts';
 import { errorText } from './panel-ui.ts';
@@ -34,7 +34,10 @@ export async function showAtTable(ctx: DmContext, mapId: string): Promise<{ ok: 
   return { ok: true, text: next.revealedCount === 0 ? EMPTY_AT_TABLE : `"${next.name}" is now at the table.` };
 }
 
-export function createTableTool({ ctx, stage }: MapParts): Tool {
+/** `notify` shows a message whichever tool is on. */
+export function createTableTool(
+  { ctx, stage }: MapParts, isOn: () => boolean, notify: (text: string) => void,
+): Tool {
   const main = el('table-main');
   const text = el('table-text').querySelector('p') ?? el('table-text');
   const follow = button('follow');
@@ -88,6 +91,7 @@ export function createTableTool({ ctx, stage }: MapParts): Tool {
     const view = ctx.view();
     const g = stage.grid();
     if (!view || !g || !canMove()) return;
+    window.clearTimeout(panTimer);
     wanted = snapCentre(to, g.cols, g.rows);
     message = '';
     render();
@@ -185,12 +189,13 @@ export function createTableTool({ ctx, stage }: MapParts): Tool {
   }
   button('scale-inch').addEventListener('click', () => {
     void setScale(1);
-    button('bring').focus(); // this button is about to go
+    focusMap(); // this button is about to go
   });
   button('bring').addEventListener('click', () => void move(stage.centreInSquares()));
 
   follow.addEventListener('click', async () => {
     const on = table()?.following !== 'me';
+    window.clearTimeout(panTimer);
     message = '';
     const result = await ctx.send({
       name: 'table.follow', on, centre: on && isAtTable(ctx) ? stage.centreInSquares() : null,
@@ -205,15 +210,32 @@ export function createTableTool({ ctx, stage }: MapParts): Tool {
     render();
   });
 
+  /** `to` is where the pan ended: a zoom since then must not move the table. */
+  async function followTo(mapId: string, to: Point): Promise<void> {
+    if (stage.isPressed()) {
+      // Perhaps the start of another pan.
+      panTimer = window.setTimeout(() => void followTo(mapId, to), PAN_REST_MS);
+      return;
+    }
+    if (ctx.view()?.open.id !== mapId || table()?.following !== 'me' || !canMove()) return;
+    message = '';
+    const result = await ctx.send({ name: 'table.move', mapId, centre: to, follow: true });
+    // After another device has taken over, the line about that says enough.
+    if (!result.ok && table()?.following === 'me') {
+      if (isOn()) say(errorText(result.error));
+      else notify(errorText(result.error));
+    }
+    render();
+  }
   stage.onPanEnd((mayGoOn) => {
     window.clearTimeout(panTimer);
-    if (table()?.following !== 'me') return;
-    panTimer = window.setTimeout(() => {
-      const view = ctx.view();
-      if (view?.tableView.following !== 'me' || !canMove()) return;
-      void ctx.send({ name: 'table.move', mapId: view.open.id, centre: stage.centreInSquares(), follow: true });
-    }, mayGoOn ? PAN_REST_MS : 0);
+    const view = ctx.view();
+    if (view?.tableView.following !== 'me') return;
+    const { id } = view.open;
+    const to = stage.centreInSquares();
+    panTimer = window.setTimeout(() => void followTo(id, to), mayGoOn ? PAN_REST_MS : 0);
   });
+  stage.onGridMode(() => window.clearTimeout(panTimer));
 
   return {
     press(from) {

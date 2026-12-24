@@ -100,7 +100,7 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
       if (extra.hidden) closeRename();
     });
 
-    const field = textField('Map name', 'Only you see this.', { maxlength: LIMITS.mapName });
+    const field = textField('Map name', 'Only you see this.', {}, LIMITS.mapName);
     const rename = pressButton('Rename', { icon: 'edit' }, () => {
       quiet();
       field.input.value = map.name;
@@ -223,7 +223,7 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
 
   const fileName = h('span', { class: 'pn-name' });
   const fileSize = h('span', { class: 'pn-detail' });
-  const mapName = textField('Map name', 'Only you see this.', { maxlength: LIMITS.mapName });
+  const mapName = textField('Map name', 'Only you see this.', {}, LIMITS.mapName);
   const send = pressButton('Upload', { icon: 'upload', look: 'primary', submit: true });
   const cancelFile = pressButton('Cancel', {}, () => {
     file = null;
