@@ -1,19 +1,27 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { WebSocket } from 'ws';
 import { createAuth } from '../../src/server/auth.ts';
+import type { Db } from '../../src/server/db.ts';
 import { createSession } from '../../src/server/session.ts';
+import type { Session } from '../../src/server/session.ts';
+import { createSetup } from '../../src/server/setup.ts';
 import { createSockets } from '../../src/server/sockets.ts';
 import { TIMING } from '../../src/shared/protocol.ts';
-import { CODE, Client, SCREEN, until } from './helpers.ts';
+import { createTiles } from '../../src/server/tiles.ts';
+import { firstCampaign } from './campaign-rig.ts';
+import { fakeImages } from './fake-images.ts';
+import { CODE, Client, SCREEN, tempDir, until } from './helpers.ts';
 
 const PHONE = '192.168.1.31';
 const OWN = '127.0.0.1';
 
 interface Rig {
-  port: number; cookie: string;
+  port: number; cookie: string; session: Session; db: Db;
   /** Where the next connections seem to come from. */
   from: string;
   /** Moves the server's clock forward. */
@@ -24,12 +32,15 @@ async function rig(t: TestContext): Promise<Rig> {
   const auth = createAuth(CODE, null);
   const joined = auth.join({ address: 'x', own: true, code: CODE, remember: true, secure: false });
   assert.ok(joined.ok);
+  const dataDir = join(await tempDir(t), 'data');
+  const db = await firstCampaign(dataDir, { col: 1, row: 1 });
+  const images = fakeImages(dataDir);
   const session = createSession({
-    state: {
-      rev: 0, map: { id: 'm', url: '', widthPx: 1, heightPx: 1, cols: 9, rows: 9 },
-      tokens: [{ id: 'a', name: 'Token', col: 1, row: 1 }], fit: null, lastTest: null,
-    },
-    joinCode: CODE, tableUrl: () => '', saveSoon: () => undefined, saveNow: () => Promise.resolve(),
+    db, images, tiles: createTiles(images), joinCode: CODE, tableUrl: () => '', starterFile: (id) => id,
+    log: () => undefined, onStorageLost: () => undefined,
+    setup: createSetup({
+      state: { fit: null, lastTest: null }, saveSoon: () => undefined, saveNow: () => Promise.resolve(),
+    }),
   });
   const sockets = createSockets({ session, auth, build: 'b', tlsOn: false, log: () => undefined });
   const server = createServer();
@@ -37,7 +48,7 @@ async function rig(t: TestContext): Promise<Rig> {
   const realNow = performance.now.bind(performance);
   t.mock.method(performance, 'now', () => realNow() + skipped);
   const r: Rig = {
-    port: 0, cookie: joined.cookie.split(';')[0] ?? '', from: PHONE,
+    session, db, port: 0, cookie: joined.cookie.split(';')[0] ?? '', from: PHONE,
     skip: (ms) => { skipped += ms; },
   };
   server.on('upgrade', (req, socket, head) => {
@@ -49,11 +60,12 @@ async function rig(t: TestContext): Promise<Rig> {
   const address = server.address();
   assert.ok(address !== null && typeof address === 'object');
   r.port = address.port;
-  t.after(() => {
+  t.after(async () => {
     sockets.close();
-    session.close();
+    await session.close();
     server.close();
     server.closeAllConnections();
+    db.close();
   });
   return r;
 }
@@ -100,7 +112,7 @@ test('joins, leaves and table status are grouped; a new screen gets its view at 
   const dm = new Client(r.port, 'dm', { cookie: r.cookie });
   await dm.ready();
   const views = (): number => dm.messages.filter((m) => m.t === 'view').length;
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await new Promise((resolve) => setTimeout(resolve, 300));
   const before = views();
   const started = Date.now();
   for (let i = 0; i < 40; i += 1) {
@@ -111,8 +123,8 @@ test('joins, leaves and table status are grouped; a new screen gets its view at 
     table.ws.close();
     await table.closed();
   }
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  const most = Math.ceil((Date.now() - started) / 50);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const most = Math.ceil((Date.now() - started) / 250);
   assert.ok(views() - before >= 1 && views() - before <= most, `${views() - before} views, at most ${most}`);
   assert.ok(most < 80, 'the changes came faster than the views');
   assert.equal(dm.dm.tableCount, 0);
@@ -125,12 +137,118 @@ test('a command is answered with a view that contains the changes still waiting'
   await dm.ready();
   const table = new Client(r.port, 'table');
   await table.ready();
-  const move = { name: 'token.move', tokenId: 'a', to: { col: 5, row: 5 }, input: 'drag' };
+  const { id: tokenId } = dm.dm.open.tokens[0] ?? { id: '' };
+  const move = { name: 'token.move', mapId: dm.dm.open.id, tokenId, to: { col: 5, row: 5 }, input: 'drag' };
   assert.deepEqual(await dm.send(move), { ok: true });
   const resultAt = dm.messages.findIndex((m) => m.t === 'result');
   const view = dm.messages.slice(0, resultAt).findLast((m) => m.t === 'view');
   assert.ok(view?.t === 'view' && view.view.role === 'dm');
-  assert.equal(view.view.tokens[0]?.col, 5);
+  assert.equal(view.view.open.tokens[0]?.col, 5);
   assert.equal(view.view.tableCount, 1);
   await until(() => table.table.tokens[0]?.col === 5, 'the table');
+});
+
+/** A DM and a table on this computer, past the first grouped views. */
+async function bothScreens(r: Rig): Promise<{ dm: Client; table: Client; move(col: number): { name: string } }> {
+  r.from = OWN;
+  const dm = new Client(r.port, 'dm', { cookie: r.cookie });
+  await dm.ready();
+  const table = new Client(r.port, 'table');
+  await table.ready();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const { id: tokenId } = dm.dm.open.tokens[0] ?? { id: '' };
+  const { id: mapId } = dm.dm.open;
+  return {
+    dm, table,
+    move: (col) => ({ name: 'token.move', mapId, tokenId, to: { col, row: 5 }, input: 'drag' }),
+  };
+}
+
+test('a table gets no message for what it cannot see, nor for grouped changes', async (t) => {
+  const r = await rig(t);
+  const { dm, table, move } = await bothScreens(r);
+  const { id: tokenId } = dm.dm.open.tokens[0] ?? { id: '' };
+  assert.deepEqual(await dm.send({ name: 'token.shown', tokenId, shown: false }), { ok: true });
+  await until(() => table.table.tokens.length === 0, 'the token to go');
+  const views = (): number => table.messages.filter((m) => m.t === 'view').length;
+  const before = views();
+  const { rev } = table.table;
+  for (let i = 0; i < 5; i += 1) assert.deepEqual(await dm.send(move(i)), { ok: true });
+  assert.deepEqual(await dm.send({ name: 'map.rename', mapId: dm.dm.open.id, text: 'Private' }), { ok: true });
+  const other = new Client(r.port, 'dm', { cookie: r.cookie });
+  await other.ready();
+  const secondTable = new Client(r.port, 'table');
+  await secondTable.ready();
+  await secondTable.send({ name: 'table.status', status: SCREEN });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(views(), before);
+  assert.equal(secondTable.table.rev, rev, 'the number tells nothing about hidden changes');
+});
+
+test('table moves are limited to 5 a second per address and 10 in total', async (t) => {
+  const r = await rig(t);
+  const { dm } = await bothScreens(r);
+  const phones: Client[] = [];
+  for (const address of ['192.168.1.41', '192.168.1.42', '192.168.1.43']) {
+    r.from = address;
+    const phone = new Client(r.port, 'table');
+    await phone.ready();
+    phones.push(phone);
+  }
+  const burst = async (phone: Client | undefined): Promise<number> => {
+    assert.ok(phone);
+    const { id: tokenId } = phone.table.tokens[0] ?? { id: '' };
+    const results = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+      phone.send({ name: 'token.move', tokenId, to: { col: 10 + i, row: 3 }, input: 'drag' })));
+    const refused = results.filter((result) => !result.ok);
+    assert.ok(refused.every((result) => !result.ok && result.error === 'busy'));
+    return results.length - refused.length;
+  };
+  assert.equal(await burst(phones[0]), 5);
+  assert.equal(await burst(phones[1]), 5);
+  assert.equal(await burst(phones[2]), 0);
+  assert.equal(dm.dm.open.tokens[0]?.col, 14);
+  r.skip(1000);
+  assert.equal(await burst(phones[2]), 5);
+});
+
+test('a DM may send the squares of the largest map; a table stays at 4 KB', async (t) => {
+  const r = await rig(t);
+  const { dm, table } = await bothScreens(r);
+  const gridId = dm.dm.open.play?.gridId ?? '';
+  const squares = 'A'.repeat(6668);
+  assert.deepEqual(await dm.send({ name: 'areas.set', gridId, action: 'hide', squares }), { ok: false, error: 'stale' });
+  table.ws.send(JSON.stringify({ t: 'cmd', id: 1, cmd: { name: 'areas.set', gridId, action: 'hide', squares } }));
+  assert.equal(await table.closed(), 1009);
+  dm.ws.send('x'.repeat(16 * 1024 + 1));
+  assert.equal(await dm.closed(), 1009);
+});
+
+test('a slow DM gets the newest view once, and each result after the view with its change', async (t) => {
+  const r = await rig(t);
+  const { dm, move } = await bothScreens(r);
+  const first = dm.messages.length;
+  // Holds back everything the server sends, as a slow network would.
+  const held: (() => void)[] = [];
+  const real = WebSocket.prototype.send;
+  let slow = true;
+  t.mock.method(WebSocket.prototype, 'send', function (this: WebSocket, data: string, sent?: () => void) {
+    if (slow && !data.startsWith('{"t":"cmd"')) held.push(() => Reflect.apply(real, this, [data, sent]));
+    else Reflect.apply(real, this, [data, sent]);
+  });
+  const results = Promise.all(Array.from({ length: 20 }, (_, i) => dm.send(move(i))));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  slow = false;
+  for (const sendNow of held.splice(0)) sendNow();
+  assert.ok((await results).every((result) => result.ok));
+  const got = dm.messages.slice(first).filter((m) => m.t !== 'beat');
+  const views = got.filter((m) => m.t === 'view').length;
+  assert.equal(views, 2, 'the first, and the newest of the other 19');
+  let col = -1;
+  let answered = 0;
+  for (const m of got) {
+    if (m.t === 'view' && m.view.role === 'dm') col = m.view.open.tokens[0]?.col ?? -1;
+    if (m.t === 'result') assert.ok(col >= answered++, `result ${answered} came too early`);
+  }
+  assert.equal(dm.dm.open.tokens[0]?.col, 19);
 });

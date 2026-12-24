@@ -1,25 +1,44 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import type { TestContext } from 'node:test';
 import { createApp } from '../../src/server/app.ts';
+import type { AppOptions } from '../../src/server/app.ts';
 import { createAuth } from '../../src/server/auth.ts';
 import { createHttp, staticFile } from '../../src/server/http.ts';
-import { createSession } from '../../src/server/session.ts';
+import type { HttpOptions } from '../../src/server/http.ts';
+import type { PictureRoutes } from '../../src/server/pictures-http.ts';
 import { createSockets } from '../../src/server/sockets.ts';
 import type { Command } from '../../src/shared/protocol.ts';
+import { campaignRig } from './campaign-rig.ts';
+import { fakeImages } from './fake-images.ts';
 import {
   CODE, Client, SCREEN, cookieOf, fakePages, http, join6, openDm, openTable, post, startApp, tempDir, until,
 } from './helpers.ts';
+import type { TestApp } from './helpers.ts';
 
-const move = (col: number, row: number): Command =>
-  ({ name: 'token.move', tokenId: 'token-1', to: { col, row }, input: 'drag' });
+/** Phase 1 left one token, which becomes a player. */
+const OLD_STATE = '{"version":1,"tokens":[{"id":"token-1","col":19,"row":10}],"fit":null,"lastTest":null}';
+
+async function appWithToken(t: TestContext, state = OLD_STATE, extra: Partial<AppOptions> = {}): Promise<TestApp> {
+  const dir = await tempDir(t);
+  await mkdir(join(dir, 'data'));
+  await writeFile(join(dir, 'data', 'state.json'), state);
+  return startApp(t, extra, dir);
+}
+/** Moves the only token on the open map. */
+const move = (dm: Client, col: number, row: number): Command => ({
+  name: 'token.move', mapId: dm.dm.open.id, tokenId: dm.dm.open.tokens[0]?.id ?? 'none', to: { col, row }, input: 'drag',
+});
+const place = (view: { tokens: { label: string; col: number; row: number }[] }): unknown[] =>
+  view.tokens.map((x) => [x.label, x.col, x.row]);
 
 // ---- Pages and headers
 
@@ -39,25 +58,24 @@ test('serves only the fixed list, with safe headers', async (t) => {
   assert.equal(table.body, 'table html');
   assert.match(String(table.headers['content-security-policy']),
     /script-src 'self' https:\/\/www\.youtube\.com;.*frame-src https:\/\/www\.youtube\.com/);
-  const map = await http(port, 'GET', '/maps/sample.png');
-  assert.equal(map.headers['content-type'], 'image/png');
-  const again = await http(port, 'GET', '/maps/sample.png', { headers: { 'if-none-match': String(map.headers.etag) } });
+  const script = await http(port, 'GET', '/web/dm.js');
+  const again = await http(port, 'GET', '/web/dm.js', { headers: { 'if-none-match': String(script.headers.etag) } });
   assert.equal(again.status, 304);
   assert.equal((await http(port, 'HEAD', '/web/dm.js')).body, '');
 
-  for (const path of ['/web/', '/web/../../package.json', '/web/%2e%2e/build.txt', '/data/devices.json', '//', '/web/build.txt']) {
+  for (const path of ['/maps/sample.png', '/web/', '/web/../../package.json', '/web/%2e%2e/build.txt', '/data/devices.json', '//', '/web/build.txt']) {
     assert.equal((await http(port, 'GET', path)).status, 404, path);
   }
   assert.equal((await http(port, 'DELETE', '/')).status, 405);
   assert.equal((await http(port, 'GET', '/api/join')).status, 405);
 });
 
-test('missing pages or map stop the start with a clear message', async (t) => {
+test('missing pages or starter files stop the start with a clear message', async (t) => {
   const root = await tempDir(t);
   const pages = await fakePages(root);
   const options = { port: 0, host: '127.0.0.1', dataDir: join(root, 'data'), ...pages, log: () => undefined };
-  await rm(pages.mapFile);
-  await assert.rejects(createApp(options), /The sample map is missing/);
+  await rm(join(pages.assetsDir, 'maps', 'sample.png'));
+  await assert.rejects(createApp({ ...options, images: fakeImages(options.dataDir) }), /The sample map is missing/);
   await rm(join(pages.webDir, 'table.js'));
   await assert.rejects(createApp(options), /The pages are not built\. Start the app with npm start/);
 });
@@ -94,7 +112,7 @@ test('bad WebSocket addresses are refused', async (t) => {
 // ---- Joining
 
 test('join, session and sign-out', async (t) => {
-  const { port, lines } = await startApp(t);
+  const { port, lines } = await appWithToken(t);
   const session = async (cookie = ''): Promise<unknown> =>
     JSON.parse((await http(port, 'GET', '/api/session', { headers: cookie ? { cookie } : {} })).body);
   assert.deepEqual(await session(), { signedIn: false, reason: 'none' });
@@ -119,7 +137,7 @@ test('join, session and sign-out', async (t) => {
   assert.match(out.headers['set-cookie']?.[0] ?? '', /^dmtk=; .*Max-Age=0/);
   assert.equal(await dm.closed(), 4401);
   assert.deepEqual(await session(cookie), { signedIn: false, reason: 'expired' });
-  assert.deepEqual(await otherDevice.send(move(1, 1)), { ok: true });
+  assert.deepEqual(await otherDevice.send(move(otherDevice, 1, 1)), { ok: true });
   assert.equal(table.closeCode, null);
 });
 
@@ -160,7 +178,7 @@ test('a DM without a valid cookie is closed with 4401 before any data', async (t
 });
 
 test('a move reaches both screens, and the view comes before the result', async (t) => {
-  const { port, dataDir, lines } = await startApp(t);
+  const { port, lines } = await appWithToken(t);
   const table = await openTable(port);
   const dm = await openDm(port, await join6(port));
   assert.deepEqual(lines, ['Table display connected.', 'DM screen connected.']);
@@ -170,35 +188,39 @@ test('a move reaches both screens, and the view comes before the result', async 
   assert.equal(dm.dm.tableUrl, `http://127.0.0.1:${port}/table`);
   assert.deepEqual(dm.dm.table, SCREEN);
 
+  await until(() => dm.dm.table?.screen, 'the table status');
   const { rev } = dm.dm;
-  assert.deepEqual(await dm.send(move(3, 4)), { ok: true });
+  assert.deepEqual(await dm.send(move(dm, 3, 4)), { ok: true });
   const resultAt = dm.messages.findIndex((m) => m.t === 'result');
-  const viewAt = dm.messages.findIndex((m) => m.t === 'view' && m.view.tokens[0]?.col === 3);
+  const viewAt = dm.messages.findIndex((m) => m.t === 'view' && m.view.role === 'dm' && m.view.open.tokens[0]?.col === 3);
   assert.ok(viewAt !== -1 && viewAt < resultAt);
   assert.equal(dm.dm.rev, rev + 1);
   await until(() => table.table.tokens[0]?.col === 3 && table.table.tokens[0].row === 4, 'the table');
-  assert.deepEqual(await dm.send(move(40, 0)), { ok: false, error: 'off-map' });
-
-  await until(() => readFile(join(dataDir, 'state.json')).then(() => true, () => false), 'the save');
+  assert.deepEqual(await dm.send(move(dm, 40, 0)), { ok: false, error: 'off-map' });
 });
 
 test('the table is refused DM commands and never sees DM facts', async (t) => {
-  const { port } = await startApp(t);
+  const { port } = await appWithToken(t);
   const table = await openTable(port);
   const dm = await openDm(port, await join6(port));
-  await dm.send(move(5, 5));
-  for (const cmd of [move(1, 1), { name: 'fit.open' }, { name: 'fit.save' }, { name: 'test.stop' }]) {
+  await dm.send(move(dm, 5, 5));
+  assert.deepEqual(await table.send(move(dm, 1, 1)), { ok: false, error: 'cannot-move' });
+  const [token] = table.table.tokens;
+  const own = { name: 'token.move', tokenId: token?.id, to: { col: 6, row: 5 }, input: 'drag' };
+  assert.deepEqual(await table.send(own), { ok: true });
+  await until(() => dm.dm.open.tokens[0]?.col === 6, 'the DM page');
+  for (const cmd of [{ name: 'map.starter', starterId: 'cave' }, { name: 'fit.open' }, { name: 'fit.save' }, { name: 'test.stop' }]) {
     assert.deepEqual(await table.send(cmd), { ok: false, error: 'not-allowed' }, cmd.name);
   }
   await dm.send({ name: 'fit.open' });
   await dm.send({ name: 'fit.cancel' });
-  await until(() => table.table.rev === dm.dm.rev, 'the same rev');
+  await until(() => table.table.activity.kind === 'play' && table.messages.some((m) => m.t === 'view' && m.view.activity.kind === 'fit'), 'the end of fit');
   const all = table.raw.join('\n');
   assert.ok(!/918273|joinCode|tableUrl|lastTest|otherDmCount|tableCount/.test(all), all);
 });
 
 test('malformed, oversized, binary and unknown messages close only that connection', async (t) => {
-  const { port, lines } = await startApp(t);
+  const { port, lines } = await appWithToken(t);
   const dm = await openDm(port, await join6(port));
   const cmd = (body: string): string => `{"t":"cmd","id":1,"cmd":${body}}`;
   for (const [data, code] of [
@@ -212,7 +234,7 @@ test('malformed, oversized, binary and unknown messages close only that connecti
     guest.ws.send(data);
     assert.equal(await guest.closed(), code, String(data).slice(0, 60));
   }
-  assert.deepEqual(await dm.send(move(2, 2)), { ok: true });
+  assert.deepEqual(await dm.send(move(dm, 2, 2)), { ok: true });
   assert.ok(lines.every((line) => !line.includes('could not')), lines.join('\n'));
 });
 
@@ -274,8 +296,7 @@ test('connection limits: 4 tables per address, 16 tables, 16 DMs, counted apart'
   const dms: Client[] = [];
   for (let i = 0; i < 16; i += 1) dms.push(await openDm(port, cookie));
   assert.equal(await new Client(port, 'dm', { cookie }).refused(), 503);
-  assert.equal(dms[15]?.dm.tableCount, 16);
-  assert.equal(dms[15]?.dm.otherDmCount, 15);
+  await until(() => dms[15]?.dm.tableCount === 16 && dms[15].dm.otherDmCount === 15, 'the counts');
   tables[0]?.ws.close();
   await until(() => dms[0]?.dm.tableCount === 15, 'a free slot');
   await new Client(port, 'table', { from: '127.0.0.1' }).ready();
@@ -333,14 +354,14 @@ test('beats arrive, and a client that stops answering is dropped', { timeout: 20
 // ---- Storage and restart
 
 test('position, fit and remembered devices survive a restart; the code changes', async (t) => {
-  const first = await startApp(t);
+  const first = await appWithToken(t);
   const cookie = await join6(first.port);
   const forgetful = await join6(first.port, false);
   const dm = await openDm(first.port, cookie);
   await openTable(first.port);
   for (const cmd of [
     { name: 'fit.open' }, { name: 'fit.size', widthIn: 40, heightIn: 20 },
-    { name: 'fit.step', step: 3 }, { name: 'fit.save' }, move(7, 8), // the move is still waiting to be saved
+    { name: 'fit.step', step: 3 }, { name: 'fit.save' }, move(dm, 7, 8),
   ]) assert.deepEqual(await dm.send(cmd), { ok: true }, cmd.name);
   await first.close();
   assert.equal(await dm.closed(), 1001);
@@ -348,41 +369,83 @@ test('position, fit and remembered devices survive a restart; the code changes',
   const second = await startApp(t, { port: first.port, joinCode: undefined }, first.dir);
   assert.match(second.joinCode, /^[0-9]{6}$/);
   const back = await openDm(second.port, cookie);
-  assert.deepEqual(back.dm.tokens, [{ id: 'token-1', name: 'Token', col: 7, row: 8 }]);
+  assert.deepEqual(place(back.dm.open), [['Token', 7, 8]]);
+  const { tokens } = JSON.parse(await readFile(join(first.dataDir, 'state.json'), 'utf8'));
+  assert.deepEqual(tokens, [{ id: 'token-1', col: 19, row: 10 }], 'what phase 1 saved is kept as it was');
   assert.equal(back.dm.fitState, 'done');
   const table = await openTable(second.port);
   assert.equal(table.table.fit?.widthIn, 40);
   assert.equal(await new Client(second.port, 'dm', { cookie: forgetful }).closed(), 4401);
 });
 
-test('a saved position outside the map falls back to the start', async (t) => {
-  const { dir, close, dataDir } = await startApp(t);
+test('phase 1 data is imported once: the token becomes a player, and the fit stays', async (t) => {
+  const fit = {
+    screen: { w: 1920, h: 1080 }, widthIn: 44, heightIn: 24, savedAt: '2026-01-02T03:04:05.000Z',
+    corners: [{ x: 80, y: 60 }, { x: 1840, y: 60 }, { x: 1840, y: 1020 }, { x: 80, y: 1020 }],
+  };
+  const saved = (col: number): string =>
+    JSON.stringify({ version: 1, tokens: [{ id: 'token-1', col, row: 1 }], fit, lastTest: null });
+  const { port, dir, close, dataDir } = await appWithToken(t, saved(3));
+  const dm = await openDm(port, await join6(port));
+  assert.deepEqual(place(dm.dm.open), [['Token', 3, 1]]);
+  assert.equal(dm.dm.open.tokens[0]?.kind, 'player');
+  assert.equal(dm.dm.maps[0]?.revealedCount, 880);
+  assert.equal(dm.dm.fitState, 'done');
+  await dm.send({ name: 'token.delete', tokenId: dm.dm.open.tokens[0]?.id ?? '' });
   await close();
-  await writeFile(join(dataDir, 'state.json'),
-    '{"version":1,"tokens":[{"id":"token-1","col":400,"row":1},{"id":"x","col":1,"row":1}],"fit":null,"lastTest":null}');
-  const { port } = await startApp(t, {}, dir);
-  const table = await openTable(port);
-  assert.deepEqual(table.table.tokens, [{ id: 'token-1', name: 'Token', col: 19, row: 10 }]);
+  await writeFile(join(dataDir, 'state.json'), saved(5));
+  const table = await openTable((await startApp(t, {}, dir)).port);
+  assert.deepEqual(table.table.tokens, [], 'not a second time');
+
+  const outside = await appWithToken(t, saved(400));
+  assert.deepEqual(place((await openTable(outside.port)).table), [['Token', 19, 10]]);
+  assert.deepEqual((await openTable((await startApp(t)).port)).table.tokens, [], 'a new install has no tokens');
 });
 
-test('when the disk fails, the draft stays, moves still work, and saving can be tried again', async (t) => {
-  const { port, dataDir, lines, close } = await startApp(t);
+test('the campaign survives a restart, and unused pictures are removed', async (t) => {
+  const first = await startApp(t);
+  const cookie = await join6(first.port);
+  const dm = await openDm(first.port, cookie);
+  const result = await dm.send({ name: 'map.starter', starterId: 'cave' });
+  assert.ok(result.ok && result.id);
+  await dm.send({ name: 'campaign.edition', edition: '2014' });
+  await assert.rejects(startApp(t, {}, first.dir), /The saved campaign is in use/);
+  await dm.send({ name: 'backup.make' });
+  await dm.send({ name: 'map.delete', mapId: result.id });
+  await first.close();
+  const pictures = join(first.dataDir, 'pictures');
+  const second = await startApp(t, {}, first.dir);
+  assert.equal((await openDm(second.port, cookie)).dm.campaign.edition, '2014');
+  assert.equal((await readdir(pictures)).length, 2, 'the backup still names the deleted map');
+
+  // Restoring works although the map was deleted and the app restarted.
+  const again = await openDm(second.port, cookie);
+  assert.deepEqual(await again.send({ name: 'backup.restore', backupId: again.dm.backups[0]?.id ?? '' }), { ok: true });
+  assert.equal(again.dm.maps.length, 2);
+  await again.send({ name: 'map.delete', mapId: result.id });
+  await second.close();
+  await rm(join(first.dataDir, 'backups'), { recursive: true });
+  await startApp(t, {}, first.dir);
+  assert.equal((await readdir(pictures)).length, 1);
+});
+
+test('when the fit cannot be saved, the draft stays and saving can be tried again', async (t) => {
+  const { port, dataDir, lines, close } = await appWithToken(t);
   const dm = await openDm(port, await join6(port));
   await openTable(port);
   await dm.send({ name: 'fit.open' });
   await dm.send({ name: 'fit.size', widthIn: 44, heightIn: 24 });
   await dm.send({ name: 'fit.step', step: 3 });
-  await rename(dataDir, `${dataDir}-away`);
+  await mkdir(join(dataDir, 'state.json.tmp', 'in-the-way'), { recursive: true });
   assert.deepEqual(await dm.send({ name: 'fit.save' }), { ok: false, error: 'save-failed' });
   assert.ok(dm.dm.activity.kind === 'fit' && dm.dm.activity.draft.step === 3);
-  assert.deepEqual(await dm.send(move(9, 9)), { ok: true });
+  assert.deepEqual(await dm.send(move(dm, 9, 9)), { ok: true });
   assert.ok(lines.some((line) => line.startsWith('Could not save ')));
-  await rename(`${dataDir}-away`, dataDir);
+  await rm(join(dataDir, 'state.json.tmp'), { recursive: true });
   assert.deepEqual(await dm.send({ name: 'fit.save' }), { ok: true });
   await close();
   const saved = JSON.parse(await readFile(join(dataDir, 'state.json'), 'utf8'));
   assert.equal(saved.fit.widthIn, 44);
-  assert.deepEqual(saved.tokens, [{ id: 'token-1', col: 9, row: 9 }]);
 });
 
 // ---- HTTPS
@@ -431,15 +494,14 @@ test('with HTTPS, plain HTTP serves no DM functions to other computers', async (
   assert.ok(joined.ok);
   const cookie = joined.cookie.split(';')[0] ?? '';
   const log = (): void => undefined;
-  const session = createSession({
-    state: { rev: 0, map: { id: 'm', url: '', widthPx: 1, heightPx: 1, cols: 1, rows: 1 }, tokens: [], fit: null, lastTest: null },
-    joinCode: CODE, tableUrl: () => '', saveSoon: log, saveNow: () => Promise.resolve(),
-  });
+  const { session } = await campaignRig(t);
   const sockets = createSockets({ session, auth, build: 'b', tlsOn: true, log });
-  const handler = createHttp({
+  const options: HttpOptions & { pictures: PictureRoutes } = {
+    pictures: { handle: () => Promise.resolve(false) },
     files: new Map([['/', staticFile('text/html', Buffer.from('dm'))], ['/table', staticFile('text/html', Buffer.from('table'))]]),
     auth, saveDevices: () => Promise.resolve(), closeDevice: log, tlsPort: () => 3443, log,
-  });
+  };
+  const handler = createHttp(options);
   const fromPhone = (req: IncomingMessage): IncomingMessage => {
     Object.defineProperty(req.socket, 'remoteAddress', { value: '192.168.1.31' });
     return req;

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createApp } from './app.ts';
 import type { AppOptions } from './app.ts';
+import { restoreOffline } from './db.ts';
 import { lanAddresses } from './network.ts';
 import { messageOf } from './store.ts';
 
@@ -21,6 +22,8 @@ Usage: npm start -- [options]
   -p, --port <number>  Port to use (default ${DEFAULT_PORT})
       --cert <file>    Certificate for HTTPS. Needs --key.
       --key <file>     Private key for HTTPS. Needs --cert.
+      --restore <name> Go back to a backup, then stop. Use latest, or a file name
+                       from data/backups. The current data is kept as a backup.
   -h, --help           Show this help
   -v, --version        Show the version
 
@@ -68,6 +71,7 @@ export function banner({ port, tlsPort, joinCode, addresses, platform }: BannerI
 type Flags =
   | { show: 'help' }
   | { show: 'version' }
+  | { show: 'restore'; which: string }
   | { show: null; port: number; tls: { cert: string; key: string } | null };
 
 /** Throws an Error with a message for the user. */
@@ -78,12 +82,14 @@ export function readFlags(args: string[]): Flags {
       port: { type: 'string', short: 'p' },
       cert: { type: 'string' },
       key: { type: 'string' },
+      restore: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
     },
   });
   if (values.help) return { show: 'help' };
   if (values.version) return { show: 'version' };
+  if (values.restore !== undefined) return { show: 'restore', which: values.restore };
   const { cert, key } = values;
   if ((cert === undefined) !== (key === undefined)) throw new Error('Use --cert and --key together.');
   const tls = cert !== undefined && key !== undefined ? { cert, key } : null;
@@ -128,8 +134,18 @@ async function main(): Promise<void> {
   if (flags.show === 'help') return console.log(HELP);
   if (flags.show === 'version') return console.log(await readVersion());
 
+  const dataDir = join(ROOT, 'data');
+  if (flags.show === 'restore') {
+    await restoreOffline(dataDir, flags.which);
+    return console.log('Backup restored. Start the app with: npm start');
+  }
+
   const options: AppOptions = {
-    port: flags.port, dataDir: join(ROOT, 'data'), log: (line) => console.log(line),
+    port: flags.port, dataDir, log: (line) => console.log(line),
+    onFatal(error) {
+      console.error(messageOf(error));
+      process.exit(1);
+    },
   };
   if (flags.tls) {
     options.tls = {

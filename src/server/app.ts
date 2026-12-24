@@ -7,16 +7,25 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import type { MapInfo } from '../shared/protocol.ts';
 import { createAuth, newJoinCode } from './auth.ts';
+import { createCampaign } from './campaign-maps.ts';
+import { openDb } from './db.ts';
+import type { Db } from './db.ts';
 import { createHttp, staticFile } from './http.ts';
-import type { StaticFile } from './http.ts';
+import type { HttpOptions, StaticFile } from './http.ts';
+import { createImages } from './images.ts';
+import type { Images } from './images.ts';
 import { createConnectionLimit, lanAddresses } from './network.ts';
-import { createSession, isOnMap, toStateFile } from './session.ts';
-import type { ServerToken, SessionState } from './session.ts';
+import { createPictureRoutes, loadArt } from './pictures-http.ts';
+import type { PictureRoutes } from './pictures-http.ts';
+import { createSession } from './session.ts';
+import type { Session } from './session.ts';
+import { createSetup } from './setup.ts';
+import type { SetupState } from './setup.ts';
 import { createSockets } from './sockets.ts';
 import { messageOf, openStore } from './store.ts';
 import type { StateFile } from './store.ts';
+import { createTiles } from './tiles.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ANY_ADDRESS = '0.0.0.0';
@@ -26,10 +35,9 @@ const MAX_CONNECTIONS_PER_ADDRESS = 50;
 const MAX_CONNECTIONS = 1000;
 const CLOSE_WAIT_MS = 500;
 
-const SAMPLE_MAP: MapInfo = {
-  id: 'sample', url: '/maps/sample.png', widthPx: 2000, heightPx: 1100, cols: 40, rows: 22,
-};
-const TOKENS: readonly ServerToken[] = [{ id: 'token-1', name: 'Token', col: 19, row: 10 }];
+const SAMPLE_MAP = { id: 'sample', name: 'Sample map', cols: 40, rows: 22 };
+/** The only token of phase 1, where it started, and the picture it gets now. */
+const OLD_TOKEN = { id: 'token-1', at: { col: 19, row: 10 }, art: 'fighter' };
 
 export interface AppOptions {
   port: number; dataDir: string; host?: string; // tests use port 0 and 127.0.0.1
@@ -37,9 +45,12 @@ export interface AppOptions {
   joinCode?: string; // tests only
   /** Built pages. Default: dist/web. */
   webDir?: string;
-  /** Default: assets/maps/sample.png. */
-  mapFile?: string;
+  /** Holds maps/<id>.png and tokens/<id>.svg. Default: assets. */
+  assetsDir?: string;
+  images?: Images; // tests only
   log(line: string): void;
+  /** The campaign is not open any more, so the app must stop. Default: throws. */
+  onFatal?(error: Error): void;
 }
 export interface App {
   port: number;
@@ -58,7 +69,7 @@ async function readOr(path: string, advice: string): Promise<Buffer> {
 }
 
 async function loadFiles(
-  webDir: string, mapFile: string,
+  webDir: string,
 ): Promise<{ files: Map<string, StaticFile>; build: string }> {
   const advice = 'The pages are not built. Start the app with npm start, which builds them.';
   const load = (name: string): Promise<Buffer> => readOr(join(webDir, name), advice);
@@ -68,19 +79,62 @@ async function loadFiles(
     files.set(`/web/${page}.js`, staticFile('text/javascript; charset=utf-8', await load(`${page}.js`)));
     files.set(`/web/${page}.css`, staticFile('text/css; charset=utf-8', await load(`${page}.css`)));
   }
-  const map = await readOr(mapFile, 'The sample map is missing. Download the app again.');
-  files.set(SAMPLE_MAP.url, staticFile('image/png', map));
   return { files, build: (await load('build.txt')).toString('utf8').trim() };
 }
 
-/** Saved positions for the tokens we know, if they are still on the map. */
-function startState(saved: StateFile | null): SessionState {
-  const tokens = TOKENS.map((token) => {
-    const at = saved?.tokens.find((t) => t.id === token.id);
-    return at && isOnMap(SAMPLE_MAP, at) ? { ...token, col: at.col, row: at.row } : { ...token };
-  });
+/**
+ * The first start: the sample map, revealed, at the table. The files are made first and the rows in
+ * one transaction, so a crash in between only means that the next start does this again.
+ */
+async function fillCampaign(
+  db: Db, images: Images, mapFile: string, saved: StateFile | null,
+): Promise<void> {
+  const picture = await images.prepare(mapFile);
+  const { cols, rows, name } = SAMPLE_MAP;
+  const grid = {
+    x0: 0, y0: 0, cellW: picture.widthPx / cols, cellH: picture.heightPx / rows, cols, rows,
+  };
+  const cut = { ...(await images.cut(picture, grid)), grid, drawLines: false };
+  const old = saved?.tokens.find((t) => t.id === OLD_TOKEN.id);
+  const isUsable = old && Number.isInteger(old.col) && Number.isInteger(old.row) &&
+    old.col >= 0 && old.col < cols && old.row >= 0 && old.row < rows;
+  const at = isUsable ? { col: old.col, row: old.row } : OLD_TOKEN.at;
+  db.change((sql) => createCampaign(sql, {
+    mapName: name, picture, cut, token: saved && saved.tokens.length > 0 ? { at, art: OLD_TOKEN.art } : null,
+  }));
+}
+
+async function openCampaign(db: Db, isNew: boolean, images: Images, mapFile: string,
+  saved: StateFile | null, log: (line: string) => void): Promise<void> {
+  if (isNew) {
+    await readOr(mapFile, 'The sample map is missing. Download the app again.');
+    await fillCampaign(db, images, mapFile, saved);
+  }
+  const inUse = db.filesInUse();
+  if (inUse) {
+    await images.sweep(inUse).catch((error: unknown) => log(messageOf(error))); // tried again next time
+  } else log('Old pictures were not cleaned up, because a backup or an older copy of the data could not be read.');
+}
+
+/** Lets a restore know about uploads, and refuses new ones while it runs. */
+function guardUploads(routes: PictureRoutes, session: Session): PictureRoutes {
   return {
-    rev: 0, map: SAMPLE_MAP, tokens, fit: saved?.fit ?? null, lastTest: saved?.lastTest ?? null,
+    async handle(req, res, isDm) {
+      if (req.method !== 'POST' || !isDm()) return routes.handle(req, res, isDm);
+      const end = session.beginUpload();
+      if (!end) {
+        res.writeHead(503, {
+          'Content-Type': 'application/json', 'Cache-Control': 'no-store', Connection: 'close',
+        });
+        res.end(JSON.stringify({ error: 'busy' }));
+        return true;
+      }
+      try {
+        return await routes.handle(req, res, isDm);
+      } finally {
+        end();
+      }
+    },
   };
 }
 
@@ -102,13 +156,34 @@ function portOf(address: AddressInfo | string | null): number {
 }
 
 export async function createApp(o: AppOptions): Promise<App> {
+  const assetsDir = o.assetsDir ?? join(ROOT, 'assets');
+  const { files, build } = await loadFiles(o.webDir ?? join(ROOT, 'dist', 'web'));
+  const art = await loadArt(join(assetsDir, 'tokens'));
+  // Before anything else in the data folder: this makes sure that no other copy of the app uses the data.
+  const { db, isNew } = await openDb({ dataDir: o.dataDir, log: o.log });
+  let images: Images | null = null;
+  try {
+    images = o.images ?? createImages(o.dataDir);
+    return await startApp(o, { db, isNew, images, assetsDir, art, files, build });
+  } catch (error) {
+    await images?.close();
+    db.close();
+    throw error;
+  }
+}
+
+interface Parts {
+  db: Db; isNew: boolean; images: Images; assetsDir: string;
+  art: Map<string, StaticFile>; files: Map<string, StaticFile>; build: string;
+}
+
+async function startApp(o: AppOptions, parts: Parts): Promise<App> {
+  const { db, images, assetsDir, files, build } = parts;
   const host = o.host ?? ANY_ADDRESS;
-  const { files, build } = await loadFiles(
-    o.webDir ?? join(ROOT, 'dist', 'web'),
-    o.mapFile ?? join(ROOT, 'assets', 'maps', 'sample.png'),
-  );
+  const starterFile = (id: string): string => join(assetsDir, 'maps', `${id}.png`);
   const store = await openStore(o.dataDir, o.log);
-  const state = startState(await store.loadState());
+  const saved = await store.loadState();
+  await openCampaign(db, parts.isNew, images, starterFile(SAMPLE_MAP.id), saved, o.log);
   const joinCode = o.joinCode ?? newJoinCode();
   const auth = createAuth(joinCode, await store.loadDevices());
 
@@ -116,12 +191,27 @@ export async function createApp(o: AppOptions): Promise<App> {
   let tlsPort = o.tls?.port ?? null;
   const tableHost = host === ANY_ADDRESS ? (lanAddresses()[0] ?? 'localhost') : host;
 
-  const session = createSession({
-    state, joinCode,
-    tableUrl: () => `http://${tableHost}:${port}/table`,
-    saveSoon: () => store.saveStateSoon(() => toStateFile(state)),
-    saveNow: store.saveStateNow,
+  const state: SetupState = { fit: saved?.fit ?? null, lastTest: saved?.lastTest ?? null };
+  const toFile = (fit = state.fit): StateFile =>
+    ({ version: 1, tokens: saved?.tokens ?? [], fit, lastTest: state.lastTest });
+  const setup = createSetup({
+    state,
+    saveSoon: () => store.saveStateSoon(() => toFile()),
+    saveNow: (fit, commit) => store.saveStateNow(() => toFile(fit), commit),
   });
+  const tiles = createTiles(images);
+  const session = createSession({
+    db, images, tiles, setup, joinCode, starterFile, log: o.log,
+    tableUrl: () => `http://${tableHost}:${port}/table`,
+    onStorageLost: o.onFatal ?? ((error) => {
+      throw error;
+    }),
+  });
+  const pictures = guardUploads(createPictureRoutes({
+    dataDir: o.dataDir, images, tiles, art: parts.art,
+    addMap: session.addMap, canAddMap: session.canAddMap,
+    isLivePicture: session.isLivePicture,
+  }), session);
 
   const connections = createConnectionLimit(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
 
@@ -142,12 +232,13 @@ export async function createApp(o: AppOptions): Promise<App> {
 
   const servers = createServers();
   const sockets = createSockets({ session, auth, build, tlsOn: o.tls !== undefined, log: o.log });
-  const http = createHttp({
-    files, auth, log: o.log,
+  const httpOptions: HttpOptions & { pictures: PictureRoutes } = {
+    files, auth, pictures, log: o.log,
     saveDevices: () => store.saveDevices(() => auth.toFile()),
     closeDevice: sockets.closeDevice,
     tlsPort: () => tlsPort,
-  });
+  };
+  const http = createHttp(httpOptions);
   servers.forEach((server, i) => {
     const secure = i === 1;
     server.on('connection', connections.admit);
@@ -158,7 +249,7 @@ export async function createApp(o: AppOptions): Promise<App> {
 
   async function shutDown(): Promise<void> {
     sockets.close();
-    session.close();
+    await session.close();
     const closed = servers.filter((s) => s.listening).map((server) =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
@@ -167,6 +258,12 @@ export async function createApp(o: AppOptions): Promise<App> {
     await Promise.all(closed);
     clearTimeout(impatient);
     await store.flush();
+  }
+  async function close(): Promise<void> {
+    sockets.close();
+    await images.close(); // ends a job that a command or an upload is waiting for
+    await shutDown();
+    db.close(); // last, once no request can still add a map
   }
 
   const [plain, secure] = servers;
@@ -179,5 +276,5 @@ export async function createApp(o: AppOptions): Promise<App> {
   }
 
   let closing: Promise<void> | null = null;
-  return { port, tlsPort, joinCode, close: () => (closing ??= shutDown()) };
+  return { port, tlsPort, joinCode, close: () => (closing ??= close()) };
 }

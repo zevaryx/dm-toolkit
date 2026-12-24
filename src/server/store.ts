@@ -6,7 +6,9 @@ import { checkFit } from '../shared/fit.ts';
 import type { Corners, Fit, Point, TestReason, TestResult } from '../shared/protocol.ts';
 
 export interface StateFile {
-  version: 1; tokens: { id: string; col: number; row: number }[];
+  version: 1;
+  /** From phase 1. Kept as it was; tokens now live in the database. */
+  tokens: { id: string; col: number; row: number }[];
   fit: Fit | null; lastTest: TestResult | null;
 }
 export interface DevicesFile {
@@ -194,7 +196,7 @@ async function replaceFile(path: string, content: string): Promise<void> {
 }
 
 export async function openStore(dataDir: string, log: (line: string) => void): Promise<Store> {
-  await mkdir(dataDir, { recursive: true });
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const statePath = join(dataDir, 'state.json');
   const devicesPath = join(dataDir, 'devices.json');
 
