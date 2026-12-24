@@ -200,7 +200,9 @@ export function createFit(send: Ask, onSaved: () => void): FitPanel {
       draft = view.activity.kind === 'fit' ? view.activity.draft : null;
       el('fit').hidden = draft === null;
       if (!draft) {
+        if (shownStep === 0) return;
         shownStep = 0;
+        // A question about the fit that has just ended elsewhere.
         const dialog = byId('confirm', HTMLDialogElement);
         if (dialog.open) dialog.close();
         return;

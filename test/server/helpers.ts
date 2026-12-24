@@ -11,6 +11,8 @@ import type { App, AppOptions } from '../../src/server/app.ts';
 import type {
   Command, DmView, Result, Role, ServerMessage, TableStatus, TableView,
 } from '../../src/shared/protocol.ts';
+import { STARTER_MAPS, STARTER_TOKENS } from '../../src/shared/starters.ts';
+import { fakeImages } from './fake-images.ts';
 
 export const CODE = '918273';
 export const SCREEN: TableStatus = {
@@ -23,19 +25,20 @@ export async function tempDir(t: TestContext): Promise<string> {
   return dir;
 }
 
-/** Fake built pages and map, laid out as in the repository. */
-export async function fakePages(root: string): Promise<{ webDir: string; mapFile: string }> {
+/** Fake built pages and starter files, laid out as in the repository. */
+export async function fakePages(root: string): Promise<{ webDir: string; assetsDir: string }> {
   const webDir = join(root, 'dist', 'web');
-  const mapDir = join(root, 'assets', 'maps');
+  const assetsDir = join(root, 'assets');
   await mkdir(webDir, { recursive: true });
-  await mkdir(mapDir, { recursive: true });
+  await mkdir(join(assetsDir, 'maps'), { recursive: true });
+  await mkdir(join(assetsDir, 'tokens'), { recursive: true });
   for (const page of ['dm', 'table']) {
     for (const type of ['html', 'js', 'css']) await writeFile(join(webDir, `${page}.${type}`), `${page} ${type}`);
   }
   await writeFile(join(webDir, 'build.txt'), 'build-1\n');
-  const mapFile = join(mapDir, 'sample.png');
-  await writeFile(mapFile, 'fake png');
-  return { webDir, mapFile };
+  for (const { id } of STARTER_MAPS) await writeFile(join(assetsDir, 'maps', `${id}.png`), 'fake png');
+  for (const { id } of STARTER_TOKENS) await writeFile(join(assetsDir, 'tokens', `${id}.svg`), '<svg/>');
+  return { webDir, assetsDir };
 }
 
 export interface TestApp extends App { dir: string; dataDir: string; lines: string[] }
@@ -48,7 +51,7 @@ export async function startApp(
   const lines: string[] = [];
   const dataDir = join(root, 'data');
   const app = await createApp({
-    port: 0, host: '127.0.0.1', joinCode: CODE, dataDir, ...pages,
+    port: 0, host: '127.0.0.1', joinCode: CODE, dataDir, images: fakeImages(dataDir), ...pages,
     log: (line) => lines.push(line), ...extra,
   });
   t.after(() => app.close());

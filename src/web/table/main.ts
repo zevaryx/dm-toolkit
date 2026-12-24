@@ -1,38 +1,48 @@
-/** Table display: connection, sound unlock, the warped board and the fit overlay's controls. */
+/** Table display: connection, sound unlock, messages, and the warped board the other parts draw on. */
 import {
-  BOARD_PX_PER_IN, checkFit, DEFAULT_HEIGHT_IN, DEFAULT_WIDTH_IN, defaultCorners, homography, mapOrigin,
-  project, sameScreen, toCss, withCorner,
+  BOARD_PX_PER_IN, DEFAULT_HEIGHT_IN, DEFAULT_WIDTH_IN, defaultCorners, homography, invert, project,
+  sameScreen, toCss,
 } from '../../shared/fit.ts';
 import type { Mat3 } from '../../shared/fit.ts';
 import type {
-  Command, CornerIndex, Corners, ErrorCode, FitDraft, Point, TableStatus, TableView,
+  Command, Corners, ErrorCode, FitDraft, Point, Screen, TableMap, TableStatus, TableView,
 } from '../../shared/protocol.ts';
+import { litArea, squareToTable, tableToSquare, viewOrigin } from '../../shared/table-view.ts';
 import { connect } from '../common/connection.ts';
 import type { ConnStatus } from '../common/connection.ts';
+import { loadArt } from './art.ts';
+import { createBoard } from './board.ts';
+import type { Light, TableCamera } from './board.ts';
+import { createCornerControl } from './corners.ts';
 import { byId, el, setText } from './dom.ts';
 import { drawFit } from './fit-overlay.ts';
+import { createHold } from './hold.ts';
 import { createLoadTest } from './load-test.ts';
+import { drawMeasure } from './measure.ts';
+import { createTokenLayer } from './tokens.ts';
 
 /** The server refuses a status with a screen side outside these (src/shared/parse.ts). */
 const MIN_SCREEN_PX = 200;
 const MAX_SCREEN_PX = 16384;
-/** The most one fit.nudge may move a corner each way. */
-const MAX_NUDGE_PX = 20;
 const LOST_AFTER_MS = 3000;
-const MAP_RETRY_MS = 3000;
 const IDLE_MS = 3000;
 const SOUND_CHECK_MS = 500;
 const RESIZE_SETTLE_MS = 200;
-const ERROR_MS = 4000;
-/** How near a click must be to pick up a corner, in CSS px. */
-const PICK_PX = 60;
+const FIT_ERROR_MS = 4000;
+const MOVE_MESSAGE_MS = 3000;
+/** A map that loads faster than this needs no message. */
+const LOADING_AFTER_MS = 1000;
+/** How far beside a token a press still counts, in CSS px. Tokens can be 10 px wide. */
+const NEAR_PX = 12;
+const TEST_MAP_COLS = 40;
 
 const board = el('board');
 const mapLayer = el('map-layer');
+const pictureLayer = el('picture');
 const testLayer = el('test-layer');
 const fitLayer = byId('fit-layer', SVGSVGElement);
-const image = byId('map-image', HTMLImageElement);
-const tokens = new Map<string, HTMLElement>();
+const measureLayer = byId('measure', SVGSVGElement);
+const landing = el('landing');
 
 let view: TableView | null = null;
 let status: ConnStatus['state'] = 'connecting';
@@ -41,12 +51,12 @@ let lostTimer = 0;
 let audio: AudioContext | null = null;
 let audioReady = false;
 let soundChecked = false;
-let mapState: TableStatus['map'] = 'loading';
-let mapUrl = '';
-let mapRetry = 0;
-let carry: { corner: CornerIndex; at: Point; grab: Point; dropped: boolean } | null = null;
-let fitError = '';
-let errorTimer = 0;
+let slowKey = '';
+let loadingKey = '';
+let loadingTimer = 0;
+let notice = '';
+let noticeTimer = 0;
+let drawnCamera = '';
 let testTime = '';
 let testFps = '';
 let sentStatus: TableStatus | null = null;
@@ -54,34 +64,68 @@ let resizeTimer = 0;
 /** The screen size the resize timer is waiting to report. */
 let settling = '';
 
-const screenSize = (): { w: number; h: number; dpr: number } => {
+const screenSize = (): Screen => {
   const dpr = window.devicePixelRatio;
   return { w: Math.round(window.innerWidth * dpr), h: Math.round(window.innerHeight * dpr), dpr };
 };
 
-const cornerIndex = (n: number): CornerIndex | null =>
-  n === 0 || n === 1 || n === 2 || n === 3 ? n : null;
-
 const draftOf = (v: TableView | null): FitDraft | null =>
   v?.activity.kind === 'fit' ? v.activity.draft : null;
 
-/** What the board is warped by: the draft while fitting, else the saved fit, else the default. */
-function geometry(): { corners: Corners; widthIn: number; heightIn: number; h: Mat3 } {
+interface Geometry { corners: Corners; widthIn: number; heightIn: number; h: Mat3 }
+
+/** The saved fit if it is for this screen, else the default. */
+function savedGeometry(): Geometry {
   const screen = screenSize();
-  const draft = draftOf(view);
   const saved = view?.fit;
-  let corners: Corners;
-  let widthIn = DEFAULT_WIDTH_IN;
-  let heightIn = DEFAULT_HEIGHT_IN;
-  if (draft) {
-    ({ widthIn, heightIn } = draft);
-    corners = carry ? withCorner(draft.corners, carry.corner, carry.at) : draft.corners;
-  } else if (saved && sameScreen(saved.screen, screen)) {
-    ({ corners, widthIn, heightIn } = saved);
-  } else {
-    corners = defaultCorners(screen, widthIn, heightIn);
-  }
+  const { corners, widthIn, heightIn } = saved && sameScreen(saved.screen, screen) ? saved : {
+    corners: defaultCorners(screen, DEFAULT_WIDTH_IN, DEFAULT_HEIGHT_IN),
+    widthIn: DEFAULT_WIDTH_IN, heightIn: DEFAULT_HEIGHT_IN,
+  };
   return { corners, widthIn, heightIn, h: homography(corners, widthIn, heightIn) };
+}
+
+/** What the board is warped by: the draft while fitting. */
+function geometry(): Geometry {
+  const draft = draftOf(view);
+  if (!draft) return savedGeometry();
+  const { widthIn, heightIn } = draft;
+  const corners = cornerControl.corners(draft);
+  return { corners, widthIn, heightIn, h: homography(corners, widthIn, heightIn) };
+}
+
+/** Projector pixels per inch, across and down, around a table point. */
+function pxPerInAt(h: Mat3, p: Point): number {
+  const from = project(h, p);
+  const [right, down] = [project(h, { x: p.x + 1, y: p.y }), project(h, { x: p.x, y: p.y + 1 })];
+  return Math.max(Math.hypot(right.x - from.x, right.y - from.y), Math.hypot(down.x - from.x, down.y - from.y));
+}
+
+/** The tiles follow the saved fit, so that a draft does not load the map again for every nudge. */
+function light(): Light {
+  const { corners, widthIn, heightIn, h } = savedGeometry();
+  const lit = litArea({ screen: screenSize(), corners, widthIn, heightIn });
+  const places = [{ x: 0, y: 0 }, ...lit].map(({ x, y }) => ({ x: x + widthIn / 2, y: y + heightIn / 2 }));
+  return { lit, pxPerIn: Math.max(...places.map((p) => pxPerInAt(h, p))) };
+}
+
+/** The map as it is drawn now, which lags behind the view during a table view change. */
+function drawnMap(): { map: TableMap; camera: TableCamera; origin: Point; h: Mat3; back: Mat3 } | null {
+  const camera = picture.camera();
+  if (!view || !camera) return null;
+  const { widthIn, heightIn, h } = geometry();
+  return {
+    map: view.map, camera, h, back: invert(h),
+    origin: viewOrigin(widthIn, heightIn, camera.centre, camera.scale),
+  };
+}
+
+/** A point of the page, in CSS px, as a point of the map in squares. */
+function toSquare(x: number, y: number): Point | null {
+  const drawn = drawnMap();
+  if (!drawn) return null;
+  const { dpr } = screenSize();
+  return tableToSquare(drawn.origin, drawn.camera.scale, project(drawn.back, { x: x * dpr, y: y * dpr }));
 }
 
 function place(element: HTMLElement, x: number, y: number, width: number, height: number): void {
@@ -91,26 +135,35 @@ function place(element: HTMLElement, x: number, y: number, width: number, height
   element.style.height = `${height * BOARD_PX_PER_IN}px`;
 }
 
-function drawTokens(v: TableView): void {
-  for (const [id, element] of tokens) {
-    if (!v.tokens.some((t) => t.id === id)) {
-      element.remove();
-      tokens.delete(id);
-    }
+function drawMap(): void {
+  const drawn = drawnMap();
+  mapLayer.hidden = drawn === null;
+  if (!drawn || !view) return tokens.draw([], BOARD_PX_PER_IN, null);
+  const { map, camera, origin, h } = drawn;
+  const { scale } = camera;
+  const unit = scale * BOARD_PX_PER_IN;
+  place(mapLayer, origin.x, origin.y, map.cols * scale, map.rows * scale);
+  const { left, top, right, bottom } = camera.area;
+  place(pictureLayer, left * scale, top * scale, (right - left) * scale, (bottom - top) * scale);
+
+  // Tokens glide when they move, but not when the whole table view jumps.
+  const at = JSON.stringify([map.key, camera]);
+  if (at !== drawnCamera) mapLayer.classList.add('still');
+  tokens.draw(hold.placed(view.tokens), unit, hold.heldId());
+  if (at !== drawnCamera) {
+    drawnCamera = at;
+    void mapLayer.offsetWidth; // applies the new places before gliding is allowed again
+    mapLayer.classList.remove('still');
   }
-  for (const token of v.tokens) {
-    let element = tokens.get(token.id);
-    const added = element === undefined;
-    element ??= document.createElement('div');
-    element.className = 'token';
-    element.dataset['col'] = String(token.col);
-    element.dataset['row'] = String(token.row);
-    element.style.transform = `translate(${token.col * BOARD_PX_PER_IN}px, ${token.row * BOARD_PX_PER_IN}px)`;
-    if (added) {
-      tokens.set(token.id, element);
-      mapLayer.append(element);
-    }
-  }
+
+  const screen = screenSize();
+  drawMeasure(measureLayer, view.measure, unit, (p) => {
+    const { x, y } = project(h, squareToTable(origin, scale, p));
+    return x > 0 && y > 0 && x < screen.w && y < screen.h;
+  });
+  const target = hold.landing();
+  landing.hidden = target === null;
+  if (target) place(landing, target.col * scale, target.row * scale, target.side * scale, target.side * scale);
 }
 
 function drawBoard(): void {
@@ -119,18 +172,16 @@ function drawBoard(): void {
   const { widthIn, heightIn, h } = geometry();
   const screen = screenSize();
   board.style.transform = toCss(h, screen.dpr);
+  board.dataset['picture'] = picture.isComplete() ? 'ready' : 'loading';
 
-  const { cols, rows } = view.map;
-  const origin = mapOrigin(widthIn, heightIn, cols, rows);
-  place(mapLayer, origin.x, origin.y, cols, rows);
-  const testRows = (cols * 9) / 16;
-  place(testLayer, origin.x, (heightIn - testRows) / 2, cols, testRows);
-  drawTokens(view);
+  const testRows = (TEST_MAP_COLS * 9) / 16;
+  place(testLayer, (widthIn - TEST_MAP_COLS) / 2, (heightIn - testRows) / 2, TEST_MAP_COLS, testRows);
+  drawMap();
 
   const draft = draftOf(view);
   const marking = draft && draft.step > 1 ? draft : null;
   const testing = view.activity.kind === 'test' && view.activity.phase !== 'asking';
-  mapLayer.hidden = mapState !== 'ready' || marking !== null || testing;
+  if (marking || testing) mapLayer.hidden = true;
   fitLayer.toggleAttribute('hidden', marking === null);
   if (marking) {
     drawFit(fitLayer, marking, h, screen);
@@ -138,6 +189,21 @@ function drawBoard(): void {
     fitLayer.replaceChildren();
   }
   el('top-edge').hidden = draft?.step !== 2;
+}
+
+/** Says nothing for a map that loads quickly. */
+function isLoadingSlowly(): boolean {
+  if (!view || picture.state() !== 'loading') return false;
+  const { key } = view.map;
+  if (loadingKey !== key) {
+    loadingKey = key;
+    window.clearTimeout(loadingTimer);
+    loadingTimer = window.setTimeout(() => {
+      slowKey = key;
+      drawMessages();
+    }, LOADING_AFTER_MS);
+  }
+  return slowKey === key;
 }
 
 /** The same words at the top and, turned round, at the bottom. */
@@ -148,11 +214,11 @@ function drawMessages(): void {
     first = status === 'connected' ? 'Loading map…' : 'Waiting for the DM\'s computer…';
   } else if (testTime) {
     [first, second] = [testTime, testFps];
-  } else if (fitError) {
-    first = fitError;
-  } else if (view.activity.kind === 'play') {
-    first = mapState === 'loading' ? 'Loading map…'
-      : mapState === 'failed' ? 'Map could not load. Check the DM screen.' : '';
+  } else if (notice) {
+    first = notice;
+  } else if (view.activity.kind === 'play' && status === 'connected') {
+    first = picture.state() === 'failed' ? 'Map could not load. Check the DM screen.'
+      : isLoadingSlowly() ? 'Loading map…' : '';
   }
   for (const id of ['message-top', 'message-bottom']) {
     const box = el(id);
@@ -169,10 +235,11 @@ function drawLost(): void {
   if (!lost || !view) return;
   const { widthIn, heightIn, h } = geometry();
   const { dpr } = screenSize();
+  const drawn = drawnMap();
   const { cols, rows } = view.map;
-  const { x, y } = mapOrigin(widthIn, heightIn, cols, rows);
-  const ys = [[x, y], [x + cols, y], [x + cols, y + rows], [x, y + rows]]
-    .map(([px = 0, py = 0]) => project(h, { x: px, y: py }).y / dpr);
+  const corners = [[0, 0], [cols, 0], [cols, rows], [0, rows]] as const;
+  const ys = drawn ? corners.map(([x, y]) =>
+    project(h, squareToTable(drawn.origin, drawn.camera.scale, { x, y })).y / dpr) : [0, window.innerHeight];
   const a = project(h, { x: widthIn / 2, y: heightIn / 2 });
   const b = project(h, { x: widthIn / 2 + 1, y: heightIn / 2 });
   const tabDepth = (0.75 * Math.hypot(b.x - a.x, b.y - a.y)) / dpr;
@@ -190,7 +257,7 @@ function sendStatus(settled = false): void {
   if (status !== 'connected') return;
   const screen = screenSize();
   const size = JSON.stringify(screen);
-  const urgent = sentStatus === null || sentStatus.audioReady !== audioReady || sentStatus.map !== mapState;
+  const urgent = sentStatus === null || sentStatus.audioReady !== audioReady || sentStatus.map !== picture.state();
   // A window squashed this small (or an enormous wall of screens) cannot be described to the server.
   const sendable = [screen.w, screen.h].every((n) => n >= MIN_SCREEN_PX && n <= MAX_SCREEN_PX);
   const resized = sentStatus !== null && size !== JSON.stringify(sentStatus.screen);
@@ -204,7 +271,7 @@ function sendStatus(settled = false): void {
   window.clearTimeout(resizeTimer);
   settling = '';
   if (!sendable || (!urgent && !resized)) return;
-  sentStatus = { screen, audioReady, map: mapState };
+  sentStatus = { screen, audioReady, map: picture.state() };
   send({ name: 'table.status', status: sentStatus });
 }
 
@@ -219,19 +286,46 @@ function render(): void {
   sendStatus();
 }
 
+const art = loadArt(() => render());
+const picture = createBoard(pictureLayer, () => render());
+const tokens = createTokenLayer(el('tokens'), art);
+const cornerControl = createCornerControl({
+  draft() {
+    const draft = draftOf(view);
+    return draft?.step === 2 ? draft : null;
+  },
+  screen: screenSize,
+  request: (cmd) => connection.request(cmd),
+  send, showError,
+  redraw: () => render(),
+});
+const hold = createHold({
+  view: () => (view?.activity.kind === 'play' && !mapLayer.hidden && el('start').hidden ? view : null),
+  isConnected: () => status === 'connected',
+  toSquare,
+  tokenAt(x, y) {
+    const p = toSquare(x, y);
+    const beside = toSquare(x + 1, y);
+    if (!p || !beside) return null;
+    return tokens.at(p, NEAR_PX * Math.hypot(beside.x - p.x, beside.y - p.y));
+  },
+  move: (tokenId, to, input) => connection.request({ name: 'token.move', tokenId, to, input }),
+  say: (text) => say(text, MOVE_MESSAGE_MS),
+  onPress: ({ id }) => tokens.bringToFront(id),
+  redraw: () => drawBoard(),
+});
+
 const connection = connect({
   role: 'table',
   onView(next) {
+    hold.update(next);
     view = next;
     window.clearTimeout(lostTimer);
     lostTimer = 0;
     lost = false;
     const draft = draftOf(next);
-    if (draft?.step !== 2) carry = null;
-    if (next.map.url !== mapUrl) {
-      mapUrl = next.map.url;
-      loadMap();
-    }
+    if (draft?.step !== 2) cornerControl.letGo();
+    picture.update(next.map, light());
     render();
     loadTest.update(next.activity);
   },
@@ -239,7 +333,8 @@ const connection = connect({
     status = next.state;
     if (next.state === 'connected') sentStatus = null;
     if (next.state === 'lost') {
-      carry = null;
+      cornerControl.letGo();
+      hold.end();
       window.clearTimeout(lostTimer);
       lostTimer = window.setTimeout(() => {
         lost = view !== null;
@@ -264,13 +359,16 @@ function send(cmd: Command): void {
 function showError(error: ErrorCode): void {
   const text = error === 'corners-cross' ? 'Corners cannot cross.'
     : error === 'out-of-reach' ? 'The projector cannot reach farther. Go back and use a smaller rectangle.' : '';
-  if (!text || view?.activity.kind !== 'fit') return;
-  fitError = text;
-  window.clearTimeout(errorTimer);
-  errorTimer = window.setTimeout(() => {
-    fitError = '';
+  if (text && view?.activity.kind === 'fit') say(text, FIT_ERROR_MS);
+}
+
+function say(text: string, ms: number): void {
+  notice = text;
+  window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => {
+    notice = '';
     drawMessages();
-  }, ERROR_MS);
+  }, ms);
   drawMessages();
 }
 
@@ -283,21 +381,6 @@ const loadTest = createLoadTest({
     testFps = fps;
     drawMessages();
   },
-});
-
-function loadMap(): void {
-  window.clearTimeout(mapRetry);
-  image.removeAttribute('src');
-  image.src = mapUrl;
-}
-image.addEventListener('load', () => {
-  mapState = 'ready';
-  render();
-});
-image.addEventListener('error', () => {
-  mapState = 'failed';
-  mapRetry = window.setTimeout(loadMap, MAP_RETRY_MS);
-  render();
 });
 
 function soundChanged(): void {
@@ -331,126 +414,19 @@ document.addEventListener('pointerdown', wakeCursor);
 wakeCursor();
 
 window.addEventListener('resize', () => {
-  carry = null;
+  cornerControl.letGo();
+  hold.end();
+  if (view) picture.update(view.map, light());
   render();
 });
 
-/* Corner control by mouse and keys, while the DM has step 2 of the fit open. */
-
-const cornerStep = (): FitDraft | null => {
-  const draft = draftOf(view);
-  return draft?.step === 2 ? draft : null;
-};
-
-/** Selections and nudges not yet sent, in order. A step of 0, 0 only selects. */
-let queued: { corner: CornerIndex; dx: number; dy: number }[] = [];
-let nudging = false;
-
-/** One nudge at a time, so a held key never outruns the connection. */
-async function sendQueued(): Promise<void> {
-  if (nudging) return;
-  nudging = true;
-  for (let head = queued[0]; head && cornerStep(); head = queued[0]) {
-    const { corner } = head;
-    const clamp = (n: number): number => Math.min(Math.max(n, -MAX_NUDGE_PX), MAX_NUDGE_PX);
-    const dx = clamp(head.dx);
-    const dy = clamp(head.dy);
-    head.dx -= dx;
-    head.dy -= dy;
-    if (head.dx === 0 && head.dy === 0) queued.shift();
-    if (dx === 0 && dy === 0) {
-      send({ name: 'fit.select', corner });
-      continue;
-    }
-    const result = await connection.request({ name: 'fit.nudge', corner, dx, dy });
-    if (result.ok) continue;
-    if (result.error === 'lost') break;
-    showError(result.error);
-  }
-  queued = [];
-  nudging = false;
+/* The browser's own gestures would move the picture away from the marks on the table. */
+const block = (e: Event): void => e.preventDefault();
+for (const type of ['contextmenu', 'wheel', 'touchmove', 'gesturestart', 'gesturechange', 'dragstart']) {
+  document.addEventListener(type, block, { passive: false });
 }
-
-/** Moves made while one is on its way are added together. */
-function queueCorner(corner: CornerIndex, dx = 0, dy = 0): void {
-  const last = queued.at(-1);
-  if (last?.corner === corner) {
-    last.dx += dx;
-    last.dy += dy;
-  } else {
-    queued.push({ corner, dx, dy });
-  }
-  void sendQueued();
-}
-
-document.addEventListener('click', (e) => {
-  const draft = cornerStep();
-  if (!draft || e.detail === 0) return;
-  if (carry) {
-    if (carry.dropped) return;
-    const dropped = carry;
-    dropped.dropped = true;
-    void connection.request({ name: 'fit.corner', corner: dropped.corner, to: dropped.at }).then((result) => {
-      if (carry === dropped) carry = null;
-      render();
-      if (!result.ok && result.error !== 'lost') showError(result.error);
-    });
-    return;
-  }
-  const { dpr } = screenSize();
-  const near = draft.corners
-    .map((p, i) => ({ i, p, distance: Math.hypot(p.x / dpr - e.clientX, p.y / dpr - e.clientY) }))
-    .sort((a, b) => a.distance - b.distance)[0];
-  if (!near || near.distance > PICK_PX) return;
-  const corner = cornerIndex(near.i);
-  if (corner === null) return;
-  carry = {
-    corner, at: near.p, dropped: false,
-    grab: { x: near.p.x - e.clientX * dpr, y: near.p.y - e.clientY * dpr },
-  };
-  queueCorner(corner);
-});
-
-document.addEventListener('pointermove', (e) => {
-  const draft = cornerStep();
-  if (!draft || !carry || carry.dropped) return;
-  const screen = screenSize();
-  const clamp = (n: number, max: number): number => Math.min(Math.max(n, 0), max);
-  const at = {
-    x: clamp(e.clientX * screen.dpr + carry.grab.x, screen.w),
-    y: clamp(e.clientY * screen.dpr + carry.grab.y, screen.h),
-  };
-  const corners = withCorner(draft.corners, carry.corner, at);
-  // An impossible shape is not drawn: the corner stays at the last good place.
-  if (checkFit({ screen, corners, widthIn: draft.widthIn, heightIn: draft.heightIn }) !== 'ok') return;
-  carry.at = at;
-  drawBoard();
-});
-
 document.addEventListener('keydown', (e) => {
-  const draft = cornerStep();
-  if (!draft || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === 'Escape') {
-    carry = null;
-    drawBoard();
-    return;
-  }
-  const corner = cornerIndex(Number(e.key) - 1);
-  if (corner !== null) {
-    // Remembered at once, so an arrow pressed before the next view moves this corner.
-    draft.selected = corner;
-    queueCorner(corner);
-    return;
-  }
-  const delta = {
-    ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
-  }[e.key];
-  if (!delta) return;
-  e.preventDefault();
-  const step = e.shiftKey ? 20 : 1;
-  const [dx = 0, dy = 0] = delta;
-  // A selection still waiting to be sent is newer than the view.
-  queueCorner(queued.at(-1)?.corner ?? draft.selected, dx * step, dy * step);
+  if ((e.ctrlKey || e.metaKey) && ['+', '-', '=', '_', '0'].includes(e.key)) e.preventDefault();
 });
 
 render();

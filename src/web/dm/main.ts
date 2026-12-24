@@ -2,18 +2,31 @@
 import type { DmView } from '../../shared/protocol.ts';
 import { connect } from '../common/connection.ts';
 import type { ConnStatus, Connection } from '../common/connection.ts';
+import { createAreas } from './areas.ts';
+import { createCampaignPanel } from './campaign-panel.ts';
+import type { DmContext, Tab } from './context.ts';
 import { announce, button, el, setText, setUpDialog } from './dom.ts';
 import { createFit } from './fit.ts';
 import type { Ask } from './fit.ts';
 import { createJoin, readSession } from './join.ts';
-import { createMap } from './map.ts';
+import { createMoveTool } from './map.ts';
+import { createMapsPanel } from './maps-panel.ts';
+import { createMeasure } from './measure.ts';
+import { STORAGE_FAILED } from './panel-ui.ts';
 import { createSetup } from './setup.ts';
+import { createStage } from './stage.ts';
+import { createTableTool, showAtTable } from './table-tool.ts';
+import { createTokensPanel } from './tokens-panel.ts';
+import { createTools, UNLOCK_FIRST } from './tools.ts';
+import type { Tools } from './tools.ts';
 
 /** A drop shorter than this is not shown, so waking a phone looks seamless. */
 const QUIET_MS = 1000;
 /** After this long of "Reconnecting…" the header says so and offers "Try now". */
 const OFFLINE_MS = 5000;
 const SAVED_MS = 5000;
+const NOTICE_MS = 10_000;
+const TABS: readonly Tab[] = ['map', 'tokens', 'maps', 'setup'];
 
 type Link = 'live' | 'quiet' | 'reconnecting' | 'offline';
 
@@ -25,11 +38,57 @@ let savedTimer = 0;
 let wasFitting = false;
 let everLost = false;
 let signingOut = false;
+/** The map this device wants open. The server forgets it when the connection is lost. */
+let wantedMap: string | null = null;
+let opening = false;
+/** While a map is being opened, the newest view that still has another one open. */
+let latest: DmView | null = null;
+/** A map that this device is deleting, so its going needs no message. */
+let deletingMap: string | null = null;
+let noticeTimer = 0;
+const listeners: (() => void)[] = [];
 
-const send: Ask = (cmd) => connection?.request(cmd) ?? Promise.resolve({ ok: false, error: 'lost' });
+const send: Ask = (cmd) => {
+  if (cmd.name === 'token.delete' || cmd.name === 'token.takeOff') moveTool.removing(cmd.tokenId);
+  if (cmd.name === 'map.delete') deletingMap = cmd.mapId;
+  return connection?.request(cmd) ?? Promise.resolve({ ok: false, error: 'lost' });
+};
+/** During a silent blip the controls stay as they were; a change then fails and says so. */
+const isLive = (): boolean => link === 'live' || (link === 'quiet' && view !== null);
 
 setUpDialog();
-const map = createMap(send);
+const stage = createStage();
+const ctx: DmContext = {
+  send,
+  view: () => view,
+  live: isLive,
+  onChange: (run) => void listeners.push(run),
+  openMap(mapId) {
+    wantedMap = mapId;
+    if (view && view.open.id !== mapId) void openWanted(view);
+  },
+  middleSquare() {
+    const { w, h } = stage.viewport();
+    return stage.nearestSquare({ x: w / 2, y: h / 2 });
+  },
+  showTab,
+  stage,
+};
+const parts = { ctx, stage };
+const isOn = (name: ReturnType<Tools['current']>) => (): boolean => tools?.current() === name;
+let tools: Tools | null = null;
+const moveTool = createMoveTool(parts, () => tools === null || tools.current() === 'move', (tokenId) => {
+  tokensPanel.open(tokenId);
+  showTab('tokens');
+});
+const measure = createMeasure(parts, isOn('measure'));
+tools = createTools(parts, {
+  move: moveTool, measure, areas: createAreas(parts, isOn('areas')), table: createTableTool(parts, isOn('table'), notify),
+});
+tools.render();
+const tokensPanel = createTokensPanel(el('tokens'), ctx);
+createMapsPanel(el('maps'), el('grid-steps'), ctx);
+createCampaignPanel(el('campaign'), el('backups'), ctx);
 const setup = createSetup(send, () => {
   showTab('setup');
   el('test-heading').focus({ preventScroll: true });
@@ -44,14 +103,55 @@ const fit = createFit(send, () => {
 });
 const join = createJoin(start);
 
-function showTab(tab: 'map' | 'setup'): void {
+/** On a laptop the map is always there, and the panel keeps its last tab. */
+const isWide = window.matchMedia('(min-width: 900px)');
+let shownTab: Tab = 'map';
+let panelTab: Exclude<Tab, 'map'> = 'tokens';
+function showTab(tab: Tab): void {
+  shownTab = tab;
+  if (tab !== 'map') panelTab = tab;
   el('app').dataset['tab'] = tab;
-  for (const name of ['map', 'setup']) {
+  for (const name of TABS) {
     const b = button(`tab-${name}`);
-    if (name === tab) b.setAttribute('aria-current', 'page');
+    if (name === (isWide.matches ? panelTab : shownTab)) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
+    if (name !== 'map') el(name).hidden = name !== panelTab;
   }
 }
+isWide.addEventListener('change', () => showTab(shownTab));
+
+/** A message on every tab that goes by itself. */
+function notify(text: string): void {
+  window.clearTimeout(noticeTimer);
+  el('notice-map').hidden = text === '';
+  setText(el('notice-map'), text);
+  if (text === '') return;
+  announce(text);
+  noticeTimer = window.setTimeout(() => (el('notice-map').hidden = true), NOTICE_MS);
+}
+
+/** Says so while the map on this screen is not the one at the table. */
+function renderOther(now: DmView): void {
+  const { maps, open, tableView } = now;
+  const here = maps.find((m) => m.id === open.id);
+  const there = maps.find((m) => m.id === tableView.mapId);
+  const differs = here !== undefined && there !== undefined && here !== there && now.activity.kind !== 'fit';
+  el('notice-other').hidden = !differs;
+  if (!differs) return;
+  setText(el('other-text'), `You are looking at "${here.name}". The table shows "${there.name}".`);
+  const why = tableView.locked ? UNLOCK_FIRST : here.size === null ? 'Grid not set' : '';
+  setText(el('other-why'), why);
+  button('show-at-table').disabled = !isLive() || why !== '';
+}
+button('show-at-table').addEventListener('click', async () => {
+  const answer = view && await showAtTable(ctx, view.open.id);
+  if (!answer) return;
+  notify(answer.text);
+  if (!answer.ok) return;
+  // The pressed button is gone with its banner. On a phone the map may be behind another tab.
+  if (isWide.matches || shownTab === 'map') el('map-focus').focus({ preventScroll: true });
+  else button(`tab-${shownTab}`).focus();
+});
 
 function render(): void {
   const live = link === 'live';
@@ -63,24 +163,26 @@ function render(): void {
     : link === 'reconnecting' || !view ? 'Reconnecting…' : 'Connected');
   button('try-now').hidden = link !== 'offline';
   el('notice-offline').hidden = !shown;
-  // During a silent blip the controls stay as they were; a move then fails and says so.
-  map.setLive(live || (link === 'quiet' && view !== null), shown);
+  stage.setDimmed(shown);
   if (!view) return;
 
   const fitting = view.activity.kind === 'fit';
   el('play').hidden = fitting;
-  el('tabs').hidden = fitting;
   const banner = view.tableCount === 0 ? 'Table display is not connected. Players cannot see moves.'
     : view.tableCount > 1 ? 'Two table displays are open. Close one.' : '';
   el('notice-table').hidden = banner === '';
   if (banner !== '' && el('notice-table').textContent !== banner) announce(banner);
   setText(el('notice-table'), banner);
   el('notice-screen').hidden = view.fitState !== 'screen-changed';
-  el('notice-overflow').hidden = !view.mapOverflows;
+  el('table-locked').hidden = !view.tableView.locked;
+  el('notice-storage').hidden = !view.storageFailed;
+  setText(el('notice-storage'), view.storageFailed ? STORAGE_FAILED : '');
+  renderOther(view);
   setup.update(view, live || link === 'quiet');
   fit.update(view, live || link === 'quiet');
   if (wasFitting && !fitting) button('fit-open').focus();
   wasFitting = fitting;
+  for (const run of listeners) run();
 }
 
 function onStatus(status: ConnStatus): void {
@@ -90,6 +192,7 @@ function onStatus(status: ConnStatus): void {
   }
   // "connected" changes nothing yet: the picture is current only once a view arrives.
   if (status.state === 'connected') return;
+  measure.lost();
   if (link === 'live' || status.state === 'connecting') {
     link = 'quiet';
     window.clearTimeout(linkTimer);
@@ -113,12 +216,49 @@ function onStatus(status: ConnStatus): void {
 }
 
 function onView(next: DmView): void {
+  if (wantedMap !== null && next.open.id !== wantedMap) {
+    if (opening) {
+      latest = next;
+      return;
+    }
+    if (next.maps.some((m) => m.id === wantedMap)) {
+      // After a reconnect the server has the table's map open. Nothing of it is shown meanwhile.
+      void openWanted(next);
+      return;
+    }
+    // The grid steps end by themselves then, and the Maps tab says why.
+    if (deletingMap !== wantedMap && !el('app').hasAttribute('data-grid')) notify('This map was deleted.');
+  }
+  adopt(next);
+}
+
+async function openWanted(meanwhile: DmView): Promise<void> {
+  latest = meanwhile;
+  if (opening || wantedMap === null) return;
+  opening = true;
+  const wanted = wantedMap;
+  const result = await send({ name: 'map.open', mapId: wanted });
+  opening = false;
+  if (result.ok) {
+    if (wantedMap !== wanted && latest) void openWanted(latest);
+    return;
+  }
+  // When the connection is lost, the next one tries again.
+  if (result.error === 'lost') return;
+  notify(result.error === 'unknown-map' ? 'This map was deleted.' : 'The map did not open. Try again.');
+  if (latest) adopt(latest);
+}
+
+function adopt(next: DmView): void {
+  const isOther = view?.open.id !== next.open.id;
   view = next;
+  wantedMap = next.open.id;
   window.clearTimeout(linkTimer);
   link = 'live';
   if (everLost) announce('Connected');
   everLost = false;
-  map.update(next);
+  stage.update(next);
+  if (isOther) tools?.reset();
   render();
 }
 
@@ -136,14 +276,15 @@ function signedOut(state: 'none' | 'expired'): void {
   connection = null;
   old?.close();
   view = null;
+  wantedMap = null;
   wasFitting = false;
+  notify('');
   el('app').hidden = true;
   join.show(state);
 }
 
 button('try-now').addEventListener('click', () => connection?.retryNow());
-button('tab-map').addEventListener('click', () => showTab('map'));
-button('tab-setup').addEventListener('click', () => showTab('setup'));
+for (const name of TABS) button(`tab-${name}`).addEventListener('click', () => showTab(name));
 button('fit-open').addEventListener('click', () => void send({ name: 'fit.open' }));
 button('sign-out').addEventListener('click', async () => {
   // The server closes this device's sockets as it signs out; that must not read as "expired".

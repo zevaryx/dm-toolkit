@@ -1,0 +1,291 @@
+/** Building blocks shared by the panels. */
+import type { ErrorCode, TokenKind, TokenSize } from '../../shared/protocol.ts';
+import { announce, ignoreHeldEnter, setText } from './dom.ts';
+
+const SVG = 'http://www.w3.org/2000/svg';
+const NOTE_MS = 6000;
+export const NOT_SENT = 'Not sent. Try again.';
+export const LOCKED = 'Unlock the table view first.';
+export const MAP_DELETED = 'This map was deleted.';
+export const TOKEN_DELETED = 'This token was deleted.';
+export const STORAGE_FAILED =
+  'Changes cannot be saved. Free some disk space on the computer running the app, then try again.';
+export const BUSY = 'The app is busy. Try again in a moment.';
+
+type Errors = Partial<Record<ErrorCode | 'lost', string>>;
+const ERRORS: Errors = {
+  'table-locked': LOCKED,
+  'at-table': 'Show another map at the table first.',
+  'unknown-map': MAP_DELETED,
+  'unknown-token': TOKEN_DELETED,
+  'no-grid': 'Set the grid of this map first.',
+  'save-failed': STORAGE_FAILED,
+  busy: BUSY,
+};
+
+export function errorText(error: ErrorCode | 'lost', special: Errors = {}): string {
+  return special[error] ?? ERRORS[error] ?? NOT_SENT;
+}
+
+type Child = Node | string | null;
+type Attributes = Record<string, string | number | boolean>;
+
+/** An attribute that is `true` is set empty; `false` leaves it out. */
+export function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K, attributes: Attributes = {}, ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value !== false) element.setAttribute(name, value === true ? '' : String(value));
+  }
+  element.append(...children.filter((child) => child !== null));
+  return element;
+}
+
+export function svg<K extends keyof SVGElementTagNameMap>(
+  tag: K, attributes: Attributes = {}, ...children: Node[]
+): SVGElementTagNameMap[K] {
+  const element = document.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value));
+  element.append(...children);
+  return element;
+}
+
+const ICONS = {
+  add: 'M12 5v14M5 12h14',
+  back: 'M15 5l-7 7 7 7',
+  next: 'M9 5l7 7-7 7',
+  more: 'M6 9l6 6 6-6',
+  hidden: 'M4 4l16 16M9.5 5.5A10 10 0 0 1 12 5c5 0 8.5 4 10 7a16 16 0 0 1-3 4M6 7.5A16 16 0 0 0 2 12c1.5 3 5 7 10 7a10 10 0 0 0 4.5-1M10 10a3 3 0 0 0 4 4',
+  area: 'M4 4h16v16H4zM4 12l8-8M4 20L20 4M12 20l8-8',
+  screen: 'M3 5h18v11H3zM8 20h8M12 16v4',
+  here: 'M12 21s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12zM12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  upload: 'M12 16V4M7 9l5-5 5 5M4 15v5h16v-5',
+  picture: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01',
+  grid: 'M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16',
+  edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3',
+  remove: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.5 11v5M13.5 11v5',
+  leave: 'M10 4H5v16h5M9 12h11M16 8l4 4-4 4',
+  save: 'M5 12.5l4.5 4.5L19 7',
+  warn: 'M12 4L2.5 20h19zM12 10v4.5M12 17.3v.2',
+  backup: 'M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5M12 8v4.5l3 2',
+  cave: 'M3 20V13C3 7 7 4 12 4s9 3 9 9v7h-5v-4a4 4 0 0 0-8 0v4z',
+  road: 'M9 4L4 20M15 4l5 16M12 5v2M12 11v2.5M12 17.5V20',
+  temple: 'M3 9l9-5 9 5zM5 9v9M10 9v9M14 9v9M19 9v9M3 20h18',
+} as const;
+export type IconName = keyof typeof ICONS;
+
+export function icon(name: IconName): SVGSVGElement {
+  return svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', class: 'pn-icon' }, svg('path', {
+    d: ICONS[name], fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
+    'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+  }));
+}
+
+let lastId = 0;
+export const uid = (): string => `pn-${(lastId += 1)}`;
+
+export interface ButtonLook { icon?: IconName; look?: 'primary' | 'danger' | 'quiet'; submit?: boolean }
+
+export function pressButton(text: string, look: ButtonLook, press?: () => void): HTMLButtonElement {
+  const b = h('button', {
+    type: look.submit ? 'submit' : 'button', class: `pn-button${look.look ? ` pn-${look.look}` : ''}`,
+  }, look.icon ? icon(look.icon) : null, h('span', {}, text));
+  if (press) b.addEventListener('click', press);
+  return b;
+}
+
+/** Ignores presses while one is being dealt with, without taking the focus away. */
+export function oneAtATime(run: () => Promise<void>): () => void {
+  let busy = false;
+  return () => {
+    if (busy) return;
+    busy = true;
+    void run().finally(() => (busy = false));
+  };
+}
+
+export interface Toggle { element: HTMLButtonElement; set(on: boolean): void }
+
+export function toggle(text: string, press: (on: boolean) => Promise<void>): Toggle {
+  const element = h('button', { type: 'button', class: 'pn-switch', 'aria-pressed': 'false' },
+    h('span', {}, text), h('span', { class: 'pn-track', 'aria-hidden': 'true' }));
+  ignoreHeldEnter(element);
+  element.addEventListener('click', oneAtATime(() => press(element.getAttribute('aria-pressed') !== 'true')));
+  return { element, set: (on) => element.setAttribute('aria-pressed', String(on)) };
+}
+
+export const errorLine = (): HTMLParagraphElement => h('p', { class: 'pn-error', role: 'alert', id: uid() });
+
+export interface Field { box: HTMLElement; input: HTMLInputElement; fail(text: string): void }
+
+/** Like maxlength, but counted in code points as cleanName does. What was put in last is cut. */
+function limitCharacters(input: HTMLInputElement, max: number): void {
+  const cut = (): void => {
+    const over = [...input.value].length - max;
+    if (over <= 0) return;
+    const caret = input.selectionStart ?? input.value.length;
+    const before = [...input.value.slice(0, caret)];
+    const kept = before.slice(0, Math.max(0, before.length - over)).join('');
+    input.value = [...kept + input.value.slice(caret)].slice(0, max).join('');
+    input.setSelectionRange(kept.length, kept.length);
+  };
+  // Text that is still being composed must not be touched.
+  input.addEventListener('input', (e) => {
+    if (!(e instanceof InputEvent && e.isComposing)) cut();
+  });
+  input.addEventListener('compositionend', cut);
+}
+
+/** `fail('')` clears the error. `max` is the most characters it takes. */
+export function textField(label: string, hint: string, attributes: Attributes = {}, max?: number): Field {
+  const error = errorLine();
+  const about = h('p', { class: 'pn-hint', id: uid() }, hint);
+  const input = h('input', {
+    id: uid(), type: 'text', autocomplete: 'off', 'aria-describedby': `${about.id} ${error.id}`, ...attributes,
+  });
+  const box = h('div', { class: 'pn-field' }, h('label', { for: input.id }, label), input, about, error);
+  const fail = (text: string): void => {
+    setText(error, text);
+    if (text === '') input.removeAttribute('aria-invalid');
+    else input.setAttribute('aria-invalid', 'true');
+  };
+  if (max !== undefined) limitCharacters(input, max);
+  input.addEventListener('input', () => fail(''));
+  return { box, input, fail };
+}
+
+/** What a pasted name may bring along that the server refuses. */
+export const tidy = (text: string): string => text.replace(/[\p{Cc}\p{Cs}]/gu, ' ').trim();
+
+export interface Choice<T extends string> {
+  element: HTMLFieldSetElement; inputs: HTMLInputElement[]; value(): T; set(value: T): void;
+}
+
+/** Radio buttons drawn as one control. `draw` adds a picture above the words. */
+export function choice<T extends string>(
+  legend: string, options: readonly { value: T; text: string; picture?: Node }[], look: string,
+  onPick: (value: T) => void,
+): Choice<T> {
+  const name = uid();
+  const [first] = options;
+  if (!first) throw new Error('No options');
+  let current = first.value;
+  const inputs = options.map(({ value }) => h('input', { type: 'radio', name, value }));
+  const set = (value: T): void => {
+    current = value;
+    inputs.forEach((input, i) => (input.checked = options[i]?.value === value));
+  };
+  const labels = options.map(({ value, text, picture }, i) => {
+    const input = inputs[i] ?? null;
+    input?.addEventListener('change', () => {
+      current = value;
+      onPick(value);
+    });
+    return h('label', {}, input, picture ?? null, h('span', {}, text));
+  });
+  set(first.value);
+  const element = h('fieldset', { class: 'pn-choice' }, h('legend', {}, legend),
+    h('div', { class: look }, ...labels));
+  return { element, inputs, value: () => current, set };
+}
+
+export interface Note { element: HTMLParagraphElement; say(text: string): void; clear(): void }
+
+let floating: HTMLParagraphElement | null = null;
+let floatingTimer = 0;
+
+const land = (): void => floating?.remove();
+
+/**
+ * On a phone the panel may give way to the map, so the words then float above it, until
+ * the next touch or for a while.
+ */
+function float(text: string): void {
+  floating ??= h('p', { id: 'panels-note', 'aria-hidden': 'true' });
+  floating.textContent = text;
+  document.body.append(floating);
+  window.clearTimeout(floatingTimer);
+  floatingTimer = window.setTimeout(land, NOTE_MS);
+  document.addEventListener('pointerdown', land, { once: true });
+}
+
+export const isOnScreen = (element: Element): boolean => element.getClientRects().length > 0;
+
+/** The result of the last action, shown in the panel and announced. */
+export function createNote(host: HTMLElement): Note {
+  const element = h('p', { class: 'pn-note' });
+  return {
+    element,
+    say(text) {
+      setText(element, text);
+      announce(text);
+      if (!isOnScreen(host)) float(text);
+    },
+    clear: () => setText(element, ''),
+  };
+}
+
+export interface Row<T> { element: HTMLElement; update(item: T): void }
+export interface KeyedList<T> { update(items: readonly T[]): void; row(id: string): Row<T> | undefined }
+
+/** Keeps each row's element, so a new view does not take the focus or close anything in it. */
+export function keyedList<T extends { id: string }>(
+  list: HTMLElement, make: (item: T) => Row<T>,
+): KeyedList<T> {
+  const rows = new Map<string, Row<T>>();
+  return {
+    row: (id) => rows.get(id),
+    update(items) {
+      const wanted = new Set(items.map((item) => item.id));
+      for (const [id, row] of rows) {
+        if (wanted.has(id)) continue;
+        row.element.remove();
+        rows.delete(id);
+      }
+      let at = list.firstElementChild;
+      for (const item of items) {
+        let row = rows.get(item.id);
+        if (!row) {
+          row = make(item);
+          rows.set(item.id, row);
+        }
+        row.update(item);
+        if (row.element === at) at = at.nextElementSibling;
+        else list.insertBefore(row.element, at);
+      }
+    },
+  };
+}
+
+export function screenTitle(text: string, backTo: string, back: () => void): {
+  element: HTMLElement; heading: HTMLHeadingElement; back: HTMLButtonElement;
+} {
+  const heading = h('h2', { tabindex: -1 }, text);
+  const button = pressButton(backTo, { icon: 'back', look: 'quiet' }, back);
+  return { element: h('div', { class: 'pn-title' }, button, heading), heading, back: button };
+}
+
+export const sizeName = (size: TokenSize): string => `${size.charAt(0).toUpperCase()}${size.slice(1)}`;
+
+export interface Art { element: HTMLElement; set(art: string, kind: TokenKind, faded: boolean): void }
+
+/** As on the table: players are round, monsters have cut corners. */
+export function tokenArt(): Art {
+  const image = h('img', { alt: '', width: 44, height: 44, draggable: 'false' });
+  const element = h('span', { class: 'pn-art' }, image);
+  return {
+    element,
+    set(art, kind, faded) {
+      const address = `/art/${art}.svg`;
+      if (image.getAttribute('src') !== address) image.src = address;
+      element.dataset['kind'] = kind;
+      element.toggleAttribute('data-faded', faded);
+    },
+  };
+}
+
+const wide = window.matchMedia('(min-width: 900px)');
+/** The panel and the map are side by side. */
+export const isWide = (): boolean => wide.matches;
+export const onWidth = (run: () => void): void => wide.addEventListener('change', run);

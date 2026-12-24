@@ -6,13 +6,46 @@ export interface Square { col: number; row: number }
 export type Corners = [Point, Point, Point, Point];
 export type CornerIndex = 0 | 1 | 2 | 3;
 
-export interface MapInfo {
-  id: string;
-  /** Opaque: clients never build one. */
-  url: string;
-  widthPx: number; heightPx: number; cols: number; rows: number;
+export type Edition = '2024' | '2014';
+export type TokenKind = 'player' | 'monster';
+export const TOKEN_SIZES = ['tiny', 'small', 'medium', 'large', 'huge', 'gargantuan'] as const;
+export type TokenSize = (typeof TOKEN_SIZES)[number];
+export const CONDITIONS = ['blinded', 'charmed', 'deafened', 'exhaustion', 'frightened', 'grappled',
+  'incapacitated', 'invisible', 'paralyzed', 'petrified', 'poisoned', 'prone', 'restrained',
+  'stunned', 'unconscious'] as const;
+export type Condition = (typeof CONDITIONS)[number];
+/** Table inches per square. */
+export const SCALES = [0.25, 0.5, 0.75, 1, 1.5, 2] as const;
+export type Scale = (typeof SCALES)[number];
+export const LIMITS = {
+  uploadBytes: 30 * 1024 * 1024, sidePx: 12000, pixels: 100_000_000,
+  squares: 200, maps: 100, tokensOnMap: 200, addAtOnce: 20, undo: 20,
+  name: 12, privateName: 40, mapName: 60,
+} as const;
+
+/** In picture pixels. Square (c, r) starts at (x0 + c*cellW, y0 + r*cellH). */
+export interface Grid { x0: number; y0: number; cellW: number; cellH: number; cols: number; rows: number }
+export interface Measure { from: Square; to: Square }
+
+export interface MapSummary {
+  id: string; name: string; thumbUrl: string; pictureUrl: string; widthPx: number; heightPx: number;
+  size: { cols: number; rows: number } | null;   // null: grid not set
+  revealedCount: number;
 }
-export interface TokenView { id: string; name: string; col: number; row: number }
+export interface DmToken {
+  id: string; kind: TokenKind; name: string; label: string; art: string; size: TokenSize;
+  conditions: Condition[]; col: number; row: number;
+  shown: boolean; inHiddenArea: boolean;
+}
+export interface OpenMap {
+  id: string;
+  /** Null until the grid is set; then there are no tokens and no areas. */
+  play: null | { gridId: string; grid: Grid; drawLines: boolean; revealed: string };
+  tokens: DmToken[];
+  playersElsewhere: { id: string; name: string }[];
+  lastAreaChange: { id: string; action: 'reveal' | 'hide' } | null;
+}
+export interface BackupInfo { id: string; madeAt: string; reason: 'before-update' | 'before-restore' | 'made-by-you' }
 
 /** Projector (device) pixels: round(innerWidth * devicePixelRatio), same for height. */
 export interface Screen { w: number; h: number; dpr: number }
@@ -60,15 +93,38 @@ export type DmActivity =
   | { kind: 'fit'; draft: FitDraft }
   | { kind: 'test'; phase: TestPhase; withVideo: boolean; endsInMs: number; fps: number | null };
 
-export interface TableView {
-  role: 'table'; rev: number; map: MapInfo; tokens: TokenView[];
-  fit: Fit | null; activity: TableActivity;
+export interface TableToken {
+  id: string; kind: TokenKind; label: string; art: string; size: TokenSize;
+  conditions: Condition[]; col: number; row: number; movable: boolean;
 }
+export interface TableMap {
+  /** Random. Changes with the map or its grid. */
+  key: string;
+  cols: number; rows: number; tilePx: number;
+  /** Row by row, TILE_SQUARES each way. Null: nothing revealed there. Address: /tiles/<id> */
+  tiles: (string | null)[];
+  revealed: string; centre: Point; scale: Scale; gridLines: boolean;
+}
+export interface TableView {
+  role: 'table'; rev: number; map: TableMap; tokens: TableToken[]; measure: Measure | null;
+  playersMayMove: boolean; fit: Fit | null; activity: TableActivity;
+}
+export const TILE_SQUARES = 8;
 export interface TableStatus {
   screen: Screen; audioReady: boolean; map: 'loading' | 'ready' | 'failed';
 }
 export interface DmView {
-  role: 'dm'; rev: number; map: MapInfo; tokens: TokenView[];
+  role: 'dm'; rev: number;
+  maps: MapSummary[]; open: OpenMap;
+  campaign: { edition: Edition; playersMayMove: boolean };
+  tableView: {
+    mapId: string; centre: Point; scale: Scale; locked: boolean;
+    following: 'me' | 'other' | 'none';
+    /** Corners of the projector's light in inches from the table centre. Null with no fit and no table. */
+    lit: Corners | null;
+  };
+  measure: Measure | null;                        // the one shown at the table
+  backups: BackupInfo[]; storageFailed: boolean;
   joinCode: string; tableUrl: string;
   /** Not counting this connection. */
   otherDmCount: number;
@@ -76,7 +132,6 @@ export interface DmView {
   /** Only when tableCount is 1. */
   table: TableStatus | null;
   fitState: 'none' | 'done' | 'screen-changed';
-  mapOverflows: boolean;
   activity: DmActivity; lastTest: TestResult | null;
 }
 export type View = DmView | TableView;
@@ -84,7 +139,8 @@ export type View = DmView | TableView;
 export type MoveInput = 'drag' | 'tap' | 'keys' | 'pad'; // later: 'camera'
 
 export type Command =
-  | { name: 'token.move'; tokenId: string; to: Square; input: MoveInput }
+  // a DM must send mapId, a table must not
+  | { name: 'token.move'; mapId?: string; tokenId: string; to: Square; input: MoveInput }
   | { name: 'fit.open' }
   | { name: 'fit.size'; widthIn: number; heightIn: number } // step 1 to 2
   | { name: 'fit.step'; step: 1 | 2 | 3 }
@@ -101,26 +157,66 @@ export type Command =
   | { name: 'table.status'; status: TableStatus }
   | { name: 'test.running' } // sound, and the video if included, are playing
   | { name: 'test.sample'; sample: TestSample }
-  | { name: 'test.failed'; reason: 'video-not-loaded' | 'no-sound' };
+  | { name: 'test.failed'; reason: 'video-not-loaded' | 'no-sound' }
+  | { name: 'map.open'; mapId: string }
+  | { name: 'map.starter'; starterId: string }                  // result has the new map's id
+  | { name: 'map.rename'; mapId: string; text: string }
+  | { name: 'map.grid'; mapId: string; grid: Grid; drawLines: boolean }
+  | { name: 'map.delete'; mapId: string }
+  | { name: 'token.add'; mapId: string; kind: TokenKind; art: string; text: string; label: string;
+      size: TokenSize; count: number; near: Square }
+  | { name: 'token.edit'; tokenId: string; text: string; label: string; size: TokenSize }
+  | { name: 'token.shown'; tokenId: string; shown: boolean }
+  | { name: 'token.condition'; tokenId: string; condition: Condition; on: boolean }
+  | { name: 'token.place'; mapId: string; near: Square }                 // all players missing here who fit
+  | { name: 'token.takeOff'; mapId: string; tokenId: string }  // players only
+  | { name: 'token.delete'; tokenId: string }
+  | { name: 'areas.set'; gridId: string; action: 'reveal' | 'hide'; squares: string }
+  | { name: 'areas.undo'; gridId: string; changeId: string }
+  | { name: 'table.show'; mapId: string }
+  | { name: 'table.move'; mapId: string; centre: Point; follow: boolean }  // follow: sent after a pan
+  | { name: 'table.scale'; mapId: string; scale: Scale }
+  | { name: 'table.follow'; on: boolean; centre: Point | null }
+  | { name: 'table.lock'; locked: boolean }
+  | { name: 'measure.show'; mapId: string; from: Square; to: Square }
+  | { name: 'measure.clear' }
+  | { name: 'campaign.edition'; edition: Edition }
+  | { name: 'campaign.moves'; allowed: boolean }
+  | { name: 'backup.make' }
+  | { name: 'backup.restore'; backupId: string };
 export type CommandName = Command['name'];
 
 /** The only role table. A connection's role comes from the server, never from a message. */
 export const COMMAND_ROLES: Record<CommandName, readonly Role[]> = {
-  'token.move': ['dm'],
+  'token.move': ['dm', 'table'],
   'fit.open': ['dm'], 'fit.size': ['dm'], 'fit.step': ['dm'],
   'fit.select': ['dm', 'table'], 'fit.nudge': ['dm', 'table'], 'fit.corner': ['dm', 'table'],
   'fit.reset': ['dm'], 'fit.rescale': ['dm'], 'fit.save': ['dm'], 'fit.cancel': ['dm'],
   'test.start': ['dm'], 'test.stop': ['dm'], 'test.answer': ['dm'],
   'table.status': ['table'], 'test.running': ['table'],
   'test.sample': ['table'], 'test.failed': ['table'],
+  'map.open': ['dm'], 'map.starter': ['dm'], 'map.rename': ['dm'], 'map.grid': ['dm'],
+  'map.delete': ['dm'],
+  'token.add': ['dm'], 'token.edit': ['dm'], 'token.shown': ['dm'], 'token.condition': ['dm'],
+  'token.place': ['dm'], 'token.takeOff': ['dm'], 'token.delete': ['dm'],
+  'areas.set': ['dm'], 'areas.undo': ['dm'],
+  'table.show': ['dm'], 'table.move': ['dm'], 'table.scale': ['dm'], 'table.follow': ['dm'],
+  'table.lock': ['dm'],
+  'measure.show': ['dm'], 'measure.clear': ['dm'],
+  'campaign.edition': ['dm'], 'campaign.moves': ['dm'],
+  'backup.make': ['dm'], 'backup.restore': ['dm'],
 };
 
 export type ErrorCode =
   | 'not-allowed' | 'unknown-token' | 'off-map'
   | 'no-table' | 'two-tables' | 'busy' | 'wrong-step'
   | 'bad-size' | 'corners-cross' | 'out-of-reach' | 'bad-link'
-  | 'sound-locked' | 'table-signed-in' | 'save-failed';
-export type Result = { ok: true } | { ok: false; error: ErrorCode };
+  | 'sound-locked' | 'table-signed-in' | 'save-failed'
+  | 'cannot-move' // the table's only refusal of a move
+  | 'moves-off' | 'table-locked' | 'stale'
+  | 'unknown-map' | 'at-table' | 'no-grid' | 'bad-grid' | 'bad-name' | 'limit'
+  | 'not-a-picture' | 'too-many-pixels' | 'damaged';
+export type Result = { ok: true; id?: string } | { ok: false; error: ErrorCode };
 
 export interface ClientMessage { t: 'cmd'; id: number; cmd: Command }
 export type ServerMessage =

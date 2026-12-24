@@ -9,7 +9,12 @@
 </head>
 <body>
 <div id="board" hidden>
-  <div id="map-layer" hidden><img id="map-image" alt="Map"></div>
+  <div id="map-layer" hidden>
+    <div id="picture" role="img" aria-label="Map"></div>
+    <div id="tokens"></div>
+    <svg id="measure" aria-hidden="true" hidden></svg>
+    <div id="landing" hidden></div>
+  </div>
   <div id="test-layer" hidden><div id="marker"></div></div>
   <svg id="fit-layer" hidden aria-hidden="true"></svg>
 </div>

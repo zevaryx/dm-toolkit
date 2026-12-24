@@ -26,56 +26,138 @@
     <p id="status">
       <svg id="status-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
         <path class="icon-ok" d="M2 8.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.5"/>
-        <path class="icon-wait" d="M13.5 8a5.5 5.5 0 1 1-2-4.2M12 1v3.5H8.500" fill="none" stroke="currentColor" stroke-width="2"/>
+        <path class="icon-wait" d="M13.5 8a5.5 5.5 0 1 1-2-4.2M12 1v3.5H8.5" fill="none" stroke="currentColor" stroke-width="2"/>
         <path class="icon-off" d="M3 3l10 10M13 3L3 13" fill="none" stroke="currentColor" stroke-width="2.5"/>
       </svg>
       <span id="status-text"></span>
     </p>
     <button id="try-now" type="button" hidden>Try now</button>
-    <p id="selected-hint" hidden>Token selected. Tap a square.</p>
+    <p id="table-locked" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></svg> Table locked</p>
   </header>
 
-  <p id="notice-saved" class="notice" hidden>Table fit saved.</p>
+  <p id="notice-storage" class="notice warn page-notice" role="alert" hidden></p>
+  <p id="notice-saved" class="notice page-notice" hidden>Table fit saved.</p>
+  <p id="notice-map" class="notice page-notice" hidden></p>
+  <div id="notice-other" class="notice page-notice" hidden>
+    <span><span id="other-text"></span> <span id="other-why" class="hint"></span></span>
+    <button id="show-at-table" type="button" aria-describedby="other-why">Show at table</button>
+  </div>
 
   <div id="play">
     <section id="map-panel" aria-label="Map">
+      <div id="tools" role="group" aria-label="Tools">
+        <button type="button" data-tool="move" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg> Move</button>
+        <button type="button" data-tool="measure" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16L16 3l5 5L8 21zM7 12l2 2M10 9l3 3M13 6l2 2"/></svg> Measure</button>
+        <button type="button" data-tool="areas" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4zM4 12h16M12 4v16"/><path d="M12.5 19.5l7-7M12.5 15.5l3-3M16.5 19.5l3-3" stroke-width="1.5"/></svg> Areas</button>
+        <button type="button" data-tool="table" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18v12H3zM12 9.5v5M9.5 12h5"/></svg> Table</button>
+      </div>
       <div id="notices">
         <p id="notice-offline" class="notice warn" hidden>Not connected. Trying again.</p>
         <p id="notice-table" class="notice warn" hidden></p>
         <p id="notice-screen" class="notice warn" hidden>The table screen size changed. Do table fit again.</p>
-        <p id="notice-overflow" class="notice" hidden>This map is bigger than the table. Edges are cut off.</p>
-        <p id="notice-move" class="notice warn" role="alert" hidden>Move not sent. Try again.</p>
       </div>
-      <div id="map-row">
-        <div id="map-box">
-          <p id="map-loading">Loading map…</p>
-          <div id="map-failed" hidden>
-            <p>The map did not load.</p>
-            <button id="map-retry" type="button">Try again</button>
+      <div id="viewport">
+        <img id="map-image" alt="" draggable="false">
+        <canvas id="areas" aria-hidden="true"></canvas>
+        <svg id="frame" aria-hidden="true"></svg>
+        <div id="map-focus" tabindex="0" role="application" aria-label="Map"></div>
+        <div id="token-layer"></div>
+        <svg id="marks" aria-hidden="true"></svg>
+        <span id="frame-label" class="map-label" aria-hidden="true" hidden>Table</span>
+        <span id="measure-label" class="map-label" aria-hidden="true" hidden></span>
+        <span id="drag-label" class="map-label" aria-hidden="true" hidden></span>
+        <div id="dim" hidden></div>
+        <svg id="overlay"></svg>
+        <div id="zoom" role="group" aria-label="Zoom">
+          <button id="zoom-in" type="button" class="icon" aria-label="Zoom in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button id="zoom-out" type="button" class="icon" aria-label="Zoom out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <button id="zoom-whole" type="button" class="icon" aria-label="Whole map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+        </div>
+        <p id="map-loading">Loading map…</p>
+        <div id="map-failed" hidden>
+          <p>The map did not load.</p>
+          <button id="map-retry" type="button">Try again</button>
+        </div>
+      </div>
+      <section id="action-bar" aria-label="Actions">
+        <div class="tool-panel" data-tool="move">
+          <div class="tool-main">
+            <div class="tool-head"><h2>Move</h2><p id="move-label" class="pad-label"></p></div>
+            <div class="tool-text"><p id="move-text"></p></div>
+            <div id="move-buttons" class="tool-buttons" hidden>
+              <button id="token-shown" type="button"></button>
+              <button id="token-edit" type="button">Edit</button>
+            </div>
           </div>
-          <div id="stage" hidden>
-            <img id="map-image" alt="Map" draggable="false">
+          <div id="move-pad" class="pad" role="group"></div>
+        </div>
+        <div class="tool-panel" data-tool="measure" hidden>
+          <div class="tool-main">
+            <div class="tool-head"><h2>Measure</h2></div>
+            <div class="tool-text"><p id="measure-text"></p><p id="measure-why" class="hint"></p></div>
+            <div class="row measure-row">
+              <label class="check"><input id="measure-show" type="checkbox" aria-describedby="measure-why"> Show at the table</label>
+              <button id="measure-clear" type="button">Clear</button>
+            </div>
           </div>
         </div>
-        <div id="move-pad" class="pad" role="group" aria-label="Move token"></div>
-      </div>
+        <div class="tool-panel" data-tool="areas" hidden>
+          <div id="areas-main" class="tool-main">
+            <div class="tool-head"><h2>Areas</h2></div>
+            <div id="areas-text" class="tool-text"><p id="areas-line"></p><p id="areas-more" class="hint"></p></div>
+            <div class="tool-buttons">
+              <button id="reveal" type="button" class="primary" aria-describedby="areas-text">Reveal</button>
+              <button id="hide" type="button" aria-describedby="areas-text">Hide</button>
+              <button id="select-all" type="button">Select all</button>
+              <button id="undo" type="button">Undo</button>
+            </div>
+          </div>
+        </div>
+        <div class="tool-panel" data-tool="table" hidden>
+          <div id="table-main" class="tool-main">
+            <div class="tool-head"><h2>Table</h2><p class="pad-label">Move table view</p></div>
+            <div id="scale" role="group" aria-label="Scale">
+              <button id="scale-down" type="button" class="icon" aria-label="Smaller squares"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+              <p id="scale-text"></p>
+              <button id="scale-up" type="button" class="icon" aria-label="Larger squares"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            </div>
+            <button id="bring" type="button" aria-describedby="table-text">Bring table here</button>
+            <button id="scale-inch" type="button" aria-describedby="table-text">1 inch squares</button>
+            <button id="follow" type="button" class="toggle" aria-pressed="false">Follow this screen</button>
+            <button id="lock" type="button" class="toggle" aria-pressed="false">Lock table view</button>
+            <div id="table-text"><p></p></div>
+          </div>
+          <div id="table-pad" class="pad" role="group" aria-label="Move table view"></div>
+        </div>
+      </section>
     </section>
 
-    <aside id="setup" aria-labelledby="setup-heading">
+    <nav id="tabs" aria-label="Views">
+      <button id="tab-map" type="button" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/></svg> Map</button>
+      <button id="tab-tokens" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 3.5-7 8-7s8 2 8 7"/></svg> Tokens</button>
+      <button id="tab-maps" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h14v14H7zM17 7V3H3v14h4"/></svg> Maps</button>
+      <button id="tab-setup" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg> Setup</button>
+    </nav>
+
+    <section id="grid-steps" aria-label="Grid" hidden></section>
+    <div id="panel">
+      <section id="tokens" aria-label="Tokens" hidden></section>
+      <section id="maps" aria-label="Maps" hidden></section>
+      <section id="setup" aria-labelledby="setup-heading" hidden>
       <h2 id="setup-heading">Setup</h2>
-      <section>
+      <section class="section">
         <h3>Screens</h3>
         <ul id="screens"></ul>
       </section>
-      <p class="code-line">Join code <strong id="join-code"></strong></p>
-      <section>
+      <p class="section code-line">Join code <strong id="join-code"></strong></p>
+      <section class="section">
         <div class="row">
           <button id="fit-open" type="button" aria-describedby="fit-state fit-why">Table fit</button>
           <span id="fit-state"></span>
         </div>
         <p id="fit-why" class="hint"></p>
       </section>
-      <section aria-labelledby="test-heading">
+      <section class="section" aria-labelledby="test-heading">
         <h3 id="test-heading" tabindex="-1">Load test</h3>
         <div id="test-result" hidden>
           <p id="result-verdict" class="verdict"></p>
@@ -86,8 +168,10 @@
         <form id="test-form" novalidate>
           <p id="test-about"></p>
           <label class="check"><input id="test-video" type="checkbox" checked> Include YouTube video</label>
-          <label for="test-link">YouTube link</label>
-          <input id="test-link" type="url" value="https://www.youtube.com/watch?v=M7lc1UVf-VE" aria-describedby="test-error">
+          <div class="field">
+            <label for="test-link">YouTube link</label>
+            <input id="test-link" type="url" value="https://www.youtube.com/watch?v=M7lc1UVf-VE" aria-describedby="test-error">
+          </div>
           <p id="test-error" class="error" role="alert"></p>
           <button id="test-start" type="submit" aria-describedby="test-why">Start test</button>
           <p id="test-why" class="hint"></p>
@@ -106,15 +190,13 @@
           <p id="answer-error" class="error" role="alert"></p>
         </div>
       </section>
+      <div id="campaign" class="section"></div>
+      <div id="backups" class="section"></div>
       <button id="sign-out" type="button">Sign out this device</button>
       <p id="signout-error" class="error" role="alert"></p>
-    </aside>
+      </section>
+    </div>
   </div>
-
-  <nav id="tabs" aria-label="Views">
-    <button id="tab-map" type="button" aria-current="page">Map</button>
-    <button id="tab-setup" type="button">Setup</button>
-  </nav>
 
   <main id="fit" hidden>
     <p id="fit-waiting" class="notice warn" role="status" hidden></p>
@@ -122,9 +204,9 @@
       <h2 id="fit-1-title" tabindex="-1">Step 1 of 3: Mark the table</h2>
       <form id="size-form" novalidate>
         <p>With a tape measure and dry-erase marker, mark the 4 corners of a rectangle in the middle of the table.</p>
-        <div class="row fields">
-          <label>Width (inches) <input id="width" inputmode="decimal" aria-describedby="size-decimals size-error"></label>
-          <label>Height (inches) <input id="height" inputmode="decimal" aria-describedby="size-decimals size-error"></label>
+        <div class="fields">
+          <label class="field">Width (inches) <input id="width" inputmode="decimal" aria-describedby="size-decimals size-error"></label>
+          <label class="field">Height (inches) <input id="height" inputmode="decimal" aria-describedby="size-decimals size-error"></label>
         </div>
         <p id="size-decimals" class="hint">Use decimals, for example 10.25.</p>
         <p id="diagonal" class="hint"></p>
@@ -167,9 +249,9 @@
       <p>Measure 10 squares across and down, at the centre and each corner. Each should be 10 in, within 1/8 in.</p>
       <button id="wrong" type="button" aria-expanded="false" aria-controls="rescale-form">Squares measure wrong?</button>
       <form id="rescale-form" novalidate hidden>
-        <div class="row fields">
-          <label>10 squares across measure <input id="across" inputmode="decimal" aria-describedby="rescale-decimals rescale-error"></label>
-          <label>10 squares down measure <input id="down" inputmode="decimal" aria-describedby="rescale-decimals rescale-error"></label>
+        <div class="fields">
+          <label class="field">10 squares across measure <input id="across" inputmode="decimal" aria-describedby="rescale-decimals rescale-error"></label>
+          <label class="field">10 squares down measure <input id="down" inputmode="decimal" aria-describedby="rescale-decimals rescale-error"></label>
         </div>
         <p id="rescale-decimals" class="hint">Use decimals, for example 10.25.</p>
         <button id="adjust" type="submit">Adjust</button>
@@ -187,7 +269,6 @@
   </main>
 </div>
 
-<div id="drag-label" aria-hidden="true" hidden></div>
 <p id="live" class="sr" aria-live="polite"></p>
 <dialog id="confirm" aria-labelledby="confirm-text">
   <p id="confirm-text"></p>

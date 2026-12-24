@@ -3,6 +3,7 @@ import type { DmView, TestReason, TestResult } from '../../shared/protocol.ts';
 import { parseYouTubeId } from '../../shared/youtube.ts';
 import { announce, button, byId, el, input, setText } from './dom.ts';
 import type { Ask } from './fit.ts';
+import { UNLOCK_FIRST } from './tools.ts';
 
 const TWO_TABLES = 'Two table displays are open. Close one.';
 
@@ -89,6 +90,7 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
       'no-table': 'Connect the table display first.',
       'two-tables': TWO_TABLES,
       'sound-locked': 'Press Start session on the table first.',
+      'table-locked': UNLOCK_FIRST,
       'table-signed-in': 'The table page is open in a browser that is signed in as DM. Open it in a private window or another browser to test with YouTube.',
     };
     setText(el('test-error'), texts[result.error] ?? 'Not sent. Try again.');
@@ -135,7 +137,7 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
       const { activity } = view;
       const testing = activity.kind === 'test';
       const tableProblem = view.tableCount === 0 ? 'Connect the table display first.'
-        : view.tableCount > 1 ? TWO_TABLES : '';
+        : view.tableCount > 1 ? TWO_TABLES : view.tableView.locked && !testing ? UNLOCK_FIRST : '';
       setText(el('fit-state'), view.fitState === 'done' ? 'Done' : 'Not done');
       setText(el('fit-why'), tableProblem);
       button('fit-open').disabled = !live || testing || tableProblem !== '';

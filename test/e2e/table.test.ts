@@ -1,40 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import type { BrowserContextOptions, Page } from 'playwright';
+import type { Page } from 'playwright';
 import { fakeYouTube, restartWith, shortServerTest, skewableClock, wire } from './helpers.ts';
 import type { Wire } from './helpers.ts';
-import { HD, joinAsDm, openPage, startBrowser, startServer, until } from './real-helpers.ts';
+import type { DmClient } from './dm-client.ts';
+import { HD, openPage, pictureReady, startBrowser, startDmClient, startServer, until } from './real-helpers.ts';
 import type { Opened, Server } from './real-helpers.ts';
 
 type Wired = Opened & { net: Wire };
 
-async function setUp(t: TestContext): Promise<{
-  server: Server; table: Wired; dm(options?: BrowserContextOptions): Promise<Wired>;
-}> {
+async function setUp(t: TestContext): Promise<{ server: Server; table: Wired; dm(): Promise<DmClient> }> {
   const server = await startServer(t);
   const browser = await startBrowser(t, 'document-user-activation-required');
-  async function open(url: string, options: BrowserContextOptions, prepare?: (page: Page) => Promise<void>): Promise<Wired> {
-    let net: Wire | null = null;
-    const opened = await openPage(browser, url, options, async (page) => {
-      net = await wire(page);
-      await prepare?.(page);
-    });
-    assert.ok(net);
-    return { ...opened, net };
-  }
-  const table = await open(`${server.url}/table`, HD, async (page) => {
+  let net: Wire | null = null;
+  const opened = await openPage(browser, `${server.url}/table`, HD, async (page) => {
+    net = await wire(page);
     await fakeYouTube(page);
     await skewableClock(page);
   });
-  return {
-    server, table,
-    async dm(options = {}) {
-      const dm = await open(server.url, options);
-      await joinAsDm(dm.page);
-      return dm;
-    },
-  };
+  assert.ok(net);
+  return { server, table: { ...opened, net }, dm: () => startDmClient(t, server.url) };
 }
 
 const start = (page: Page) => page.getByRole('button', { name: 'Start session' });
@@ -42,13 +28,15 @@ const statuses = (net: Wire) => net.commands.flatMap((c) => (c.name === 'table.s
 const samples = (net: Wire) => net.commands.flatMap((c) => (c.name === 'test.sample' ? [c.sample] : []));
 
 test('start session, map and token, then a lost connection and recovery', async (t) => {
-  const { server, table } = await setUp(t);
+  const { server, table, dm: joinDm } = await setUp(t);
+  const dm = await joinDm();
+  await dm.addToken({ text: 'Thora', at: { col: 19, row: 10 } });
   const { page, problems, net } = table;
   await page.getByText('Press once to turn on sound.').waitFor();
   await until(async () => start(page).evaluate((b) => b === document.activeElement), 'focus on the button');
   await page.keyboard.press('Enter');
   await start(page).waitFor({ state: 'hidden' });
-  await page.locator('#map-image').waitFor();
+  await pictureReady(page);
   await until(() => statuses(net).some((s) => s.audioReady && s.map === 'ready' && s.screen.w === 1920), 'table.status');
 
   // Default fit: 40 px per inch, the 40 x 22 map centred.
@@ -57,13 +45,13 @@ test('start session, map and token, then a lost connection and recovery', async 
   assert.ok(box);
   assert.ok(Math.abs(box.x + box.width / 2 - (160 + 19.5 * 40)) < 2);
   assert.ok(Math.abs(box.y + box.height / 2 - (100 + 10.5 * 40)) < 2);
-  assert.equal((await page.locator('body').innerText()).trim(), '');
+  assert.ok(await page.locator('#message-top').isHidden());
 
   await page.evaluate(() => { document.documentElement.dataset['kept'] = 'yes'; });
   await server.stop();
   await page.locator('#lost-top').waitFor();
   assert.equal(await page.locator('#lost-top').textContent(), 'Reconnecting…');
-  assert.ok(await page.locator('#map-image').isVisible());
+  assert.ok(await page.locator('#picture canvas').isVisible());
   await restartWith(server, { token: { col: 30, row: 10 } });
   await page.locator('#lost').waitFor({ state: 'hidden' });
   await until(async () => (await token.getAttribute('data-col')) === '30', 'the new position');
@@ -80,14 +68,15 @@ test('waiting and map failure messages, and the retry', async (t) => {
   const { page } = await openPage(browser, `${server.url}/table`, HD, async (p) => {
     net = await wire(p);
     net.down();
-    await p.route('**/maps/sample.png', (route) => (broken ? route.abort() : route.continue()));
+    await p.route('**/tiles/*', (route) => (broken ? route.abort() : route.continue()));
   });
   await page.getByRole('status').getByText('Waiting for the DM\'s computer…').waitFor();
   assert.ok(net);
   (net as Wire).up();
   await page.getByRole('status').getByText('Map could not load. Check the DM screen.').waitFor();
   broken = false;
-  await page.locator('#map-image').waitFor();
+  await pictureReady(page);
+  await page.locator('#message-top').waitFor({ state: 'hidden' });
 });
 
 test('a window too small to describe is not reported to the server', async (t) => {
@@ -116,56 +105,21 @@ test('a dragged window edge reports only the size it settles on', async (t) => {
   assert.deepEqual(problems, []);
 });
 
-test('table fit from both pages: size, mouse and keys, ruler grid, save', async (t) => {
-  const { table, dm: openDm } = await setUp(t);
+test('table fit: outline, mouse and keys on the table, ruler grid, save', async (t) => {
+  const { table, dm: joinDm } = await setUp(t);
   const tv = table.page;
-  const dm = await openDm();
-  const phone = dm.page;
+  const dm = await joinDm();
   await start(tv).click();
-
-  await phone.getByRole('button', { name: 'Table fit' }).click();
-  const title = phone.getByRole('heading', { name: 'Step 1 of 3: Mark the table' });
-  await title.waitFor();
-  assert.ok(await title.evaluate((h) => h === document.activeElement));
-  await phone.getByText('Check it is square: both diagonals should measure 50 1/8 in.').waitFor();
-  await phone.locator('#size-decimals').getByText('Use decimals, for example 10.25.').waitFor();
-  await phone.getByLabel('Width (inches)').fill('5');
-  await phone.getByRole('button', { name: 'Next' }).click();
-  await phone.getByText('Enter a size between 10 and 100 inches.').waitFor();
-  await phone.getByLabel('Width (inches)').fill('40.5');
-  await phone.getByLabel('Height (inches)').fill('22');
-  await phone.getByRole('button', { name: 'Next' }).click();
-  await phone.getByRole('heading', { name: 'Step 2 of 3: Put each corner on its mark' }).waitFor();
+  await dm.must({ name: 'fit.open' });
+  await dm.must({ name: 'fit.size', widthIn: 40.5, heightIn: 22 });
   await tv.locator('#top-edge').waitFor();
-  assert.ok(await tv.locator('#map-image').isHidden());
+  assert.ok(await tv.locator('#map-layer').isHidden());
 
   const draft = () => {
-    const activity = dm.net.view()?.activity;
-    return activity?.kind === 'fit' ? activity.draft : null;
+    const { activity } = dm.view();
+    return activity.kind === 'fit' ? activity.draft : null;
   };
   const corner = (i: number) => draft()?.corners[i] ?? { x: 0, y: 0 };
-  const first = { ...corner(0) };
-  await phone.getByRole('button', { name: 'Right', exact: true }).click();
-  await until(() => corner(0).x === first.x + 1, 'a fine nudge');
-  await phone.getByRole('button', { name: 'Coarse' }).click();
-  await phone.getByRole('button', { name: 'Down', exact: true }).click();
-  await until(() => corner(0).y === first.y + 20, 'a coarse nudge');
-
-  // Holding a button repeats.
-  const left = await phone.getByRole('button', { name: 'Left', exact: true }).boundingBox();
-  assert.ok(left);
-  await phone.mouse.move(left.x + 24, left.y + 24);
-  await phone.mouse.down();
-  await until(() => corner(0).x <= first.x - 39, 'repeats');
-  await phone.mouse.up();
-
-  await phone.keyboard.press('3');
-  await until(() => draft()?.selected === 2, 'corner 3 selected');
-  const third = { ...corner(2) };
-  await phone.keyboard.press('Shift+ArrowLeft');
-  await until(() => corner(2).x === third.x - 20, 'keys on the DM page');
-
-  // Keys and mouse on the table.
   const second = { ...corner(1) };
   await tv.keyboard.press('2');
   await tv.keyboard.press('ArrowDown');
@@ -198,81 +152,32 @@ test('table fit from both pages: size, mouse and keys, ruler grid, save', async 
   table.net.release();
   await until(() => corner(3).y === four.y - 1 && draft()?.selected === 3, 'corner 4 moved');
   assert.equal(corner(1).y, two.y + 2);
-  await phone.keyboard.press('3');
-  await until(() => draft()?.selected === 2, 'corner 3 selected again');
 
-  dm.net.failNext('fit.nudge', 'corners-cross');
-  await phone.keyboard.press('ArrowUp');
-  await phone.getByText('Corners cannot cross.').waitFor();
+  table.net.failNext('fit.nudge', 'corners-cross');
+  await tv.keyboard.press('ArrowUp');
+  await tv.getByRole('status').getByText('Corners cannot cross.').waitFor();
 
-  await phone.getByRole('button', { name: 'Reset corners' }).click();
-  const dialog = phone.getByRole('dialog', { name: 'Reset all 4 corners?' });
-  await dialog.waitFor();
-  assert.ok(await dialog.getByRole('button', { name: 'Keep' }).evaluate((b) => b === document.activeElement));
-  await phone.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'hidden' });
-  assert.ok(!dm.net.commands.some((c) => c.name === 'fit.reset'));
-
-  await phone.locator('#to-3').click();
-  await phone.getByRole('heading', { name: 'Step 3 of 3: Check with a ruler' }).waitFor();
+  await dm.must({ name: 'fit.step', step: 3 });
   await until(async () => (await tv.locator('#fit-layer line').count()) > 500, 'the grid and rulers');
-  await phone.getByRole('button', { name: 'Squares measure wrong?' }).click();
-  await phone.getByLabel('10 squares across measure').fill('9.8');
-  await phone.getByLabel('10 squares down measure').fill('10');
-  await phone.getByRole('button', { name: 'Adjust' }).click();
-  await until(() => Math.abs((draft()?.widthIn ?? 0) - 39.69) < 0.001, 'the rescale');
-  await until(async () => (await phone.getByLabel('10 squares across measure').inputValue()) === '', 'cleared fields');
-  const adjusted = phone.locator('#adjusted');
-  await adjusted.getByText('Adjusted. Measure again.').waitFor();
-  await phone.getByLabel('10 squares down measure').pressSequentially('1');
-  assert.equal(await adjusted.textContent(), '');
-
-  dm.net.failNext('fit.save', 'save-failed');
-  await phone.getByRole('button', { name: 'Save' }).click();
-  await phone.getByText('Could not save. Your changes are still here. Try again.').waitFor();
-  await phone.getByRole('button', { name: 'Save' }).click();
-  await phone.getByText('Table fit saved.').first().waitFor();
-  await phone.locator('#fit-state').getByText('Done', { exact: true }).waitFor();
-  await tv.locator('#map-image').waitFor();
-
-  // Cancel asks first, and a lost table disables the steps.
-  await phone.getByRole('button', { name: 'Table fit' }).click();
-  await title.waitFor();
-  await tv.close();
-  await phone.getByText('Table display disconnected. Waiting…').waitFor();
-  // Offline, the DM's own connection is the problem to report, not the table.
-  dm.net.down();
-  await phone.locator('#fit-waiting').getByText('Not connected. Trying again.').waitFor();
-  dm.net.up();
-  await phone.getByText('Table display disconnected. Waiting…').waitFor();
-  assert.ok(await phone.getByRole('button', { name: 'Next' }).isDisabled());
-  await phone.getByRole('button', { name: 'Cancel' }).first().click();
-  await phone.getByRole('button', { name: 'Discard' }).click();
-  await phone.getByRole('button', { name: 'Table fit' }).waitFor();
-  assert.deepEqual([...table.problems, ...dm.problems], []);
+  await dm.must({ name: 'fit.save' });
+  await tv.locator('#map-layer').waitFor({ state: 'attached' });
+  await until(() => tv.locator('#picture canvas').isVisible(), 'the map');
+  assert.equal(dm.view().fitState, 'done');
+  assert.deepEqual(table.problems, []);
 });
 
 test('load test with video: player uncovered, samples, result, reload', async (t) => {
   shortServerTest(t, 8000);
-  const { table, dm: openDm } = await setUp(t);
+  const { table, dm: joinDm } = await setUp(t);
   const tv = table.page;
-  const dm = await openDm();
-  const phone = dm.page;
-  await phone.getByText('Table display: waiting for Start session').waitFor();
-  await phone.getByText('Press Start session on the table first.').waitFor();
+  const dm = await joinDm();
   await start(tv).click();
-  await phone.getByText('Table display: ready').waitFor();
-
-  await phone.getByLabel('YouTube link').fill('https://example.com/nope');
-  await phone.getByRole('button', { name: 'Start test' }).click();
-  await phone.getByText('That is not a YouTube video link.').waitFor();
-  await phone.getByLabel('YouTube link').fill('https://youtu.be/M7lc1UVf-VE');
-  await phone.getByRole('button', { name: 'Start test' }).click();
+  await dm.waitFor((v) => v.table?.audioReady === true, 'a table with sound');
+  await dm.must({ name: 'test.start', url: 'https://youtu.be/M7lc1UVf-VE' });
 
   await until(() => table.net.commands.some((c) => c.name === 'test.running'), 'test.running', 15_000);
   await tv.getByText(/^Load test \d:\d\d left$/).first().waitFor();
   await tv.getByText(/^\d+ frames per second$/).first().waitFor();
-  await phone.getByRole('button', { name: 'Stop test' }).waitFor();
 
   const player = tv.locator('#video iframe');
   const box = await player.boundingBox();
@@ -300,81 +205,54 @@ test('load test with video: player uncovered, samples, result, reload', async (t
   assert.deepEqual(sent.slice(0, -1), Array.from({ length: sent.length - 1 }, (_, i) => i));
   assert.ok((samples(table.net)[0]?.frames ?? 0) > 0);
 
-  await phone.getByText('Did the video and sound play smoothly?').first().waitFor();
+  await dm.waitFor((v) => v.activity.kind === 'test' && v.activity.phase === 'asking', 'the question');
+  await player.waitFor({ state: 'detached' });
   assert.ok(await player.count() === 0);
   await tv.evaluate(() => { document.documentElement.dataset['kept'] = 'yes'; });
-  dm.net.failNext('test.answer', 'wrong-step');
-  await phone.getByRole('button', { name: 'Yes' }).click();
-  await phone.locator('#answer-error').getByText('Not sent. Try again.').waitFor();
-  await phone.getByRole('button', { name: 'Yes' }).click();
-  await phone.locator('#result-verdict').getByText(/^Fail\. The table display struggled: picture was slow/).waitFor();
+  await dm.must({ name: 'test.answer', smooth: true });
+  const { lastTest } = dm.view();
+  assert.equal(lastTest?.verdict, 'fail');
+  assert.deepEqual(lastTest?.reasons, ['slow-picture']);
   await until(async () => (await tv.evaluate(() => document.documentElement.dataset['kept']).catch(() => 'yes')) === undefined, 'the reload');
-  assert.deepEqual([...table.problems, ...dm.problems], []);
+  assert.deepEqual(table.problems, []);
 });
 
 test('load test without video, and stopping it, leaves the page loaded', async (t) => {
-  const { table, dm: openDm } = await setUp(t);
+  const { table, dm: joinDm } = await setUp(t);
   const tv = table.page;
-  const dm = await openDm();
+  const dm = await joinDm();
   await start(tv).click();
-  await dm.page.getByLabel('Include YouTube video').uncheck();
-  await dm.page.getByRole('button', { name: 'Start test' }).click();
+  await dm.waitFor((v) => v.table?.audioReady === true, 'a table with sound');
+  await dm.must({ name: 'test.start', url: null });
   await until(() => table.net.commands.some((c) => c.name === 'test.running'), 'test.running', 15_000);
   await tv.locator('#test-layer img').waitFor();
   assert.ok(await tv.locator('#video').isHidden());
+  assert.ok(await tv.locator('#map-layer').isHidden());
   await tv.evaluate(() => { document.documentElement.dataset['kept'] = 'yes'; });
-  await dm.page.getByRole('button', { name: 'Stop test' }).click();
-  await dm.page.locator('#result-verdict').getByText('Not finished: you stopped it').waitFor();
-  await tv.locator('#map-image').waitFor();
+  await dm.must({ name: 'test.stop' });
+  assert.deepEqual(dm.view().lastTest?.reasons, ['stopped']);
+  await until(() => tv.locator('#picture canvas').isVisible(), 'the map');
   assert.equal(await tv.locator('#test-layer img').count(), 0);
   assert.equal(await tv.evaluate(() => document.documentElement.dataset['kept']), 'yes');
 });
 
-test('phone: the question and the result of a test are brought into view', async (t) => {
-  shortServerTest(t, 2500);
-  const { table, dm: openDm } = await setUp(t);
-  await start(table.page).click();
-  const { page, problems } = await openDm({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  await page.getByRole('button', { name: 'Setup' }).click();
-  await page.getByLabel('Include YouTube video').uncheck();
-  await page.getByRole('button', { name: 'Start test' }).click();
-  await page.getByRole('button', { name: 'Stop test' }).waitFor();
-  const heading = page.getByRole('heading', { name: 'Load test' });
-  const focused = () => heading.evaluate((h) => h === document.activeElement);
-
-  // The DM goes back to the map while the test runs.
-  await page.getByRole('button', { name: 'Map', exact: true }).click();
-  const yes = page.getByRole('button', { name: 'Yes' });
-  await yes.waitFor({ timeout: 20_000 });
-  assert.ok(await focused());
-  const box = await yes.boundingBox();
-  assert.ok(box && box.y >= 0 && box.y + box.height <= 844);
-
-  await yes.focus();
-  await page.keyboard.press('Enter');
-  await page.locator('#result-verdict').waitFor();
-  assert.ok(await focused(), 'focus is not lost with the buttons');
-  const verdict = await page.locator('#result-verdict').boundingBox();
-  assert.ok(verdict && verdict.y >= 0 && verdict.y + verdict.height <= 844);
-  assert.deepEqual(problems, []);
-});
-
 test('YouTube\'s script is not fetched when this browser may be signed in as DM', async (t) => {
-  const { table, dm: openDm } = await setUp(t);
+  const { table, dm: joinDm } = await setUp(t);
   const tv = table.page;
   let fetched = 0;
   tv.on('request', (request) => void (request.url().startsWith('https://www.youtube.com/') && fetched++));
-  const dm = await openDm();
+  const dm = await joinDm();
   await start(tv).click();
+  await dm.waitFor((v) => v.table?.audioReady === true, 'a table with sound');
   // Signed in after the server last looked, or the answer cannot be had at all.
   for (const answer of ['signed-in', 'unreachable'] as const) {
     await tv.route('**/api/session', (route) => (answer === 'signed-in'
       ? route.fulfill({ json: { signedIn: true } })
       : route.abort()));
-    await dm.page.getByRole('button', { name: 'Start test' }).click();
-    await dm.page.getByRole('button', { name: 'Start test' }).waitFor();
+    await dm.must({ name: 'test.start', url: 'https://youtu.be/M7lc1UVf-VE' });
     await until(() => table.net.commands.filter((c) => c.name === 'test.failed').length === (answer === 'signed-in' ? 1 : 2), answer);
-    await dm.page.locator('#result-verdict').getByText('Not finished: video could not load (is there internet?)').waitFor();
+    await dm.waitFor((v) => v.activity.kind === 'play', 'the end of the test');
+    assert.deepEqual(dm.view().lastTest?.reasons, ['video-not-loaded']);
     await tv.unroute('**/api/session');
   }
   assert.equal(fetched, 0);

@@ -5,20 +5,27 @@ import { WebSocketServer } from 'ws';
 import type { ServerOptions, WebSocket } from 'ws';
 import { isClientId, parseClientMessage } from '../shared/parse.ts';
 import { CLOSE, TIMING } from '../shared/protocol.ts';
-import type { Role, ServerMessage } from '../shared/protocol.ts';
+import type { Command, Role, ServerMessage } from '../shared/protocol.ts';
 import type { Auth } from './auth.ts';
 import { mayActAsDm, passesGuard, splitUrl } from './http.ts';
 import { callerOf } from './network.ts';
-import type { Session } from './session.ts';
+import type { Actor, Session, Urgency } from './session.ts';
 import { messageOf } from './store.ts';
 
-const MAX_MESSAGE_BYTES = 4096;
+/** A DM's set of squares for the largest map does not fit in 4 KB. */
+const MAX_MESSAGE_BYTES: Record<Role, number> = { table: 4096, dm: 16 * 1024 };
 const MAX_MESSAGES_PER_SECOND = 60;
 const MAX_TABLES = 16;
 const MAX_TABLES_PER_ADDRESS = 4;
 const MAX_DMS = 16;
 /** A client that lets this much pile up is not reading, and is dropped. */
-const MAX_UNSENT_BYTES = 256 * 1024;
+const MAX_UNSENT_BYTES: Record<Role, number> = { table: 256 * 1024, dm: 1024 * 1024 };
+/** Results waiting for a view, which is about two seconds of messages at the limit. */
+const MAX_WAITING_RESULTS = 120;
+/** Table moves, because each accepted one costs a disk flush. */
+const MAX_TABLE_MOVES_PER_ADDRESS = 5;
+const MAX_TABLE_MOVES = 10;
+const MOVE_WINDOW_MS = 1000;
 /** How long a client may take to answer a close. */
 const CLOSE_TIMEOUT_MS = 2000;
 /**
@@ -28,7 +35,7 @@ const CLOSE_TIMEOUT_MS = 2000;
 const MAX_UPGRADES = 20;
 const UPGRADE_WINDOW_MS = 10_000;
 /** Changes that guests can cause at will are sent at most once in this time. */
-const GROUP_MS = 50;
+const GROUP_MS: Record<Role, number> = { table: 50, dm: 250 };
 const MAX_CONNECT_LINES_PER_MINUTE = 30;
 const GOING_AWAY = 1001;
 const INTERNAL_ERROR = 1011;
@@ -39,6 +46,12 @@ interface Conn {
   credentialId: string | null;
   lastHeard: number;
   windowStart: number; heardInWindow: number;
+  /** A view is on its way out. At most one more waits, and it is built when its turn comes. */
+  sending: boolean; viewDue: boolean;
+  /** Results that wait for the view with their change. */
+  results: ServerMessage[];
+  /** The `rev` of the last view, for a table: the same `rev` is not sent twice. */
+  sentRev: number;
   /** Set as soon as we stop using it, which is before the socket has closed. */
   gone: boolean;
 }
@@ -65,18 +78,23 @@ function parseRole(v: string | null): Role | null {
 export function createSockets(o: SocketsOptions): Sockets {
   const { session, auth } = o;
   const conns = new Set<Conn>();
-  // closeTimeout is missing from @types/ws.
-  const wsOptions: ServerOptions & { closeTimeout: number } = {
-    noServer: true, clientTracking: false, perMessageDeflate: false,
-    maxPayload: MAX_MESSAGE_BYTES,
-    autoPong: false, // answered below, so that pings count towards the message limit
-    closeTimeout: CLOSE_TIMEOUT_MS,
-  };
-  const wss = new WebSocketServer(wsOptions);
+  function createWss(role: Role): WebSocketServer {
+    // closeTimeout is missing from @types/ws.
+    const options: ServerOptions & { closeTimeout: number } = {
+      noServer: true, clientTracking: false, perMessageDeflate: false,
+      maxPayload: MAX_MESSAGE_BYTES[role],
+      autoPong: false, // answered below, so that pings count towards the message limit
+      closeTimeout: CLOSE_TIMEOUT_MS,
+    };
+    return new WebSocketServer(options);
+  }
+  const wss: Record<Role, WebSocketServer> = { table: createWss('table'), dm: createWss('dm') };
   /** When each address opened its latest WebSockets. */
   const upgradesAt = new Map<string, number[]>();
-  let pendingBroadcast: NodeJS.Timeout | null = null;
+  let tableMoves: { address: string; at: number }[] = [];
+  const pending: Record<Role, NodeJS.Timeout | null> = { table: null, dm: null };
   let nextId = 1;
+  let closing = false;
   let linesSince = 0;
   let lines = 0;
 
@@ -108,26 +126,52 @@ export function createSockets(o: SocketsOptions): Sockets {
     forget(conn);
   }
 
-  function send(conn: Conn, message: ServerMessage): void {
+  function send(conn: Conn, message: ServerMessage, sent?: () => void): void {
     if (conn.gone || conn.ws.readyState !== conn.ws.OPEN) return;
-    if (conn.ws.bufferedAmount > MAX_UNSENT_BYTES) terminate(conn);
-    else conn.ws.send(JSON.stringify(message));
+    if (conn.ws.bufferedAmount > MAX_UNSENT_BYTES[conn.role]) terminate(conn);
+    else conn.ws.send(JSON.stringify(message), sent);
   }
 
+  /** Sends the newest view now, or once the one before it has left. */
   function sendView(conn: Conn): void {
-    send(conn, { t: 'view', view: session.viewFor(actorOf(conn)) });
+    if (conn.gone) return;
+    if (conn.sending) {
+      conn.viewDue = true;
+      return;
+    }
+    conn.viewDue = false;
+    const view = session.viewFor(actorOf(conn));
+    if (view.role === 'table' && view.rev === conn.sentRev) return;
+    conn.sentRev = view.rev;
+    conn.sending = true;
+    send(conn, { t: 'view', view }, () => {
+      conn.sending = false;
+      if (conn.viewDue) sendView(conn);
+      // Sent in order, so each result follows the view above.
+      for (const result of conn.results.splice(0)) send(conn, result);
+    });
   }
 
-  function broadcast(): void {
-    if (pendingBroadcast) clearTimeout(pendingBroadcast);
-    pendingBroadcast = null; // these views already contain whatever was waiting
+  function sendResult(conn: Conn, result: ServerMessage): void {
+    if (!conn.viewDue) send(conn, result);
+    else if (conn.results.length >= MAX_WAITING_RESULTS) terminate(conn);
+    else conn.results.push(result);
+  }
+
+  function broadcast(role: Role): void {
+    const timer = pending[role];
+    if (timer) clearTimeout(timer);
+    pending[role] = null; // these views already contain whatever was waiting
     for (const conn of [...conns]) {
-      if (!conn.gone) sendView(conn);
+      if (conn.role === role) sendView(conn);
     }
   }
 
-  function broadcastSoon(): void {
-    pendingBroadcast ??= setTimeout(broadcast, GROUP_MS);
+  function onChange(urgency: Urgency): void {
+    for (const role of ['table', 'dm'] as const) {
+      if (urgency === 'now') broadcast(role);
+      else pending[role] ??= setTimeout(() => broadcast(role), GROUP_MS[role]);
+    }
   }
 
   /**
@@ -147,8 +191,18 @@ export function createSockets(o: SocketsOptions): Sockets {
     return true;
   }
 
-  const actorOf = (conn: Conn): { kind: 'screen'; role: Role; connId: string } =>
-    ({ kind: 'screen', role: conn.role, connId: conn.id });
+  /** Counts a move by a table. False if there were too many; refused ones are not counted. */
+  function countTableMove(address: string): boolean {
+    const now = performance.now();
+    tableMoves = tableMoves.filter(({ at }) => now - at < MOVE_WINDOW_MS);
+    const fromSame = tableMoves.filter((move) => move.address === address).length;
+    if (tableMoves.length >= MAX_TABLE_MOVES || fromSame >= MAX_TABLE_MOVES_PER_ADDRESS) return false;
+    tableMoves.push({ address, at: now });
+    return true;
+  }
+
+  const actorOf = (conn: Conn): Actor =>
+    ({ kind: 'screen', role: conn.role, connId: conn.id, clientId: conn.clientId });
 
   /** Notes that the client is alive. False, after closing it, if it sends too much. */
   function hear(conn: Conn): boolean {
@@ -168,8 +222,15 @@ export function createSockets(o: SocketsOptions): Sockets {
   async function receive(conn: Conn, raw: string | null): Promise<void> {
     const message = raw === null ? null : parseClientMessage(raw);
     if (!message) return close(conn, CLOSE.badMessage);
-    const result = await session.handle(actorOf(conn), message.cmd);
-    send(conn, { t: 'result', id: message.id, result });
+    const { id, cmd } = message;
+    const result = isTooFast(conn, cmd)
+      ? { ok: false as const, error: 'busy' as const }
+      : await session.handle(actorOf(conn), cmd);
+    sendResult(conn, { t: 'result', id, result });
+  }
+
+  function isTooFast(conn: Conn, cmd: Command): boolean {
+    return conn.role === 'table' && cmd.name === 'token.move' && !countTableMove(conn.address);
   }
 
   function listen(conn: Conn): void {
@@ -182,7 +243,7 @@ export function createSockets(o: SocketsOptions): Sockets {
       });
     });
     ws.on('ping', (data) => {
-      if (hear(conn) && ws.bufferedAmount <= MAX_UNSENT_BYTES) ws.pong(data);
+      if (hear(conn) && ws.bufferedAmount <= MAX_UNSENT_BYTES[conn.role]) ws.pong(data);
     });
     ws.on('pong', () => void hear(conn));
     ws.on('close', () => forget(conn));
@@ -204,6 +265,7 @@ export function createSockets(o: SocketsOptions): Sockets {
   }
 
   function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, secure: boolean): void {
+    if (closing) return refuse(socket, '503 Service Unavailable');
     const caller = callerOf(req.socket);
     if (!caller) return void socket.destroy();
     if (!passesGuard(req, secure, true)) return refuse(socket, '403 Forbidden');
@@ -221,7 +283,7 @@ export function createSockets(o: SocketsOptions): Sockets {
     const credentialId = role === 'dm' ? deviceId : null;
     if (role === 'dm' && (credentialId === null || !mayActAsDm(caller, secure, o.tlsOn))) {
       // Accepted first, because a browser cannot read the reason for a refused upgrade.
-      wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.dm.handleUpgrade(req, socket, head, (ws) => {
         ws.on('error', () => undefined);
         ws.close(CLOSE.signedOut);
       });
@@ -238,25 +300,26 @@ export function createSockets(o: SocketsOptions): Sockets {
         others.filter((c) => c.address === address).length >= MAX_TABLES_PER_ADDRESS;
     if (full) return refuse(socket, '503 Service Unavailable');
 
-    wss.handleUpgrade(req, socket, head, (ws) => {
+    wss[role].handleUpgrade(req, socket, head, (ws) => {
       ws.on('error', () => undefined); // ws closes the connection itself; 'close' follows
       if (old) close(old, CLOSE.replaced);
       const now = performance.now();
       const conn: Conn = {
         id: String(nextId++), ws, role, clientId, address, credentialId,
-        lastHeard: now, windowStart: now, heardInWindow: 0, gone: false,
+        lastHeard: now, windowStart: now, heardInWindow: 0,
+        sending: false, viewDue: false, results: [], sentRev: -1, gone: false,
       };
       conns.add(conn);
       listen(conn);
       send(conn, { t: 'welcome', role, build: o.build });
-      if (role === 'dm') session.dmJoined(conn.id);
+      if (role === 'dm') session.dmJoined(conn.id, clientId);
       else session.tableJoined(conn.id, () => deviceId !== null && auth.isActive(deviceId));
       sendView(conn); // the other screens hear of it a moment later
       if (!old) logConnected(role);
     });
   }
 
-  session.onChange((urgency) => (urgency === 'now' ? broadcast() : broadcastSoon()));
+  session.onChange(onChange);
   const heartbeat = setInterval(beat, TIMING.beatMs);
 
   return {
@@ -275,8 +338,9 @@ export function createSockets(o: SocketsOptions): Sockets {
       }
     },
     close() {
+      closing = true;
       clearInterval(heartbeat);
-      if (pendingBroadcast) clearTimeout(pendingBroadcast);
+      for (const timer of Object.values(pending)) if (timer) clearTimeout(timer);
       for (const conn of conns) {
         conn.gone = true; // the session is closing too and must not record these as losses
         conn.ws.close(GOING_AWAY);

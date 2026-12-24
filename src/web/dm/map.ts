@@ -1,89 +1,263 @@
-/** The DM's map and token: drag, tap, keyboard and move pad. */
-import type { Command, DmView, MoveInput, Square, TokenView } from '../../shared/protocol.ts';
-import { announce, button, byId, el, setText } from './dom.ts';
+/** Move tool and the tokens on the map: drag, tap, keyboard and pad. */
+import type { DmToken, MoveInput, Point, Square } from '../../shared/protocol.ts';
+import { sizeInSquares } from '../../shared/squares.ts';
+import { announce, button, byId, createSettle, el, focusMap, ignoreHeldEnter, setText } from './dom.ts';
+import { svg } from './marks.ts';
 import { buildPad } from './pad.ts';
+import { placeLabel } from './stage.ts';
+import type { Gesture } from './stage.ts';
+import { describe, NOT_SENT, panMap } from './tools.ts';
+import type { MapParts, Tool } from './tools.ts';
 
-const DRAG_PX = 8;
 const UNCONFIRMED_MS = 1000;
-/** How far the selection ring reaches past the token's circle (.token.selected span in style.css). */
+const GLIDE_MS = 150;
+const FAR = 5;
+const GRAB_PX = 44;
+const MIN_DISC_PX = 14;
+const SMALL_DISC_PX = 28;
+/** How far the selection ring reaches past the token (.token.selected .halo in style.css). */
 const RING_PX = 7;
-
-export type Send = (cmd: Command) => Promise<{ ok: boolean }>;
+const START = 'Tap a token to select it.';
+const MOVE_NOT_SENT = 'Move not sent. Try again.';
+/** Percent of the disc: a circle for players, a square with cut corners for monsters. */
+const SHAPES = {
+  player: 'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0Z',
+  monster: 'M22 0H78L100 22V78L78 100H22L0 78V22Z',
+} as const;
+const EYE = 'M2 12c3-5 6-7 10-7s7 2 10 7c-3 5-6 7-10 7s-7-2-10-7zM4 3l16 18';
 
 interface Pending { to: Square; seq: number; slow: boolean; timer: number }
-interface Drag {
-  id: string; pointerId: number; startX: number; startY: number;
-  /** Pointer position relative to the token's centre when picked up. */
-  offsetX: number; offsetY: number;
-  moved: boolean; to: Square | null;
+interface Placed {
+  button: HTMLButtonElement; disc: HTMLElement; image: HTMLImageElement; number: HTMLElement; token: DmToken;
+  /** Its place in squares, as drawn. */
+  at: Square; glide: number;
 }
 
-export interface MapView {
-  update(view: DmView): void;
-  setLive(live: boolean, dimmed: boolean): void;
+const same = (a: Square, b: Square): boolean => a.col === b.col && a.row === b.row;
+const capital = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
+
+function spoken(t: DmToken, at: Square): string {
+  const seen = !t.shown ? ['hidden from players'] : t.inHiddenArea ? ['in a hidden area'] : [];
+  return [t.name, t.kind, capital(t.size), ...seen, ...t.conditions.map(capital), describe(at)].join(', ');
 }
 
-const describe = ({ col, row }: Square): string => `column ${col + 1}, row ${row + 1}`;
-const label = (at: Square): string => `Token, ${describe(at)}`;
+export interface MoveTool extends Tool {
+  /** This device is removing the token itself, so its going needs no message. */
+  removing(tokenId: string): void;
+}
 
-export function createMap(send: Send): MapView {
-  const stage = el('stage');
-  const image = byId('map-image', HTMLImageElement);
+export function createMoveTool(
+  { ctx, stage }: MapParts, isOn: () => boolean, edit: (tokenId: string) => void,
+): MoveTool {
+  const layer = el('token-layer');
   const dragLabel = el('drag-label');
-  const tokens = new Map<string, HTMLButtonElement>();
+  const padMiddle = document.createElement('span');
+  padMiddle.className = 'pad-middle';
+  padMiddle.setAttribute('aria-hidden', 'true');
+  const panIcon = document.querySelector('#tools [data-tool="move"] svg')?.cloneNode(true);
+  const placed = new Map<string, Placed>();
   const pending = new Map<string, Pending>();
   const announced = new Map<string, string>();
-  let view: DmView | null = null;
-  let live = false;
+  const removed = new Set<string>();
   let selected: string | null = null;
-  let drag: Drag | null = null;
-  let mapUrl = '';
+  let drag: { id: string; to: Square | null } | null = null;
+  let mapId = '';
   let seq = 0;
+  let message = '';
+  let isError = false;
+  let sending = false;
 
-  const serverToken = (id: string): TokenView | undefined => view?.tokens.find((t) => t.id === id);
-  const position = (t: TokenView): Square => pending.get(t.id)?.to ?? t;
+  const tokenOf = (id: string | null): DmToken | undefined => ctx.view()?.open.tokens.find((t) => t.id === id);
+  const position = (t: DmToken): Square => pending.get(t.id)?.to ?? { col: t.col, row: t.row };
+  const canMove = (): boolean => ctx.live() && stage.ready() && stage.grid() !== null;
+
+  /** Keeps a token of this size wholly on the map. */
+  function onMap(at: Square, t: DmToken): Square {
+    const side = sizeInSquares(t.size);
+    const { cols, rows } = stage.grid() ?? { cols: side, rows: side };
+    return {
+      col: Math.min(Math.max(at.col, 0), cols - side), row: Math.min(Math.max(at.row, 0), rows - side),
+    };
+  }
+
+  // ---- Drawing
+
+  function create(t: DmToken): Placed {
+    const element = document.createElement('button');
+    element.type = 'button';
+    element.className = 'token';
+    const disc = document.createElement('span');
+    disc.className = 'disc';
+    const image = document.createElement('img');
+    image.alt = '';
+    image.draggable = false;
+    const lines = (...names: string[]): SVGElement => {
+      const drawing = svg('svg', { viewBox: '0 0 100 100', 'aria-hidden': 'true' });
+      drawing.append(...names.map((name) => svg('path', { class: name, d: SHAPES[t.kind] })));
+      return drawing;
+    };
+    const eye = svg('svg', { class: 'eye', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.5' });
+    eye.append(svg('path', { d: EYE }), svg('circle', { cx: '12', cy: '12', r: '2.5' }));
+    // The rings are under the picture, so that they never cover a small one.
+    const number = document.createElement('span');
+    number.className = 'number';
+    disc.append(lines('halo', 'edge'), image, lines('rim', 'ring-dark', 'ring-light'), eye, number);
+    element.append(disc);
+    element.dataset['kind'] = t.kind;
+    element.addEventListener('click', (e) => {
+      if (e.detail === 0) toggle(t.id); // Enter or Space; the stage handles presses
+    });
+    element.addEventListener('keydown', (e) => {
+      const delta = {
+        ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+      }[e.key];
+      if (!delta) return;
+      e.preventDefault();
+      step(t.id, (delta[0] ?? 0) * (e.shiftKey ? FAR : 1), (delta[1] ?? 0) * (e.shiftKey ? FAR : 1), 'keys');
+    });
+    layer.append(element);
+    const entry: Placed = { button: element, disc, image, number, token: t, at: position(t), glide: 0 };
+    placed.set(t.id, entry);
+    return entry;
+  }
+
+  let drawnZoom = 0;
+  function putInPlace(p: Placed): void {
+    const g = stage.grid();
+    if (!g) return;
+    const { zoom } = stage.camera();
+    const side = sizeInSquares(p.token.size);
+    const w = g.cellW * zoom;
+    const h = g.cellH * zoom;
+    p.button.style.left = `${(g.x0 + (p.at.col + side / 2) * g.cellW) * zoom}px`;
+    p.button.style.top = `${(g.y0 + (p.at.row + side / 2) * g.cellH) * zoom}px`;
+    const size = Math.max(MIN_DISC_PX, Math.min(w, h) * (p.token.size === 'tiny' ? 0.5 : side * 0.9));
+    p.disc.style.width = p.disc.style.height = `${size}px`;
+    p.disc.style.setProperty('--number', `${Math.min(Math.max(10, size * 0.3), 22)}px`);
+    p.button.classList.toggle('small', size < SMALL_DISC_PX);
+    p.button.style.width = `${Math.max(GRAB_PX, w * side)}px`;
+    p.button.style.height = `${Math.max(GRAB_PX, h * side)}px`;
+  }
+  stage.onDraw(() => {
+    if (!stage.grid()) return;
+    const { x, y } = stage.toView({ x: 0, y: 0 });
+    const g = stage.grid();
+    const { zoom } = stage.camera();
+    layer.style.transform = `translate(${x - (g?.x0 ?? 0) * zoom}px, ${y - (g?.y0 ?? 0) * zoom}px)`;
+    if (zoom === drawnZoom) return;
+    drawnZoom = zoom;
+    for (const p of placed.values()) putInPlace(p);
+  });
+
+  function drawTokens(): void {
+    const tokens = ctx.view()?.open.tokens ?? [];
+    const ids = new Set(tokens.map((t) => t.id));
+    for (const [id, p] of placed) {
+      if (ids.has(id)) continue;
+      p.button.remove();
+      placed.delete(id);
+      announced.delete(id);
+    }
+    for (const t of tokens) {
+      const p = placed.get(t.id) ?? create(t);
+      const at = (drag?.id === t.id && drag.to) || position(t);
+      if (!same(at, p.at) && drag?.id !== t.id) {
+        window.clearTimeout(p.glide);
+        p.button.classList.add('glide');
+        p.glide = window.setTimeout(() => p.button.classList.remove('glide'), GLIDE_MS);
+      }
+      p.token = t;
+      p.at = at;
+      setText(p.number, /\d+$/.exec(t.name)?.[0] ?? '');
+      putInPlace(p);
+      const url = `/art/${t.art}.svg`;
+      if (p.image.getAttribute('src') !== url) p.image.src = url;
+      const { classList } = p.button;
+      classList.toggle('selected', selected === t.id);
+      classList.toggle('unconfirmed', pending.get(t.id)?.slow === true);
+      classList.toggle('not-shown', !t.shown);
+      classList.toggle('has-condition', t.conditions.length > 0);
+      classList.toggle('in-hidden', t.shown && t.inHiddenArea);
+      const label = spoken(t, position(t));
+      if (p.button.getAttribute('aria-label') !== label) p.button.setAttribute('aria-label', label);
+      p.button.setAttribute('aria-pressed', String(selected === t.id));
+      p.button.disabled = !canMove() || !isOn();
+      // Small ones stay in reach on top of large ones.
+      p.button.style.zIndex = String(selected === t.id ? 9 : 5 - sizeInSquares(t.size));
+    }
+  }
 
   function render(): void {
-    if (!view) return;
-    const { map } = view;
-    for (const [id, element] of tokens) {
-      if (!serverToken(id)) {
-        element.remove();
-        tokens.delete(id);
+    const view = ctx.view();
+    if (view && view.open.id !== mapId) {
+      mapId = view.open.id;
+      selected = null;
+      announced.clear();
+    }
+    if (view && selected !== null && !tokenOf(selected)) {
+      if (!removed.has(selected)) say('This token was deleted.');
+      selected = null;
+      drag = null;
+    }
+    drawTokens();
+    if (!drag) dragLabel.hidden = true;
+
+    const t = tokenOf(selected);
+    const label = t ? `Move ${t.name}` : 'Pan map';
+    setText(el('move-label'), label);
+    el('move-pad').setAttribute('aria-label', label);
+    const hasGrid = !stage.ready() || stage.grid() !== null;
+    setText(el('move-text'), message || (t ? `${t.name}. Tap a square.` : hasGrid ? START : 'Grid not set'));
+    el('move-text').classList.toggle('error', isError && message !== '');
+    el('move-buttons').hidden = !t;
+    setText(button('token-shown'), t?.shown ? 'Hide from players' : 'Show to players');
+    button('token-shown').disabled = !ctx.live() || sending;
+    for (const b of padButtons) b.disabled = t ? !canMove() : !stage.ready();
+    const key = t ? `${t.art} ${t.kind}` : 'pan';
+    if (padMiddle.dataset['key'] !== key) {
+      padMiddle.dataset['key'] = key;
+      padMiddle.replaceChildren();
+      if (t) {
+        const image = document.createElement('img');
+        image.src = `/art/${t.art}.svg`;
+        image.alt = '';
+        image.dataset['kind'] = t.kind;
+        padMiddle.append(image);
+      } else if (panIcon) {
+        padMiddle.append(panIcon);
       }
     }
-    for (const token of view.tokens) {
-      const element = tokens.get(token.id) ?? addToken(token.id);
-      const at = (drag?.id === token.id && drag.moved && drag.to) || position(token);
-      element.style.left = `${((at.col + 0.5) / map.cols) * 100}%`;
-      element.style.top = `${((at.row + 0.5) / map.rows) * 100}%`;
-      element.classList.toggle('selected', selected === token.id);
-      element.classList.toggle('unconfirmed', pending.get(token.id)?.slow === true);
-      element.classList.toggle('dragging', drag?.id === token.id && drag.moved);
-      element.setAttribute('aria-label', label(position(token)));
-      element.setAttribute('aria-pressed', String(selected === token.id));
-      element.disabled = !live;
-    }
-    el('selected-hint').hidden = selected === null;
-    for (const b of padButtons) b.disabled = !live || view.tokens.length === 0;
+    for (const token of view?.open.tokens ?? []) sayPlace(token, position(token));
   }
 
+  function say(words: string, error = false): void {
+    message = words;
+    isError = error;
+    announce(words);
+  }
   /** Says where a token is, once per change. The first sight of a token is silent. */
-  function say(id: string, at: Square): void {
-    const text = label(at);
-    const before = announced.get(id);
-    announced.set(id, text);
-    if (before !== undefined && before !== text) announce(text);
+  function sayPlace(t: DmToken, at: Square): void {
+    const words = `${t.name}, ${describe(at)}`;
+    const before = announced.get(t.id);
+    announced.set(t.id, words);
+    if (before !== undefined && before !== words) announce(words);
   }
 
-  async function move(id: string, to: Square, input: MoveInput): Promise<void> {
-    const token = serverToken(id);
-    if (!view || !live || !token) return;
-    const { cols, rows } = view.map;
-    if (to.col < 0 || to.row < 0 || to.col >= cols || to.row >= rows) return;
-    const from = position(token);
-    if (to.col === from.col && to.row === from.row) return;
+  // ---- Moving
 
+  async function move(id: string, target: Square, input: MoveInput): Promise<void> {
+    const token = tokenOf(id);
+    const view = ctx.view();
+    if (!view || !token || !canMove()) {
+      if (token) say(MOVE_NOT_SENT, true);
+      render();
+      return;
+    }
+    const to = onMap(target, token);
+    if (same(to, position(token))) {
+      render();
+      return;
+    }
     window.clearTimeout(pending.get(id)?.timer);
     const mine: Pending = {
       to, seq: ++seq, slow: false,
@@ -93,208 +267,190 @@ export function createMap(send: Send): MapView {
       }, UNCONFIRMED_MS),
     };
     pending.set(id, mine);
-    el('notice-move').hidden = true;
-    say(id, to);
+    message = '';
     render();
 
-    const result = await send({ name: 'token.move', tokenId: id, to, input });
+    const result = await ctx.send({ name: 'token.move', mapId: view.open.id, tokenId: id, to, input });
     if (pending.get(id)?.seq === mine.seq) {
       window.clearTimeout(mine.timer);
       pending.delete(id);
     }
     if (!result.ok) {
-      el('notice-move').hidden = false;
-      const now = serverToken(id);
-      if (now) announced.set(id, label(position(now)));
+      const now = tokenOf(id);
+      if (now) announced.set(id, `${now.name}, ${describe(position(now))}`);
+      if (now) say(MOVE_NOT_SENT, true);
     }
     render();
   }
+  function step(id: string, dx: number, dy: number, input: MoveInput): void {
+    const token = tokenOf(id);
+    if (!token) return;
+    const from = position(token);
+    void move(id, { col: from.col + dx, row: from.row + dy }, input);
+  }
 
-  function squareAt(x: number, y: number): Square | null {
-    if (!view) return null;
-    const r = stage.getBoundingClientRect();
-    if (x < r.left || y < r.top || x >= r.right || y >= r.bottom) return null;
+  function select(id: string | null): void {
+    selected = id;
+    message = '';
+    render();
+    const token = tokenOf(id);
+    if (token) announce(`${token.name}. Tap a square.`);
+  }
+  const toggle = (id: string): void => select(selected === id ? null : id);
+
+  // ---- Presses
+
+  function middleOf(p: Placed): Point {
+    const side = sizeInSquares(p.token.size);
+    return stage.toView({ x: p.at.col + side / 2, y: p.at.row + side / 2 });
+  }
+  /** Whether a point is within `extra` px of a token's picture. */
+  function isOnDisc(p: Placed, at: Point, extra: number): boolean {
+    const m = middleOf(p);
+    return Math.hypot(at.x - m.x, at.y - m.y) <= p.disc.offsetWidth / 2 + extra;
+  }
+  function covers(p: Placed, at: Point): boolean {
+    const s = stage.squareAt(at);
+    const side = sizeInSquares(p.token.size);
+    return s !== null && s.col >= p.at.col && s.row >= p.at.row && s.col < p.at.col + side && s.row < p.at.row + side;
+  }
+  /** The nearest of the tokens that pass the test, small ones first when two lie on each other. */
+  function nearest(at: Point, test: (p: Placed) => boolean): Placed | null {
+    let best: Placed | null = null;
+    let least = Infinity;
+    for (const p of placed.values()) {
+      if (!test(p)) continue;
+      const m = middleOf(p);
+      const far = Math.hypot(at.x - m.x, at.y - m.y) / Math.max(GRAB_PX, p.disc.offsetWidth);
+      if (far > least) continue;
+      best = p;
+      least = far;
+    }
+    return best;
+  }
+  function inGrabArea(p: Placed, at: Point): boolean {
+    const m = middleOf(p);
+    return Math.abs(at.x - m.x) <= p.button.offsetWidth / 2 && Math.abs(at.y - m.y) <= p.button.offsetHeight / 2;
+  }
+
+  function tap(at: Point): void {
+    if (!canMove()) return;
+    const mine = selected === null ? null : placed.get(selected) ?? null;
+    if (!mine) {
+      const hit = nearest(at, (p) => inGrabArea(p, at));
+      if (hit) select(hit.token.id);
+      return;
+    }
+    if (isOnDisc(mine, at, RING_PX) || covers(mine, at)) {
+      select(null);
+      return;
+    }
+    // The grab area of a small token reaches over its neighbours, where a tap means the square.
+    const other = nearest(at, (p) => p !== mine && (isOnDisc(p, at, 2) || covers(p, at)));
+    if (other) {
+      select(other.token.id);
+      return;
+    }
+    const to = stage.squareAt(at);
+    if (!to) return;
+    selected = null;
+    void move(mine.token.id, to, 'tap');
+  }
+
+  function dragToken(p: Placed, from: Point): Gesture['drag'] {
+    const { id } = p.token;
+    const start = middleOf(p);
+    const side = sizeInSquares(p.token.size);
+    const end = (): void => {
+      drag = null;
+      dragLabel.hidden = true;
+      render();
+    };
     return {
-      col: Math.floor(((x - r.left) / r.width) * view.map.cols),
-      row: Math.floor(((y - r.top) / r.height) * view.map.rows),
+      move(at) {
+        if (!tokenOf(id)) return;
+        const middle = { x: start.x + at.x - from.x, y: start.y + at.y - from.y };
+        const s = stage.toSquares(middle);
+        const to = stage.squareAt(middle) && onMap(
+          { col: Math.round(s.x - side / 2), row: Math.round(s.y - side / 2) }, p.token,
+        );
+        drag = { id, to };
+        const { w } = stage.viewport();
+        placeLabel(dragLabel, to ? capital(describe(to)) : '', to && {
+          x: Math.min(Math.max(at.x, 80), w - 80), y: Math.max(at.y - 40, 28),
+        });
+        drawTokens();
+      },
+      drop() {
+        const to = drag?.to;
+        drag = null;
+        dragLabel.hidden = true;
+        if (to) {
+          selected = null;
+          void move(id, to, 'drag');
+        } else {
+          render();
+        }
+      },
+      cancel: end,
     };
   }
 
-  function endDrag(): void {
-    drag = null;
-    dragLabel.hidden = true;
-    render();
-  }
-
-  function toggle(id: string): void {
-    selected = selected === id ? null : id;
-    render();
-    if (selected) announce('Token selected. Tap a square.');
-  }
-
-  /** A square moved by dx and dy, stopping at the edges, so a diagonal slides along one. */
-  function step(from: Square, dx: number, dy: number, map: DmView['map']): Square {
-    const clamp = (n: number, size: number): number => Math.min(Math.max(n, 0), size - 1);
-    return { col: clamp(from.col + dx, map.cols), row: clamp(from.row + dy, map.rows) };
-  }
-
-  /** Whether a point is on the token's circle or the selection ring around it. */
-  function onRing(id: string, x: number, y: number): boolean {
-    const circle = tokens.get(id)?.querySelector('span')?.getBoundingClientRect();
-    if (!circle) return false;
-    const distance = Math.hypot(x - (circle.left + circle.width / 2), y - (circle.top + circle.height / 2));
-    return distance <= circle.width / 2 + RING_PX;
-  }
-
-  /**
-   * A press on the token that was not a drag. Its grab area covers neighbouring squares on a phone,
-   * so when it is already selected a tap there moves, unless it is on the ring or the token's square.
-   */
-  function tap(id: string, x: number, y: number): void {
-    const token = serverToken(id);
-    const to = squareAt(x, y);
-    const from = token && position(token);
-    if (selected === id && from && to && !onRing(id, x, y) && (to.col !== from.col || to.row !== from.row)) {
-      selected = null;
-      void move(id, to, 'tap');
-    } else {
-      toggle(id);
-    }
-  }
-
-  function addToken(id: string): HTMLButtonElement {
-    const element = document.createElement('button');
-    element.type = 'button';
-    element.className = 'token';
-    element.append(document.createElement('span'));
-
-    element.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || !live || drag) return;
-      const r = element.getBoundingClientRect();
-      drag = {
-        id, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY,
-        offsetX: e.clientX - (r.left + r.width / 2), offsetY: e.clientY - (r.top + r.height / 2),
-        moved: false, to: null,
-      };
-      element.setPointerCapture(e.pointerId);
-    });
-    element.addEventListener('pointermove', (e) => {
-      if (drag?.pointerId !== e.pointerId) return;
-      drag.moved ||= Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > DRAG_PX;
-      if (!drag.moved) return;
-      drag.to = squareAt(e.clientX - drag.offsetX, e.clientY - drag.offsetY);
-      dragLabel.hidden = drag.to === null;
-      if (drag.to) {
-        setText(dragLabel, `Column ${drag.to.col + 1}, row ${drag.to.row + 1}`);
-        dragLabel.style.left = `${Math.min(Math.max(e.clientX, 80), window.innerWidth - 80)}px`;
-        dragLabel.style.top = `${e.clientY - 48}px`;
-      }
-      render();
-    });
-    element.addEventListener('pointerup', (e) => {
-      if (drag?.pointerId !== e.pointerId) return;
-      const { moved, to } = drag;
-      endDrag();
-      if (!moved) tap(id, e.clientX, e.clientY);
-      else if (to) {
-        selected = null;
-        void move(id, to, 'drag');
-      }
-    });
-    element.addEventListener('pointercancel', (e) => {
-      if (drag?.pointerId === e.pointerId) endDrag();
-    });
-    element.addEventListener('click', (e) => {
-      if (e.detail === 0) toggle(id); // Enter or Space
-    });
-    element.addEventListener('keydown', (e) => {
-      const size = e.shiftKey ? 5 : 1;
-      const delta = {
-        ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
-      }[e.key];
-      const token = serverToken(id);
-      if (!delta || !view || !token) return;
-      e.preventDefault();
-      const [dx = 0, dy = 0] = delta;
-      void move(id, step(position(token), dx * size, dy * size, view.map), 'keys');
-    });
-
-    stage.append(element);
-    tokens.set(id, element);
-    return element;
-  }
-
   const padButtons = buildPad(el('move-pad'), (dx, dy) => {
-    const token = view?.tokens[0];
-    if (!view || !token) return;
-    void move(token.id, step(position(token), dx, dy, view.map), 'pad');
+    if (selected) step(selected, dx, dy, 'pad');
+    else panMap(stage, dx, dy);
   }, { repeat: false });
+  el('move-pad').append(padMiddle);
 
-  stage.addEventListener('click', (e) => {
-    if (!selected || e.target !== image) return;
-    const to = squareAt(e.clientX, e.clientY);
-    if (!to || !live) return;
-    const id = selected;
-    // On larger squares the ring reaches past the token's button, onto the map.
-    const cancel = onRing(id, e.clientX, e.clientY);
-    selected = null;
+  ignoreHeldEnter(button('token-shown'));
+  const shownSettle = createSettle();
+  button('token-shown').addEventListener('click', async () => {
+    const token = tokenOf(selected);
+    if (!token || sending) return;
+    const shown = !token.shown;
+    if (shown && shownSettle.isSettling(token.id)) return;
+    // The button is about to do the opposite.
+    focusMap();
+    sending = true;
     render();
-    if (!cancel) void move(id, to, 'tap');
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || (!drag && !selected)) return;
-    selected = null;
-    endDrag();
-  });
-  window.addEventListener('resize', () => sizeSquares());
-
-  function sizeSquares(): void {
-    if (view && stage.clientWidth > 0) {
-      stage.style.setProperty('--square', `${stage.clientWidth / view.map.cols}px`);
+    const result = await ctx.send({ name: 'token.shown', tokenId: token.id, shown });
+    sending = false;
+    if (result.ok) shownSettle.answered(token.id);
+    if (selected === token.id) {
+      const later = shown && token.inHiddenArea ? ' Players will see it when the area is revealed.' : '';
+      if (result.ok) say(`${token.name} is now ${shown ? 'shown to' : 'hidden from'} players.${later}`);
+      else say(NOT_SENT, true);
     }
-  }
-  new ResizeObserver(sizeSquares).observe(stage);
-
-  function loadMap(): void {
-    el('map-loading').hidden = false;
-    el('map-failed').hidden = true;
-    stage.hidden = true;
-    image.removeAttribute('src');
-    image.src = mapUrl;
-  }
-  image.addEventListener('load', () => {
-    el('map-loading').hidden = true;
-    stage.hidden = false;
+    render();
   });
-  image.addEventListener('error', () => {
-    el('map-loading').hidden = true;
-    el('map-failed').hidden = false;
+  button('token-edit').addEventListener('click', () => {
+    if (selected) edit(selected);
   });
-  button('map-retry').addEventListener('click', loadMap);
+  byId('map-image', HTMLImageElement).addEventListener('load', () => (drawnZoom = 0));
 
   return {
-    update(next) {
-      view = next;
-      const { map } = next;
-      stage.style.setProperty('--ratio', String(map.widthPx / map.heightPx));
-      stage.style.aspectRatio = `${map.widthPx} / ${map.heightPx}`;
-      if (map.url !== mapUrl) {
-        mapUrl = map.url;
-        loadMap();
-      }
-      for (const token of next.tokens) say(token.id, position(token));
-      sizeSquares();
-      render();
+    press(at) {
+      const mine = selected === null ? undefined : placed.get(selected);
+      const hit = !canMove() ? null
+        : mine && inGrabArea(mine, at) ? mine : nearest(at, (p) => inGrabArea(p, at));
+      const moving = hit && dragToken(hit, at);
+      return moving ? { drag: moving, tap } : { tap };
     },
-    setLive(value, dimmed) {
-      live = value;
-      stage.classList.toggle('dimmed', dimmed);
-      if (!value) {
-        selected = null;
-        drag = null;
-        dragLabel.hidden = true;
-      }
-      render();
+    arrow: (dx, dy, shift) => panMap(stage, dx, dy, shift),
+    clear() {
+      if (selected === null) return false;
+      select(null);
+      return true;
+    },
+    leave() {
+      selected = null;
+      drag = null;
+      message = '';
+      drawTokens();
+    },
+    render,
+    removing(tokenId) {
+      removed.add(tokenId);
     },
   };
 }

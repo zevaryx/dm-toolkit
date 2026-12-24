@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  BOARD_PX_PER_IN, checkFit, defaultCorners, homography, invert, mapOrigin, mapOverflows,
-  project, rescale, sameScreen, toCss, withCorner,
+  BOARD_PX_PER_IN, checkFit, defaultCorners, homography, invert, project, rescale, sameScreen, toCss,
+  withCorner,
 } from '../../src/shared/fit.ts';
-import type { Corners, Fit, Point } from '../../src/shared/protocol.ts';
+import type { Corners, Point } from '../../src/shared/protocol.ts';
+import { generator } from './random.ts';
 
 const screen = { w: 1920, h: 1080 };
 const corners = (...p: [number, number][]): Corners => {
@@ -33,13 +34,6 @@ test('vector 2: perspective', () => {
   closePoint(project(h, { x: 20, y: 10 }), { x: 800, y: 400 });
 });
 
-test('vector 3: map origin and first square', () => {
-  const origin = mapOrigin(44, 24, 40, 22);
-  assert.deepEqual(origin, { x: 2, y: 1 });
-  const centre = project(homography(vector1, 44, 24), { x: origin.x + 0.5, y: origin.y + 0.5 });
-  closePoint(centre, { x: 180, y: 120 });
-});
-
 test('vector 4: rescale', () => {
   const size = rescale(44, 24, 9.8, 10);
   assert.ok(size);
@@ -54,17 +48,6 @@ test('rescale accepts 8 to 12 only', () => {
     assert.equal(rescale(44, 24, 10, bad), null);
   }
 });
-
-/** Seeded generator (mulberry32), so a failure can be repeated. */
-function generator(seed: number): () => number {
-  let a = seed;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 function validShapes(count: number): { corners: Corners; widthIn: number; heightIn: number }[] {
   const random = generator(1);
@@ -137,14 +120,6 @@ test('default corners always pass the check', () => {
       assert.equal(checkFit({ screen: s, corners: c, widthIn, heightIn }), 'ok');
     }
   }
-});
-
-test('mapOverflows means cut off by the edge of the screen', () => {
-  const fit: Fit = { screen, corners: vector1, widthIn: 44, heightIn: 24, savedAt: '' };
-  assert.equal(mapOverflows(fit, 40, 22), false);
-  assert.equal(mapOverflows(fit, 48, 27), false); // exactly fills the screen
-  assert.equal(mapOverflows(fit, 49, 22), true);
-  assert.equal(mapOverflows(fit, 40, 28), true);
 });
 
 test('toCss lays the matrix out by columns and scales for dpr', () => {

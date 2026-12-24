@@ -1,12 +1,14 @@
 /** Loads and saves the two small JSON files. */
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, open, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { checkFit } from '../shared/fit.ts';
 import type { Corners, Fit, Point, TestReason, TestResult } from '../shared/protocol.ts';
+import { codeOf, renameHeld, whileHeld } from './files.ts';
 
 export interface StateFile {
-  version: 1; tokens: { id: string; col: number; row: number }[];
+  version: 1;
+  /** From phase 1. Kept as it was; tokens now live in the database. */
+  tokens: { id: string; col: number; row: number }[];
   fit: Fit | null; lastTest: TestResult | null;
 }
 export interface DevicesFile {
@@ -28,9 +30,6 @@ export interface Store {
 }
 
 const SAVE_DELAY_MS = 250;
-const HELD_FILE_WAITS_MS = [20, 50, 100, 200, 400];
-/** Windows reports these while a virus scanner holds the file. */
-const HELD_FILE_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 
 const VERDICTS = ['pass', 'fail', 'not-finished'] as const;
 /** A record, so that a reason missing here is a compile error and not an unreadable file later. */
@@ -42,12 +41,6 @@ const REASONS: Record<TestReason, true> = {
 
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function codeOf(error: unknown): string | undefined {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string'
-    ? error.code
-    : undefined;
 }
 
 // ---- Reading: the files may have been edited by hand or cut short
@@ -160,19 +153,6 @@ function readDevices(v: unknown): DevicesFile {
 
 // ---- Files
 
-/** Tries again for a short time while another program holds the file. */
-async function whileHeld<T>(job: () => Promise<T>): Promise<T> {
-  for (const wait of HELD_FILE_WAITS_MS) {
-    try {
-      return await job();
-    } catch (error) {
-      if (!HELD_FILE_CODES.has(codeOf(error) ?? '')) throw error;
-      await sleep(wait);
-    }
-  }
-  return job();
-}
-
 /** Replaces the file in one step, so a crash leaves either the old or the new content. */
 async function replaceFile(path: string, content: string): Promise<void> {
   const temporary = `${path}.tmp`;
@@ -185,7 +165,7 @@ async function replaceFile(path: string, content: string): Promise<void> {
     } finally {
       await file.close();
     }
-    await whileHeld(() => rename(temporary, path));
+    await renameHeld(temporary, path);
   } catch (error) {
     // Best effort: the write error is the one worth reporting.
     await rm(temporary, { force: true }).catch(() => undefined);
@@ -194,7 +174,7 @@ async function replaceFile(path: string, content: string): Promise<void> {
 }
 
 export async function openStore(dataDir: string, log: (line: string) => void): Promise<Store> {
-  await mkdir(dataDir, { recursive: true });
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const statePath = join(dataDir, 'state.json');
   const devicesPath = join(dataDir, 'devices.json');
 
@@ -222,7 +202,7 @@ export async function openStore(dataDir: string, log: (line: string) => void): P
 
   async function putAside(path: string, error: unknown): Promise<null> {
     const bad = `${path}.bad`;
-    await whileHeld(() => rename(path, bad));
+    await renameHeld(path, bad);
     log(`Could not read ${path}: ${messageOf(error)}. It is now ${bad}, and the app starts without it.`);
     return null;
   }

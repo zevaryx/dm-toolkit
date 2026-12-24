@@ -14,8 +14,40 @@ export function setText(element: Element, text: string): void {
   if (element.textContent !== text) element.textContent = text;
 }
 
+/** The same words twice in a row differ by a space, or a screen reader would not read them again. */
 export function announce(text: string): void {
-  setText(el('live'), text);
+  const live = el('live');
+  live.textContent = live.textContent === text ? `${text}\u00a0` : text;
+}
+
+/** Where the focus goes after a press that must not be repeated by accident. Enter does nothing there. */
+export function focusMap(): void {
+  el('map-focus').focus({ preventScroll: true });
+}
+
+/** A held Enter presses a button again and again; this keeps the first press only. */
+export function ignoreHeldEnter(b: HTMLButtonElement): void {
+  b.addEventListener('keydown', (e) => {
+    if (e.repeat && e.key === 'Enter') e.preventDefault();
+  });
+}
+
+const SETTLE_MS = 500;
+
+/**
+ * For a button that an answer turns into its opposite. The second press of a double tap arrives soon
+ * after that answer, and must not reveal anything. `about` names what the button acts on, if that varies.
+ */
+export function createSettle(): { answered(about?: string): void; isSettling(about?: string): boolean } {
+  let at = -Infinity;
+  let last: string | undefined;
+  return {
+    answered(about) {
+      at = performance.now();
+      last = about;
+    },
+    isSettling: (about) => about === last && performance.now() - at < SETTLE_MS,
+  };
 }
 
 /** A question with a safe default. Resolves true only for the other answer; Esc is safe. */
