@@ -22,6 +22,7 @@ const LOST_AFTER_MS = 3000;
 const MAP_RETRY_MS = 3000;
 const IDLE_MS = 3000;
 const SOUND_CHECK_MS = 500;
+const RESIZE_SETTLE_MS = 200;
 const ERROR_MS = 4000;
 /** How near a click must be to pick up a corner, in CSS px. */
 const PICK_PX = 60;
@@ -48,7 +49,10 @@ let fitError = '';
 let errorTimer = 0;
 let testTime = '';
 let testFps = '';
-let sentStatus = '';
+let sentStatus: TableStatus | null = null;
+let resizeTimer = 0;
+/** The screen size the resize timer is waiting to report. */
+let settling = '';
 
 const screenSize = (): { w: number; h: number; dpr: number } => {
   const dpr = window.devicePixelRatio;
@@ -181,16 +185,27 @@ function drawLost(): void {
   }
 }
 
-function sendStatus(): void {
+/** Reports at once, except that a new screen size alone waits until it stops changing. */
+function sendStatus(settled = false): void {
   if (status !== 'connected') return;
   const screen = screenSize();
+  const size = JSON.stringify(screen);
+  const urgent = sentStatus === null || sentStatus.audioReady !== audioReady || sentStatus.map !== mapState;
   // A window squashed this small (or an enormous wall of screens) cannot be described to the server.
-  if ([screen.w, screen.h].some((n) => n < MIN_SCREEN_PX || n > MAX_SCREEN_PX)) return;
-  const next: TableStatus = { screen, audioReady, map: mapState };
-  const text = JSON.stringify(next);
-  if (text === sentStatus) return;
-  sentStatus = text;
-  send({ name: 'table.status', status: next });
+  const sendable = [screen.w, screen.h].every((n) => n >= MIN_SCREEN_PX && n <= MAX_SCREEN_PX);
+  const resized = sentStatus !== null && size !== JSON.stringify(sentStatus.screen);
+  if (sendable && !urgent && resized && !settled) {
+    if (size === settling) return;
+    window.clearTimeout(resizeTimer);
+    settling = size;
+    resizeTimer = window.setTimeout(() => sendStatus(true), RESIZE_SETTLE_MS);
+    return;
+  }
+  window.clearTimeout(resizeTimer);
+  settling = '';
+  if (!sendable || (!urgent && !resized)) return;
+  sentStatus = { screen, audioReady, map: mapState };
+  send({ name: 'table.status', status: sentStatus });
 }
 
 function render(): void {
@@ -222,7 +237,7 @@ const connection = connect({
   },
   onStatus(next) {
     status = next.state;
-    if (next.state === 'connected') sentStatus = '';
+    if (next.state === 'connected') sentStatus = null;
     if (next.state === 'lost') {
       carry = null;
       window.clearTimeout(lostTimer);

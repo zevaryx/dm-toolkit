@@ -239,6 +239,30 @@ test('setup: screens, banners, and disabled fit and test', async (t) => {
   await page.getByText('This map is bigger than the table. Edges are cut off.').waitFor();
 });
 
+test('large squares: a tap on the ring beyond the token button cancels', async (t) => {
+  const { net, page } = await setUp(t, { viewport: { width: 2400, height: 1300 } });
+  await joinAsDm(page);
+  const middle = (): Promise<number> => token(page).locator('span').evaluate((circle) => {
+    const box = circle.getBoundingClientRect();
+    return box.left + box.width / 2;
+  });
+  const unselected = await middle();
+  await token(page).click();
+  await page.locator('#selected-hint').waitFor();
+  assert.ok(Math.abs(await middle() - unselected) < 0.5, 'selecting does not shift the circle');
+  const point = await token(page).evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    const circle = button.querySelector('span')!.getBoundingClientRect();
+    const x = circle.left + circle.width / 2 + circle.width / 2 + 6;
+    return { x, y: circle.top + circle.height / 2, outside: x > box.right };
+  });
+  assert.ok(point.outside, 'the ring reaches past the button');
+  const before = moves(net);
+  await page.mouse.click(point.x, point.y);
+  await page.locator('#selected-hint').waitFor({ state: 'hidden' });
+  assert.equal(moves(net), before);
+});
+
 test('setup: every kind of last result', async (t) => {
   const { server, page } = await setUp(t);
   await joinAsDm(page);
@@ -266,7 +290,7 @@ test('setup: every kind of last result', async (t) => {
 test('phone: a tap beside the selected token, inside its grab area, moves there', async (t) => {
   const { net, page } = await setUp(t, PHONE);
   await joinAsDm(page);
-  const beside = await square(page, 21, 11);
+  const beside = await square(page, 22, 11); // about 19 px from the centre, outside the ring
   const box = await token(page).boundingBox();
   assert.ok(box && beside.x < box.x + box.width, 'the neighbour is under the token button');
 
@@ -275,18 +299,34 @@ test('phone: a tap beside the selected token, inside its grab area, moves there'
   await page.locator('#selected-hint').waitFor();
   assert.equal(moves(net), 0);
   await page.touchscreen.tap(beside.x, beside.y);
-  await at(page, 21, 11).waitFor();
+  await at(page, 22, 11).waitFor();
   await page.locator('#selected-hint').waitFor({ state: 'hidden' });
   assert.equal(net.commands.find((c) => c.name === 'token.move')?.input, 'tap');
 
   // On its own square it deselects, as before.
   await page.waitForTimeout(200); // the 100 ms glide
-  const own = await square(page, 21, 11);
+  const own = await square(page, 22, 11);
   await page.touchscreen.tap(own.x, own.y);
   await page.locator('#selected-hint').waitFor();
   await page.touchscreen.tap(own.x, own.y);
   await page.locator('#selected-hint').waitFor({ state: 'hidden' });
   assert.equal(moves(net), 1);
+});
+
+test('phone: a tap off centre but on the selection ring deselects', async (t) => {
+  const { net, page } = await setUp(t, PHONE);
+  await joinAsDm(page);
+  const centre = await square(page, 20, 11);
+  const next = await square(page, 21, 11);
+  const onRing = { x: centre.x + 12, y: centre.y };
+  assert.ok(onRing.x > (centre.x + next.x) / 2, 'the point is past the token\'s own square');
+
+  await page.touchscreen.tap(centre.x, centre.y);
+  await page.locator('#selected-hint').waitFor();
+  await page.touchscreen.tap(onRing.x, onRing.y);
+  await page.locator('#selected-hint').waitFor({ state: 'hidden' });
+  assert.equal(moves(net), 0);
+  assert.ok(await at(page, 20, 11).isVisible());
 });
 
 test('the "Token selected" hint never covers the map', async (t) => {

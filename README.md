@@ -37,7 +37,7 @@ npm install
 npm start
 ```
 
-You need `git clone` and `npm install` only the first time. After that, open a terminal in the `dm-toolkit` folder and run `npm start`.
+The repository is private, so `git clone` may ask you to sign in to GitHub. You need `git clone` and `npm install` only the first time. After that, open a terminal in the `dm-toolkit` folder and run `npm start`.
 
 The app prints its addresses and a join code. Yours will differ:
 
@@ -71,19 +71,18 @@ This sets up the Pi to show the table page full screen each time it is switched 
 
 **Before you start:** install Raspberry Pi OS Desktop (64-bit) on the Pi, connect it to the projector and to your Wi-Fi, and log in to the desktop. Start the app on the laptop. [Reserve the laptop's address](#reserve-the-laptops-address) first, so that you only do this once.
 
-1. On the Pi, open a terminal and get the files:
+1. Copy one file, `pi/setup-kiosk.sh`, from the `dm-toolkit` folder on the laptop to the Pi's home folder. A USB stick works. So does this command on the laptop, if SSH is switched on for the Pi (replace the user name and the Pi's address):
 
    ```sh
-   git clone https://github.com/zevaryx/dm-toolkit.git
-   cd dm-toolkit
+   scp pi/setup-kiosk.sh pi@192.168.1.30:
    ```
 
-   The Pi needs only the file `pi/setup-kiosk.sh`, so you can copy just that file to the Pi instead. In that case, run `bash setup-kiosk.sh` in the commands below, from the folder that holds the file. You do not need Node or `npm` on the Pi.
+   The Pi does not need Node, `npm` or a GitHub sign-in.
 
-2. Run the script with the **Table display** address that the app printed. Do not use `sudo`. It may ask for your password.
+2. On the Pi, open a terminal and run the script with the **Table display** address that the app printed. Do not use `sudo`. It may ask for your password.
 
    ```sh
-   bash pi/setup-kiosk.sh http://192.168.1.20:3000/table
+   bash setup-kiosk.sh http://192.168.1.20:3000/table
    ```
 
 3. Restart the Pi:
@@ -99,7 +98,7 @@ If the laptop's address or the port changes, run step 2 again with the new addre
 **To undo:**
 
 ```sh
-bash pi/setup-kiosk.sh --undo
+bash setup-kiosk.sh --undo
 sudo raspi-config nonint do_boot_behaviour B3
 sudo raspi-config nonint do_blanking 0
 sudo reboot
@@ -154,7 +153,7 @@ With HTTPS on, the HTTPS port is the port plus 443 (3443 by default), so `--port
 
 ## Optional: HTTPS
 
-By default the app uses plain HTTP. Someone with the skill, on the same Wi-Fi, could then read or change the traffic. A copied sign-in from a remembered device would give them DM access for up to 180 days, even after a restart, until that device signs out or you delete `data/devices.json`. HTTPS protects the phone's connection. It does **not** protect the table display, which stays on plain HTTP.
+By default the app uses plain HTTP. Someone with the skill, on the same Wi-Fi, could then read or change the traffic. A copied sign-in from a remembered device would give them DM access for up to 180 days, even after a restart, until that device signs out or you stop the app and delete `data/devices.json`. HTTPS protects the phone's connection. It does **not** protect the table display, which stays on plain HTTP.
 
 These steps use [mkcert](https://github.com/FiloSottile/mkcert), a tool that makes certificates your own devices can trust. Install it on the laptop first.
 
@@ -182,7 +181,9 @@ These steps use [mkcert](https://github.com/FiloSottile/mkcert), a tool that mak
 
 What changes:
 
-- The phone uses the `https://` address the app prints, on port 3443. Join again with the code.
+- The phone uses the `https://` address the app prints, on port 3443. Join again with the code, and always open the `https://` address itself.
+- Give `--cert` and `--key` every time. A plain `npm start` goes back to HTTP.
+- When you first switch, stop the app and delete `data/devices.json`. Otherwise sign-ins made over plain HTTP work again whenever you start without HTTPS.
 - Only the laptop itself can use the DM page over plain HTTP.
 - For the Pi, nothing changes. It keeps the same `http://…/table` address.
 

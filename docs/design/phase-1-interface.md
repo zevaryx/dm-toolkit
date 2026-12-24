@@ -37,7 +37,7 @@ Laptop (>=900 px): header, map filling the left, 320 px right panel **Setup**. P
 - Screens list: `DM (this device)`, `DM (another device)`, `Table display: ready`, `Table display: waiting for Start session`. None: `Table display: not connected. On the table computer, open http://192.168.1.20:3000/table`. Two tables: fit and load test disabled, `Two table displays are open. Close one.`
 ### Moving the token
 - Drag: grab area at least 44 px. Label above the finger `Column 12, row 7`. Dropping off the map or Esc cancels.
-- Tap the token (ring, `Token selected. Tap a square.` in the header, so no square is covered), then tap a square. A tap on a neighbouring square that lands inside the selected token's grab area moves it there. Deselects after the move. Tapping the token again or Esc cancels.
+- Tap the token (ring, `Token selected. Tap a square.` in the header, so no square is covered), then tap a square. A tap inside the visible ring, or inside the token's own square where that is larger, cancels. A tap elsewhere in the selected token's grab area moves it to the tapped square. Deselects after the move. Esc also cancels.
 - Keyboard: Tab to token; arrows 1 square, Shift+arrows 5. Enter/Space selects. Focus is a black and white ring (the selected ring is yellow).
 - Move pad: eight 48 px arrow buttons on phone and laptop. At a map edge a diagonal slides along the edge.
 - Do not disable browser pinch zoom; suppress scrolling only on the token.

@@ -72,8 +72,10 @@ header:has(~ #play[hidden]) #selected-hint { display: none; }
   touch-action: none; transition: left .1s, top .1s; -webkit-tap-highlight-color: transparent;
 }
 .token:disabled { opacity: 1; }
+/* Undoes the pressed-button look, whose border and padding would push the circle off its square. */
+.token[aria-pressed="true"] { padding: 0; background: none; border: 0; }
 .token span {
-  width: max(14px, calc(var(--square) * .86)); aspect-ratio: 1; border-radius: 50%;
+  --size: max(14px, calc(var(--square) * .86)); width: var(--size); height: var(--size); border-radius: 50%;
   background: #b3261e; border: 2px solid #fff; box-shadow: 0 0 0 1px #000;
 }
 .token.selected span { outline: 3px solid #000; box-shadow: 0 0 0 7px #ffd23f; }

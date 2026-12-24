@@ -5,6 +5,8 @@ import { buildPad } from './pad.ts';
 
 const DRAG_PX = 8;
 const UNCONFIRMED_MS = 1000;
+/** How far the selection ring reaches past the token's circle (.token.selected span in style.css). */
+const RING_PX = 7;
 
 export type Send = (cmd: Command) => Promise<{ ok: boolean }>;
 
@@ -136,15 +138,23 @@ export function createMap(send: Send): MapView {
     return { col: clamp(from.col + dx, map.cols), row: clamp(from.row + dy, map.rows) };
   }
 
+  /** Whether a point is on the token's circle or the selection ring around it. */
+  function onRing(id: string, x: number, y: number): boolean {
+    const circle = tokens.get(id)?.querySelector('span')?.getBoundingClientRect();
+    if (!circle) return false;
+    const distance = Math.hypot(x - (circle.left + circle.width / 2), y - (circle.top + circle.height / 2));
+    return distance <= circle.width / 2 + RING_PX;
+  }
+
   /**
    * A press on the token that was not a drag. Its grab area covers neighbouring squares on a phone,
-   * so when it is already selected a tap on one of those moves there.
+   * so when it is already selected a tap there moves, unless it is on the ring or the token's square.
    */
   function tap(id: string, x: number, y: number): void {
     const token = serverToken(id);
     const to = squareAt(x, y);
     const from = token && position(token);
-    if (selected === id && from && to && (to.col !== from.col || to.row !== from.row)) {
+    if (selected === id && from && to && !onRing(id, x, y) && (to.col !== from.col || to.row !== from.row)) {
       selected = null;
       void move(id, to, 'tap');
     } else {
@@ -225,9 +235,11 @@ export function createMap(send: Send): MapView {
     const to = squareAt(e.clientX, e.clientY);
     if (!to || !live) return;
     const id = selected;
+    // On larger squares the ring reaches past the token's button, onto the map.
+    const cancel = onRing(id, e.clientX, e.clientY);
     selected = null;
     render();
-    void move(id, to, 'tap');
+    if (!cancel) void move(id, to, 'tap');
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || (!drag && !selected)) return;

@@ -102,6 +102,20 @@ test('a window too small to describe is not reported to the server', async (t) =
   assert.deepEqual(problems, []);
 });
 
+test('a dragged window edge reports only the size it settles on', async (t) => {
+  const { table } = await setUp(t);
+  const { page, net, problems } = table;
+  await until(() => statuses(net).some((s) => s.map === 'ready'), 'table.status');
+  await page.waitForTimeout(800); // the sound check reports too
+  const before = statuses(net).length;
+  for (let width = 1900; width >= 1800; width -= 10) await page.setViewportSize({ width, height: 1080 });
+  await until(() => statuses(net).some((s) => s.screen.w === 1800), 'the settled size');
+  await page.waitForTimeout(300);
+  assert.ok(statuses(net).length - before <= 2, 'far fewer than one per resize');
+  assert.equal(statuses(net).at(-1)?.screen.w, 1800);
+  assert.deepEqual(problems, []);
+});
+
 test('table fit from both pages: size, mouse and keys, ruler grid, save', async (t) => {
   const { table, dm: openDm } = await setUp(t);
   const tv = table.page;
