@@ -6,7 +6,7 @@ export const STARTER_MAPS: readonly { id: string; name: string; cols: number; ro
   { id: 'sample', name: 'Sample map', cols: 40, rows: 22 },
   { id: 'forest-road', name: 'Forest road', cols: 40, rows: 22 },
   { id: 'cave', name: 'Cave', cols: 30, rows: 22 },
-  { id: 'tavern', name: 'Tavern', cols: 24, rows: 18 },
+  { id: 'temple', name: 'Ruined temple', cols: 24, rows: 18 },
 ];
 
 export const STARTER_TOKENS: readonly { id: string; name: string }[] = [
@@ -30,4 +30,7 @@ export const STARTER_TOKENS: readonly { id: string; name: string }[] = [
   { id: 'rat', name: 'Rat' },
   { id: 'bat', name: 'Bat' },
   { id: 'dragon', name: 'Dragon' },
+  { id: 'guard', name: 'Guard' },
+  { id: 'ghost', name: 'Ghost' },
+  { id: 'slime', name: 'Slime' },
 ];
