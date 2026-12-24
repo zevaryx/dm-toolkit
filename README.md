@@ -117,6 +117,64 @@ Any computer with a current Chromium-based browser (for example Chrome or Edge) 
 
 Do the table fit after the browser is full screen. If the table page runs in the same browser that you use for the DM page, open it in a private window. Otherwise the load test refuses to include YouTube.
 
+### Start by itself on a Linux PC or laptop
+
+Do this if you keep a Linux computer just for the table. It needs a desktop with a Settings app (such as Ubuntu, Linux Mint or Fedora), `curl`, and Chromium or Chrome. These steps have not been tried on a real computer yet.
+
+**1. Use only the projector.** Connect the projector and open **Settings > Displays**. Choose the projector as the only screen, not mirrored or joined, at its native resolution and 100% scale. An older laptop may have only Mini DisplayPort or VGA. For an HDMI projector, use a Mini DisplayPort to HDMI adapter, because VGA carries no sound. If you hear nothing, choose the projector in **Settings > Sound**.
+
+**2. Keep it awake.** In **Settings > Power**, turn off screen blanking and automatic suspend. On a laptop, also run this so that closing the lid does nothing:
+
+```sh
+sudo mkdir -p /etc/systemd/logind.conf.d
+printf '[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\n' | sudo tee /etc/systemd/logind.conf.d/dm-table.conf
+```
+
+Leave some space around a closed laptop, because it can run hotter.
+
+**3. Log in automatically.** Turn on automatic login in **Settings > Users**. Anyone who switches the computer on can then use it.
+
+**4. Open the table page at login.** Paste all of this into a terminal, after changing the address on the first line to the **Table display** address the app printed:
+
+```sh
+address=http://192.168.1.20:3000/table
+
+cat > "$HOME/dm-table.sh" <<EOF
+#!/bin/sh
+url='$address'
+EOF
+cat >> "$HOME/dm-table.sh" <<'EOF'
+# Wait for the app, then open the table page full screen.
+until curl --silent --fail --max-time 5 --output /dev/null "$url"; do sleep 2; done
+for browser in chromium chromium-browser google-chrome; do
+  command -v "$browser" >/dev/null && break
+done
+exec "$browser" --kiosk --no-first-run --password-store=basic --hide-crash-restore-bubble \
+  --autoplay-policy=no-user-gesture-required --user-data-dir="$HOME/dm-table-browser" "$url"
+EOF
+chmod +x "$HOME/dm-table.sh"
+
+mkdir -p "$HOME/.config/autostart"
+cat > "$HOME/.config/autostart/dm-table.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=D&D table display
+Exec="$HOME/dm-table.sh"
+EOF
+```
+
+Restart the computer. It shows its desktop until the app is running on the DM's laptop, then opens the table page. Press Alt+F4 to close it.
+
+If the address changes, do step 4 again. **To undo:**
+
+```sh
+rm "$HOME/.config/autostart/dm-table.desktop" "$HOME/dm-table.sh"
+rm -r "$HOME/dm-table-browser"
+sudo rm -f /etc/systemd/logind.conf.d/dm-table.conf
+```
+
+Then turn automatic login, screen blanking and suspend back to how you want them.
+
 ## Reserve the laptop's address
 
 Your router may give the laptop a different address another day. In the router's settings, find **DHCP reservation** (also called *address reservation* or *static lease*) and reserve the laptop's current address. It is the number in the phone address, such as `192.168.1.20`. Each router does this differently; see its manual.
