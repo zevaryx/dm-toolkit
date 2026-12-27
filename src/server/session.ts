@@ -1,7 +1,7 @@
 /** Role check, dispatch, per-connection state and views. The database is the state. */
 import { isGoodGrid } from '../shared/grid.ts';
 import { COMMAND_ROLES, LIMITS } from '../shared/protocol.ts';
-import type { Command, ErrorCode, Grid, Result, View } from '../shared/protocol.ts';
+import type { Command, ErrorCode, Grid, Result, SoundCommand, View } from '../shared/protocol.ts';
 import { decodeSet } from '../shared/squares.ts';
 import { STARTER_MAPS } from '../shared/starters.ts';
 import { createAreaHistory } from './area-history.ts';
@@ -63,11 +63,12 @@ export interface SessionOptions {
   onStorageLost(error: Error): void;
 }
 
-type DmCommand = Exclude<Command, SetupCommand>;
+type DmCommand = Exclude<Command, SetupCommand | SoundCommand>;
 type Named<K extends DmCommand['name']> = Extract<DmCommand, { name: K }>;
 
 const OK: Result = { ok: true };
 const no = (error: ErrorCode): Result => ({ ok: false, error });
+const isSoundCommand = (cmd: Command): cmd is SoundCommand => cmd.name.startsWith('sound.');
 
 export function createSession(o: SessionOptions): Session {
   const { db, images, setup } = o;
@@ -428,6 +429,7 @@ export function createSession(o: SessionOptions): Session {
     if (!COMMAND_ROLES[cmd.name].includes(actor.role)) return no('not-allowed');
     // The table says this once, and a restore does not touch it.
     if (restoring && cmd.name !== 'table.status') return no('busy');
+    if (isSoundCommand(cmd)) return no('busy'); // there is no sound desk yet
     try {
       return await (isSetupCommand(cmd) ? runSetup(actor, cmd) : run(actor, cmd));
     } catch (error) {

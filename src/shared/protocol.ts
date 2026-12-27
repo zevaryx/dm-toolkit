@@ -27,6 +27,64 @@ export const LIMITS = {
 export interface Grid { x0: number; y0: number; cellW: number; cellH: number; cols: number; rows: number }
 export interface Measure { from: Square; to: Square }
 
+export type SoundGroup = 'music' | 'ambience' | 'effect';
+export type ScreenCorner = 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
+/** 0..100, steps of 10. */
+export interface Volumes { music: number; ambience: number; effect: number }
+export const SOUND_LIMITS = {
+  bytes: 50 * 1024 * 1024, sounds: 500, ambience: 6, effects: 12, quick: 9,
+  effectMs: 60_500, lateMs: 2000, name: 40, tags: 10, tag: 20,
+} as const;
+
+/** All an output device is told. No names, tags or library ids. */
+export interface OutItem {
+  playId: string; url: string;               // /sound/<address>
+  volume: number; loop: boolean; durationMs: number;
+  atMs: number;                              // position now. Used only to start a playId not playing yet
+}
+export interface OutEffect { playId: string; url: string; volume: number; ageMs: number }  // since the tap
+export interface OutVideo {
+  playId: string; videoId: string; group: 'music' | 'ambience'; volume: number; loop: boolean;
+  atMs: number; corner: ScreenCorner;
+}
+export interface SoundOut {
+  volumes: Volumes; music: OutItem | null; ambience: OutItem[]; effects: OutEffect[]; video: OutVideo | null;
+  /** Quick effects to load ahead. Always [] for a table. */
+  warm: string[];
+}
+
+export type PlayState = 'starting' | 'playing' | 'paused' | 'waiting' | 'blocked' | 'failed';
+export type PlayProblem = 'cannot-play' | 'missing'                       // files
+  | 'no-embed' | 'gone' | 'no-internet' | 'no-player' | 'not-started' | 'stuck' | 'player-error';  // YouTube
+export interface ItemStatus { playId: string; state: PlayState; why: PlayProblem | null }
+export interface SoundStatus {
+  /** The browser allows sound. */
+  ready: boolean;
+  items: ItemStatus[];                       // music and ambience, at most 7
+  video: (ItemStatus & { atMs: number; ended: boolean }) | null;
+}
+
+export interface PlayingRow extends ItemStatus { soundId: string; name: string }
+export interface OutputInfo { where: 'table' | 'here' | 'other'; state: 'ready' | 'blocked' | 'away' }
+export interface DmSound {
+  /** Changes when GET /api/sounds would answer differently. */
+  library: string;
+  quick: { place: number; id: string; name: string; missing: boolean }[];
+  volumes: Volumes; music: PlayingRow | null; ambience: PlayingRow[];
+  video: (PlayingRow & { group: 'music' | 'ambience'; corner: ScreenCorner; area: Corners | null }) | null;
+  /** Ids of sounds that are sounding. */
+  effects: string[];
+  stopped: boolean; canBringBack: boolean; startersMissing: number;
+  outputs: { sounds: OutputInfo; youtube: OutputInfo };
+  /** Only on a DM device that is an output. */
+  out: SoundOut | null;
+}
+/** From GET /api/sounds. */
+export interface SoundInfo {
+  id: string; name: string; group: SoundGroup; tags: string[]; durationMs: number | null;
+  videoId: string | null; volume: number; loop: boolean; quick: number | null; missing: boolean;
+}
+
 export interface MapSummary {
   id: string; name: string; thumbUrl: string; pictureUrl: string; widthPx: number; heightPx: number;
   size: { cols: number; rows: number } | null;   // null: grid not set
@@ -107,7 +165,7 @@ export interface TableMap {
 }
 export interface TableView {
   role: 'table'; rev: number; map: TableMap; tokens: TableToken[]; measure: Measure | null;
-  playersMayMove: boolean; fit: Fit | null; activity: TableActivity;
+  playersMayMove: boolean; fit: Fit | null; activity: TableActivity; sound: SoundOut;
 }
 export const TILE_SQUARES = 8;
 export interface TableStatus {
@@ -132,7 +190,7 @@ export interface DmView {
   /** Only when tableCount is 1. */
   table: TableStatus | null;
   fitState: 'none' | 'done' | 'screen-changed';
-  activity: DmActivity; lastTest: TestResult | null;
+  activity: DmActivity; lastTest: TestResult | null; sound: DmSound;
 }
 export type View = DmView | TableView;
 
@@ -183,8 +241,26 @@ export type Command =
   | { name: 'campaign.edition'; edition: Edition }
   | { name: 'campaign.moves'; allowed: boolean }
   | { name: 'backup.make' }
-  | { name: 'backup.restore'; backupId: string };
+  | { name: 'backup.restore'; backupId: string }
+  | { name: 'sound.play'; soundId: string; at: number }        // at: server time at the tap
+  | { name: 'sound.stop'; playId: string }
+  | { name: 'sound.stopEffects' }
+  | { name: 'sound.stopAll' }
+  | { name: 'sound.back' }
+  | { name: 'sound.starters' }
+  | { name: 'sound.volume'; group: SoundGroup; volume: number }
+  | { name: 'sound.output'; part: 'sounds' | 'youtube'; to: 'table' | 'here' }  // here: the sender
+  | { name: 'sound.again' }                                     // the video: try again, continue
+  | { name: 'sound.corner'; corner: ScreenCorner }
+  | { name: 'sound.edit'; soundId: string; text: string; group: SoundGroup; tags: string[] }
+  | { name: 'sound.own'; soundId: string; volume: number }      // 10 to 100
+  | { name: 'sound.loop'; soundId: string; loop: boolean }      // music only
+  | { name: 'sound.quick'; soundId: string; on: boolean }
+  | { name: 'sound.delete'; soundId: string }
+  | { name: 'sound.youtube'; url: string; text: string; group: 'music' | 'ambience'; tags: string[] }
+  | { name: 'sound.status'; status: SoundStatus };
 export type CommandName = Command['name'];
+export type SoundCommand = Extract<Command, { name: `sound.${string}` }>;
 
 /** The only role table. A connection's role comes from the server, never from a message. */
 export const COMMAND_ROLES: Record<CommandName, readonly Role[]> = {
@@ -205,6 +281,11 @@ export const COMMAND_ROLES: Record<CommandName, readonly Role[]> = {
   'measure.show': ['dm'], 'measure.clear': ['dm'],
   'campaign.edition': ['dm'], 'campaign.moves': ['dm'],
   'backup.make': ['dm'], 'backup.restore': ['dm'],
+  'sound.play': ['dm'], 'sound.stop': ['dm'], 'sound.stopEffects': ['dm'], 'sound.stopAll': ['dm'],
+  'sound.back': ['dm'], 'sound.starters': ['dm'], 'sound.volume': ['dm'], 'sound.output': ['dm'],
+  'sound.again': ['dm'], 'sound.corner': ['dm'], 'sound.edit': ['dm'], 'sound.own': ['dm'],
+  'sound.loop': ['dm'], 'sound.quick': ['dm'], 'sound.delete': ['dm'], 'sound.youtube': ['dm'],
+  'sound.status': ['dm', 'table'],
 };
 
 export type ErrorCode =
@@ -215,15 +296,20 @@ export type ErrorCode =
   | 'cannot-move' // the table's only refusal of a move
   | 'moves-off' | 'table-locked' | 'stale'
   | 'unknown-map' | 'at-table' | 'no-grid' | 'bad-grid' | 'bad-name' | 'limit'
-  | 'not-a-picture' | 'too-many-pixels' | 'damaged';
-export type Result = { ok: true; id?: string } | { ok: false; error: ErrorCode };
+  | 'not-a-picture' | 'too-many-pixels' | 'damaged'
+  | 'unknown-sound' | 'no-output' | 'late' | 'ambience-full' | 'quick-full' | 'too-long'
+  | 'file-missing' | 'video-no-embed' | 'video-gone';
+export type Result =
+  | { ok: true; id?: string; count?: number; unchecked?: true }
+  | { ok: false; error: ErrorCode };
 
 export interface ClientMessage { t: 'cmd'; id: number; cmd: Command }
 export type ServerMessage =
   | { t: 'welcome'; role: Role; build: string }
-  | { t: 'view'; view: View }
+  /** `now` is a server clock that only goes forward, in ms. */
+  | { t: 'view'; view: View; now: number }
   | { t: 'result'; id: number; result: Result }
-  | { t: 'beat' };
+  | { t: 'beat'; now: number };
 
 export const CLOSE = { badMessage: 4400, signedOut: 4401, replaced: 4409 } as const;
 export const TIMING = {

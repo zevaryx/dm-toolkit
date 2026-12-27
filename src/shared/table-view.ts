@@ -1,9 +1,11 @@
 /** Where map squares land on the table, and what the projector lights. */
 import { homography, invert, project } from './fit.ts';
-import type { Corners, Fit, Point } from './protocol.ts';
+import type { Corners, Fit, Point, ScreenCorner } from './protocol.ts';
 
 /** For rounding errors, in inches. */
 const SLACK_IN = 1e-6;
+/** The YouTube player at the table, in CSS pixels. */
+const VIDEO = { w: 356, h: 200, margin: 16 } as const;
 
 /** Table point, in inches, of the map's square point (0, 0). */
 export function viewOrigin(widthIn: number, heightIn: number, centre: Point, scale: number): Point {
@@ -18,15 +20,31 @@ export function tableToSquare(origin: Point, scale: number, p: Point): Point {
   return { x: (p.x - origin.x) / scale, y: (p.y - origin.y) / scale };
 }
 
-/** The screen's corners in inches from the table centre. */
-export function litArea(f: Pick<Fit, 'screen' | 'corners' | 'widthIn' | 'heightIn'>): Corners {
+type Projection = Pick<Fit, 'screen' | 'corners' | 'widthIn' | 'heightIn'>;
+
+/** A rectangle of the screen, in projector pixels, in inches from the table centre. */
+function screenArea(f: Projection, left: number, top: number, w: number, h: number): Corners {
   const inverse = invert(homography(f.corners, f.widthIn, f.heightIn));
   const lit = (x: number, y: number): Point => {
     const p = project(inverse, { x, y });
     return { x: p.x - f.widthIn / 2, y: p.y - f.heightIn / 2 };
   };
-  const { w, h } = f.screen;
-  return [lit(0, 0), lit(w, 0), lit(w, h), lit(0, h)];
+  return [lit(left, top), lit(left + w, top), lit(left + w, top + h), lit(left, top + h)];
+}
+
+/** The screen's corners in inches from the table centre. */
+export function litArea(f: Projection): Corners {
+  return screenArea(f, 0, 0, f.screen.w, f.screen.h);
+}
+
+/** Where the video lies, flat to the screen, in inches from the table centre. */
+export function videoArea(f: Projection, dpr: number, c: ScreenCorner): Corners {
+  const w = VIDEO.w * dpr;
+  const h = VIDEO.h * dpr;
+  const margin = VIDEO.margin * dpr;
+  const left = c.endsWith('left') ? margin : f.screen.w - margin - w;
+  const top = c.startsWith('top') ? margin : f.screen.h - margin - h;
+  return screenArea(f, left, top, w, h);
 }
 
 function snap(target: number, count: number): number {

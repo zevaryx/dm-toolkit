@@ -22,7 +22,6 @@ import { paint, squareOf } from './pictures-helpers.ts';
 import type { Colour } from './pictures-helpers.ts';
 
 const NOW = Date.UTC(2026, 4, 3, 19, 40, 12);
-const BEAT = JSON.stringify({ t: 'beat' });
 /** The server allows 5 table moves a second from one address. */
 const MOVE_GAP_MS = 230;
 
@@ -102,9 +101,16 @@ async function openTable(port: number): Promise<Table> {
 
   function note(text: string): void {
     raw.push(text);
-    if (text === BEAT) return; // sent by the clock, always the same
     const message = JSON.parse(text);
     assert.equal(JSON.stringify(message), text, 'parsing loses nothing');
+    if ('now' in message) {
+      assert.ok(Number.isSafeInteger(message.now));
+      message.now = '<now>'; // the server's clock
+    }
+    if (message.t === 'beat') {
+      assert.deepEqual(message, { t: 'beat', now: '<now>' });
+      return; // sent by the clock, in no fixed number
+    }
     if (message.t === 'view') {
       const { map, tokens } = message.view as TableView;
       assert.ok(tokens.every((t, i) => i === 0 || (tokens[i - 1]?.id ?? '') < t.id), 'tokens come in order of public id');

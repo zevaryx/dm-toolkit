@@ -3,8 +3,8 @@
  * field added to the state later stays private until someone names it here.
  */
 import type {
-  BackupInfo, Corners, DmActivity, DmToken, DmView, Fit, FitDraft, Grid, MapSummary, Measure, OpenMap,
-  Point, Square, TableActivity, TableStatus, TableToken, TableView, TestResult,
+  BackupInfo, Corners, DmActivity, DmSound, DmToken, DmView, Fit, FitDraft, Grid, MapSummary, Measure,
+  OpenMap, Point, SoundOut, Square, TableActivity, TableStatus, TableToken, TableView, TestResult,
 } from '../shared/protocol.ts';
 import { countSquares, encodeSet, hasSquare } from '../shared/squares.ts';
 import { inHiddenArea } from './campaign.ts';
@@ -61,6 +61,24 @@ function dmActivity(a: DmActivity): DmActivity {
   }
 }
 
+// ---- Sound, until the sound desk fills it in
+
+export function silentOut(): SoundOut {
+  return {
+    volumes: { music: 50, ambience: 40, effect: 60 },
+    music: null, ambience: [], effects: [], video: null, warm: [],
+  };
+}
+
+export function silentDmSound(): DmSound {
+  return {
+    library: '', quick: [], volumes: silentOut().volumes, music: null, ambience: [], video: null,
+    effects: [], stopped: false, canBringBack: false, startersMissing: 0,
+    outputs: { sounds: { where: 'table', state: 'away' }, youtube: { where: 'table', state: 'away' } },
+    out: null,
+  };
+}
+
 // ---- The table
 
 export interface TableParts {
@@ -105,6 +123,7 @@ export function tableView(p: TableParts): TableView {
     playersMayMove: p.playersMayMove,
     fit: p.fit && fit(p.fit),
     activity: tableActivity(p.activity),
+    sound: silentOut(),
   };
 }
 
@@ -171,5 +190,6 @@ export function dmView(p: DmParts): DmView {
     fitState: p.fitState,
     activity: dmActivity(p.activity),
     lastTest: p.lastTest && testResult(p.lastTest),
+    sound: silentDmSound(),
   };
 }

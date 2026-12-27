@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanName, isClientId, isSavedName, parseClientMessage } from '../../src/shared/parse.ts';
+import { cleanName, cleanTags, isClientId, isSavedName, parseClientMessage } from '../../src/shared/parse.ts';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import type { Command, CommandName } from '../../src/shared/protocol.ts';
 
@@ -58,6 +58,32 @@ const valid: { [K in CommandName]: Extract<Command, { name: K }> } = {
     name: 'measure.show', mapId: 'm1', from: { col: 2, row: 3 }, to: { col: 9, row: 5 },
   },
   'measure.clear': { name: 'measure.clear' },
+  'sound.play': { name: 'sound.play', soundId: 's1', at: 1234.5 },
+  'sound.stop': { name: 'sound.stop', playId: 'p1' },
+  'sound.stopEffects': { name: 'sound.stopEffects' },
+  'sound.stopAll': { name: 'sound.stopAll' },
+  'sound.back': { name: 'sound.back' },
+  'sound.starters': { name: 'sound.starters' },
+  'sound.volume': { name: 'sound.volume', group: 'effect', volume: 0 },
+  'sound.output': { name: 'sound.output', part: 'youtube', to: 'here' },
+  'sound.again': { name: 'sound.again' },
+  'sound.corner': { name: 'sound.corner', corner: 'top-left' },
+  'sound.edit': { name: 'sound.edit', soundId: 's1', text: 'Rain', group: 'ambience', tags: ['storm'] },
+  'sound.own': { name: 'sound.own', soundId: 's1', volume: 55 },
+  'sound.loop': { name: 'sound.loop', soundId: 's1', loop: false },
+  'sound.quick': { name: 'sound.quick', soundId: 's1', on: true },
+  'sound.delete': { name: 'sound.delete', soundId: 's1' },
+  'sound.youtube': {
+    name: 'sound.youtube', url: 'https://youtu.be/dQw4w9WgXcQ', text: 'Battle', group: 'music', tags: [],
+  },
+  'sound.status': {
+    name: 'sound.status',
+    status: {
+      ready: true,
+      items: [{ playId: 'p1', state: 'failed', why: 'cannot-play' }],
+      video: { playId: 'p2', state: 'playing', why: null, atMs: 10.5, ended: false },
+    },
+  },
   'campaign.edition': { name: 'campaign.edition', edition: '2014' },
   'campaign.moves': { name: 'campaign.moves', allowed: false },
   'backup.make': { name: 'backup.make' },
@@ -183,7 +209,7 @@ test('token.move takes an optional mapId and whole squares', () => {
 });
 
 test('every id field is checked', () => {
-  const fields = ['mapId', 'tokenId', 'gridId', 'changeId'];
+  const fields = ['mapId', 'tokenId', 'gridId', 'changeId', 'soundId', 'playId'];
   for (const cmd of Object.values(valid)) {
     for (const field of Object.keys(cmd).filter((key) => fields.includes(key))) {
       for (const bad of ['', 'x'.repeat(65), 'a b', '../x', 7, null]) {
@@ -195,7 +221,7 @@ test('every id field is checked', () => {
 
 test('every field of a new command is required', () => {
   for (const cmd of Object.values(valid)) {
-    if (!/^(map|token|areas|table|measure|campaign|backup)\./.test(cmd.name)) continue;
+    if (!/^(map|token|areas|table|measure|campaign|backup|sound)\./.test(cmd.name)) continue;
     if (cmd.name === 'table.status') continue;
     for (const key of Object.keys(cmd).filter((k) => k !== 'name')) {
       const missing: unknown = Object.fromEntries(Object.entries(cmd).filter(([k]) => k !== key));
@@ -300,10 +326,92 @@ test('the largest square set and turning things off are accepted', () => {
   assert.ok(send({ ...valid['table.follow'], on: false, centre: null }));
 });
 
-test('only token.move and the table messages are open to the table', () => {
+test('only token.move and the messages of the table are open to the table', () => {
   const open = Object.entries(COMMAND_ROLES).filter(([, roles]) => roles.includes('table'));
   assert.deepEqual(open.map(([name]) => name).sort(), [
-    'fit.corner', 'fit.nudge', 'fit.select', 'table.status', 'test.failed', 'test.running',
+    'fit.corner', 'fit.nudge', 'fit.select', 'sound.status', 'table.status', 'test.failed', 'test.running',
     'test.sample', 'token.move',
   ]);
+});
+
+test('sound values outside the lists and ranges are refused', () => {
+  const edit = valid['sound.edit'];
+  const youtube = valid['sound.youtube'];
+  const bad: unknown[] = [
+    { ...valid['sound.play'], at: '1' },
+    { ...valid['sound.play'], at: null },
+    { ...valid['sound.volume'], volume: 5 },
+    { ...valid['sound.volume'], volume: 55 },
+    { ...valid['sound.volume'], volume: 110 },
+    { ...valid['sound.volume'], volume: -10 },
+    { ...valid['sound.volume'], group: 'master' },
+    { ...valid['sound.output'], part: 'all' },
+    { ...valid['sound.output'], to: 'other' },
+    { ...valid['sound.corner'], corner: 'middle' },
+    { ...edit, group: 'effects' },
+    { ...edit, text: ' ' },
+    { ...edit, text: 'x'.repeat(41) },
+    { ...edit, text: 'a\nb' },
+    { ...edit, tags: 'storm' },
+    { ...edit, tags: [1] },
+    { ...edit, tags: { length: 0 } },
+    { ...valid['sound.own'], volume: 9 },
+    { ...valid['sound.own'], volume: 101 },
+    { ...valid['sound.own'], volume: 50.5 },
+    { ...valid['sound.loop'], loop: 'false' },
+    { ...valid['sound.quick'], on: 1 },
+    { ...youtube, group: 'effect' },
+    { ...youtube, url: null },
+    { ...youtube, url: 'x'.repeat(501) },
+    { ...youtube, text: '' },
+  ];
+  for (const cmd of bad) assert.equal(send(cmd), null, JSON.stringify(cmd));
+  assert.equal(
+    parseClientMessage('{"t":"cmd","id":1,"cmd":{"name":"sound.play","soundId":"s","at":1e999}}'),
+    null,
+  );
+});
+
+test('sound ranges include their ends, and names are trimmed', () => {
+  for (const volume of [0, 10, 100]) assert.ok(send({ ...valid['sound.volume'], volume }));
+  for (const volume of [10, 11, 100]) assert.ok(send({ ...valid['sound.own'], volume }));
+  assert.ok(send({ ...valid['sound.edit'], text: 'x'.repeat(40) }));
+  assert.ok(send({ ...valid['sound.youtube'], url: 'x'.repeat(500) }));
+  assert.deepEqual(
+    cmdOf({ ...valid['sound.edit'], text: ' Rain ', tags: [' Calm ', 'calm'], extra: 1 }),
+    { ...valid['sound.edit'], tags: ['Calm'] },
+  );
+});
+
+test('tags are trimmed, unique ignoring case and limited', () => {
+  const ten = Array.from({ length: 10 }, (_, i) => `t${i}`);
+  assert.deepEqual(cleanTags([]), []);
+  assert.deepEqual(cleanTags(['  Tavern', 'calm ', 'TAVERN', 'ca\u200blm']), ['Tavern', 'calm']);
+  assert.deepEqual(cleanTags([...ten, 'T0']), ten);
+  assert.deepEqual(cleanTags(['x'.repeat(20)]), ['x'.repeat(20)]);
+  for (const bad of [[...ten, 'one more'], ['x'.repeat(21)], [''], ['  '], ['a\u0000'], [null], 'a', null, {}]) {
+    assert.equal(cleanTags(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('a sound status is checked all the way down', () => {
+  const { status } = valid['sound.status'];
+  const [item] = status.items;
+  const { video } = status;
+  const report = (part: object): unknown => ({ name: 'sound.status', status: { ...status, ...part } });
+
+  assert.ok(send(report({ items: Array(7).fill(item), video: null })));
+  assert.deepEqual(
+    cmdOf(report({ items: [{ ...item, name: 'x' }], video: { ...video, extra: 1 }, extra: 1 })),
+    valid['sound.status'],
+  );
+  const bad = [
+    { ready: 1 }, { items: null }, { items: Array(8).fill(item) }, { items: [null] },
+    { items: [{ ...item, playId: '../x' }] }, { items: [{ ...item, state: 'loud' }] },
+    { items: [{ ...item, why: 'other' }] }, { items: [{ playId: 'p1', state: 'playing' }] },
+    { video: undefined }, { video: false }, { video: {} }, { video: { ...video, atMs: -1 } },
+    { video: { ...video, atMs: '0' } }, { video: { ...video, ended: 0 } },
+  ];
+  for (const part of bad) assert.equal(send(report(part)), null, JSON.stringify(part));
+  assert.equal(send({ name: 'sound.status', status: null }), null);
 });

@@ -21,6 +21,15 @@ const ERRORS: Errors = {
   'no-grid': 'Set the grid of this map first.',
   'save-failed': STORAGE_FAILED,
   busy: BUSY,
+  'unknown-sound': 'This sound was deleted.',
+  'no-output': 'The device that plays sound is not ready. Nothing can be heard.',
+  late: NOT_SENT,
+  'ambience-full': '6 ambience sounds are playing. Stop one first.',
+  'quick-full': 'There are 9 quick effects. Turn one off first.',
+  'too-long': 'An effect can be 1 minute at most. Choose Music or Ambience.',
+  'file-missing': 'File missing. Delete this and upload it again.',
+  'video-no-embed': 'YouTube does not allow this video in other apps. Choose another video.',
+  'video-gone': 'This video is private or was removed.',
 };
 
 export function errorText(error: ErrorCode | 'lost', special: Errors = {}): string {

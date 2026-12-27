@@ -59,6 +59,19 @@ function everyCommand(r: CampaignRig): { [K in Command['name']]: Extract<Command
     'campaign.edition': { name: 'campaign.edition', edition: '2014' },
     'campaign.moves': { name: 'campaign.moves', allowed: false },
     'backup.make': { name: 'backup.make' }, 'backup.restore': { name: 'backup.restore', backupId: 'x' },
+    'sound.play': { name: 'sound.play', soundId: 'none', at: 0 }, 'sound.stop': { name: 'sound.stop', playId: 'none' },
+    'sound.stopEffects': { name: 'sound.stopEffects' }, 'sound.stopAll': { name: 'sound.stopAll' },
+    'sound.back': { name: 'sound.back' }, 'sound.starters': { name: 'sound.starters' },
+    'sound.volume': { name: 'sound.volume', group: 'music', volume: 50 },
+    'sound.output': { name: 'sound.output', part: 'sounds', to: 'here' },
+    'sound.again': { name: 'sound.again' }, 'sound.corner': { name: 'sound.corner', corner: 'top-left' },
+    'sound.edit': { name: 'sound.edit', soundId: 'none', text: 'x', group: 'music', tags: [] },
+    'sound.own': { name: 'sound.own', soundId: 'none', volume: 50 },
+    'sound.loop': { name: 'sound.loop', soundId: 'none', loop: true },
+    'sound.quick': { name: 'sound.quick', soundId: 'none', on: true },
+    'sound.delete': { name: 'sound.delete', soundId: 'none' },
+    'sound.youtube': { name: 'sound.youtube', url: 'x', text: 'x', group: 'music', tags: [] },
+    'sound.status': { name: 'sound.status', status: { ready: true, items: [], video: null } },
   };
 }
 

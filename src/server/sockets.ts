@@ -39,6 +39,8 @@ const GROUP_MS: Record<Role, number> = { table: 50, dm: 250 };
 const MAX_CONNECT_LINES_PER_MINUTE = 30;
 const GOING_AWAY = 1001;
 const INTERNAL_ERROR = 1011;
+/** Server time for clients. Unlike the wall clock it never jumps. */
+const serverNow = (): number => Math.round(performance.now());
 
 interface Conn {
   id: string; ws: WebSocket; role: Role; clientId: string; address: string;
@@ -144,7 +146,7 @@ export function createSockets(o: SocketsOptions): Sockets {
     if (view.role === 'table' && view.rev === conn.sentRev) return;
     conn.sentRev = view.rev;
     conn.sending = true;
-    send(conn, { t: 'view', view }, () => {
+    send(conn, { t: 'view', view, now: serverNow() }, () => {
       conn.sending = false;
       if (conn.viewDue) sendView(conn);
       // Sent in order, so each result follows the view above.
@@ -259,7 +261,7 @@ export function createSockets(o: SocketsOptions): Sockets {
         close(conn, CLOSE.signedOut);
       } else {
         if (conn.ws.readyState === conn.ws.OPEN) conn.ws.ping();
-        send(conn, { t: 'beat' });
+        send(conn, { t: 'beat', now: serverNow() });
       }
     }
   }
