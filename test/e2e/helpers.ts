@@ -11,6 +11,7 @@ import type {
   TestResult, TokenKind, TokenSize,
 } from '../../src/shared/protocol.ts';
 import type { Server } from './real-helpers.ts';
+import { routeYouTube } from './sound-rig.ts';
 
 export interface Wire {
   /** Every command the page has tried to send. */
@@ -173,18 +174,4 @@ export async function skewableClock(page: Page): Promise<void> {
 }
 
 /** Stands in for YouTube's player script, so the tests need no internet. */
-export async function fakeYouTube(page: Page): Promise<void> {
-  await page.route('https://www.youtube.com/**', (route) => route.fulfill({
-    contentType: 'text/javascript',
-    body: `window.YT = { Player: class {
-      constructor(host, options) {
-        const frame = document.createElement('iframe');
-        frame.title = 'YouTube video player';
-        host.replaceWith(frame);
-        setTimeout(() => { options.events.onReady({ target: this }); options.events.onStateChange({ target: this, data: 1 }); }, 50);
-      }
-      playVideo() {} seekTo() {} destroy() {}
-    } };
-    window.onYouTubeIframeAPIReady();`,
-  }));
-}
+export const fakeYouTube = (page: Page): Promise<void> => routeYouTube(page, 'plays');

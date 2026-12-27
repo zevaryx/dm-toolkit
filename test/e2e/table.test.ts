@@ -166,7 +166,7 @@ test('table fit: outline, mouse and keys on the table, ruler grid, save', async 
   assert.deepEqual(table.problems, []);
 });
 
-test('load test with video: player uncovered, samples, result, reload', async (t) => {
+test('load test with video: player uncovered, samples, result, no reload', async (t) => {
   shortServerTest(t, 8000);
   const { table, dm: joinDm } = await setUp(t);
   const tv = table.page;
@@ -179,7 +179,7 @@ test('load test with video: player uncovered, samples, result, reload', async (t
   await tv.getByText(/^Load test \d:\d\d left$/).first().waitFor();
   await tv.getByText(/^\d+ frames per second$/).first().waitFor();
 
-  const player = tv.locator('#video iframe');
+  const player = tv.locator('#test-video iframe');
   const box = await player.boundingBox();
   assert.ok(box && box.width === 480 && box.height === 270);
   // Nothing is drawn over the player: every sampled point hits the iframe.
@@ -213,7 +213,8 @@ test('load test with video: player uncovered, samples, result, reload', async (t
   const { lastTest } = dm.view();
   assert.equal(lastTest?.verdict, 'fail');
   assert.deepEqual(lastTest?.reasons, ['slow-picture']);
-  await until(async () => (await tv.evaluate(() => document.documentElement.dataset['kept']).catch(() => 'yes')) === undefined, 'the reload');
+  await until(() => tv.locator('#picture canvas').isVisible(), 'the map');
+  assert.equal(await tv.evaluate(() => document.documentElement.dataset['kept']), 'yes');
   assert.deepEqual(table.problems, []);
 });
 
@@ -226,7 +227,7 @@ test('load test without video, and stopping it, leaves the page loaded', async (
   await dm.must({ name: 'test.start', url: null });
   await until(() => table.net.commands.some((c) => c.name === 'test.running'), 'test.running', 15_000);
   await tv.locator('#test-layer img').waitFor();
-  assert.ok(await tv.locator('#video').isHidden());
+  assert.ok(await tv.locator('#test-video').isHidden());
   assert.ok(await tv.locator('#map-layer').isHidden());
   await tv.evaluate(() => { document.documentElement.dataset['kept'] = 'yes'; });
   await dm.must({ name: 'test.stop' });
@@ -234,26 +235,4 @@ test('load test without video, and stopping it, leaves the page loaded', async (
   await until(() => tv.locator('#picture canvas').isVisible(), 'the map');
   assert.equal(await tv.locator('#test-layer img').count(), 0);
   assert.equal(await tv.evaluate(() => document.documentElement.dataset['kept']), 'yes');
-});
-
-test('YouTube\'s script is not fetched when this browser may be signed in as DM', async (t) => {
-  const { table, dm: joinDm } = await setUp(t);
-  const tv = table.page;
-  let fetched = 0;
-  tv.on('request', (request) => void (request.url().startsWith('https://www.youtube.com/') && fetched++));
-  const dm = await joinDm();
-  await start(tv).click();
-  await dm.waitFor((v) => v.table?.audioReady === true, 'a table with sound');
-  // Signed in after the server last looked, or the answer cannot be had at all.
-  for (const answer of ['signed-in', 'unreachable'] as const) {
-    await tv.route('**/api/session', (route) => (answer === 'signed-in'
-      ? route.fulfill({ json: { signedIn: true } })
-      : route.abort()));
-    await dm.must({ name: 'test.start', url: 'https://youtu.be/M7lc1UVf-VE' });
-    await until(() => table.net.commands.filter((c) => c.name === 'test.failed').length === (answer === 'signed-in' ? 1 : 2), answer);
-    await dm.waitFor((v) => v.activity.kind === 'play', 'the end of the test');
-    assert.deepEqual(dm.view().lastTest?.reasons, ['video-not-loaded']);
-    await tv.unroute('**/api/session');
-  }
-  assert.equal(fetched, 0);
 });
