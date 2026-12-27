@@ -79,6 +79,13 @@ const ICONS = {
   warn: 'M12 4L2.5 20h19zM12 10v4.5M12 17.3v.2',
   backup: 'M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5M12 8v4.5l3 2',
   cave: 'M3 20V13C3 7 7 4 12 4s9 3 9 9v7h-5v-4a4 4 0 0 0-8 0v4z',
+  play: 'M7 4.5l12 7.5-12 7.5z',
+  stop: 'M6 6h12v12H6z',
+  minus: 'M5 12h14',
+  speaker: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11',
+  again: 'M20 12a8 8 0 1 1-2.5-5.8M20 4v5h-5',
+  corners: 'M3 5h18v14H3zM12.5 12.5H21V19h-8.5z',
+  link: 'M14 4h6v6M20 4l-9 9M10 5H4v15h15v-6',
   road: 'M9 4L4 20M15 4l5 16M12 5v2M12 11v2.5M12 17.5V20',
   temple: 'M3 9l9-5 9 5zM5 9v9M10 9v9M14 9v9M19 9v9M3 20h18',
 } as const;
@@ -89,6 +96,11 @@ export function icon(name: IconName): SVGSVGElement {
     d: ICONS[name], fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
     'stroke-linecap': 'round', 'stroke-linejoin': 'round',
   }));
+}
+
+/** Changes the picture of an icon that is already in the page. */
+export function setIcon(element: SVGSVGElement, name: IconName): void {
+  element.firstElementChild?.setAttribute('d', ICONS[name]);
 }
 
 let lastId = 0;
@@ -168,7 +180,9 @@ export function textField(label: string, hint: string, attributes: Attributes = 
 export const tidy = (text: string): string => text.replace(/[\p{Cc}\p{Cs}]/gu, ' ').trim();
 
 export interface Choice<T extends string> {
-  element: HTMLFieldSetElement; inputs: HTMLInputElement[]; value(): T; set(value: T): void;
+  element: HTMLFieldSetElement; inputs: HTMLInputElement[]; value(): T;
+  /** Null marks none. `value` then stays what it was. */
+  set(value: T | null): void;
 }
 
 /** Radio buttons drawn as one control. `draw` adds a picture above the words. */
@@ -181,8 +195,8 @@ export function choice<T extends string>(
   if (!first) throw new Error('No options');
   let current = first.value;
   const inputs = options.map(({ value }) => h('input', { type: 'radio', name, value }));
-  const set = (value: T): void => {
-    current = value;
+  const set = (value: T | null): void => {
+    current = value ?? current;
     inputs.forEach((input, i) => (input.checked = options[i]?.value === value));
   };
   const labels = options.map(({ value, text, picture }, i) => {

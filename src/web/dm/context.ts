@@ -3,7 +3,7 @@ import type { Camera, Size } from '../../shared/camera.ts';
 import type { DmView, Square } from '../../shared/protocol.ts';
 import type { Ask } from './fit.ts';
 
-export type Tab = 'map' | 'tokens' | 'maps' | 'setup';
+export type Tab = 'map' | 'tokens' | 'sound' | 'maps' | 'setup';
 export interface Stage {
   viewport(): Size; camera(): Camera; setCamera(c: Camera): void;
   onDraw(run: () => void): void;            // after each camera, size or view change
@@ -14,6 +14,7 @@ export interface DmContext {
   send: Ask; view(): DmView | null; live(): boolean;
   onChange(run: () => void): void;          // new view, or live changed
   openMap(mapId: string): void;             // remembers the wanted map
+  serverNow(): number;                      // for the time of a tap
   middleSquare(): Square;                   // nearest square to the middle of this screen
   showTab(tab: Tab): void;
   stage: Stage;

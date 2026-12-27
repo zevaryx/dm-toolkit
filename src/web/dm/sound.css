@@ -1,0 +1,141 @@
+/* The Sound tab and the place of the YouTube player. Shared parts (.pn-*) are in panels.css. */
+#sound h4 { flex: 1 0 auto; max-width: 100%; margin: 0; font-size: .9375rem; font-weight: 600; line-height: 1.3; }
+#sound :is(h2, h3, h4, .snd-outcome):focus:not(:focus-visible) { outline: none; }
+#sound :is(h3, h4):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+/* What gets the focus must not end up under the first row. */
+#sound { position: relative; scroll-padding-top: 76px; }
+#sound .pn-button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+#sound :is([aria-disabled="true"], .pn-primary[aria-disabled="true"]) { opacity: .5; cursor: default; }
+#sound .pn-button:active:not([aria-disabled="true"]) { background: var(--hover); }
+#sound .pn-primary:active:not([aria-disabled="true"]) { background: #a6c6fa; }
+
+/* First row. Its room above belongs to it, so that nothing shows there while the rest scrolls. */
+#sound .snd-top {
+  position: sticky; z-index: 2; top: -16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px;
+  margin: -16px -16px 0; padding: 10px 16px; background: var(--surface);
+}
+#sound .snd-stop-all { min-height: 48px; padding-inline: 18px; font-weight: 600; }
+#sound .snd-warning { flex-wrap: wrap; margin-bottom: 12px; font-weight: 600; line-height: 1.35; }
+#sound .snd-warning span { min-width: 0; }
+#sound .snd-warning > span { flex: 1 1 180px; }
+
+/* Quick effects */
+#sound .snd-effects { margin-top: 0; }
+#sound .snd-quick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(5.4rem, 30%), 1fr)); gap: 8px; }
+#sound .snd-quick {
+  position: relative; display: grid; place-items: center; width: 100%; height: 100%; min-height: 58px; margin: 0; padding: 6px 4px;
+  font-size: .875rem; font-weight: 600; line-height: 1.2; text-align: center;
+  background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2);
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+}
+#sound .snd-quick-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 100%; overflow-wrap: anywhere; hyphens: auto;
+}
+#sound .snd-quick:active:not([aria-disabled="true"]) { background: var(--tint); }
+#sound .snd-quick .pn-icon { position: absolute; top: 3px; right: 3px; width: 15px; height: 15px; visibility: hidden; color: var(--accent); }
+#sound .snd-quick[data-on] { box-shadow: 0 0 0 2px var(--accent); border-color: var(--accent); background: var(--tint); }
+#sound .snd-quick[data-on] .pn-icon { visibility: visible; }
+#sound .snd-quick:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+
+/* Playing */
+#sound .snd-now { margin-top: 18px; }
+#sound .snd-now > h3 { margin-bottom: 4px; }
+#sound .snd-block { padding: 6px 0 10px; }
+#sound .snd-block + .snd-block { border-top: 1px solid var(--line); }
+#sound .snd-block-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 6px; }
+#sound .snd-volume { display: flex; align-items: center; margin-left: auto; }
+#sound .snd-volume .pn-button { width: 48px; padding: 0; }
+#sound .snd-volume .pn-button .pn-icon { margin: 0; }
+#sound .snd-level { min-width: 3.4em; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+#sound .pn-button > span:empty { display: none; }
+/* As high as one row, so that nothing below moves when music starts. */
+#sound .snd-nothing { display: flex; align-items: center; min-height: 54px; color: var(--muted); }
+#sound .snd-playing {
+  display: flex; flex-direction: column; gap: 8px; min-height: 54px; justify-content: center; padding: 4px 4px 4px 12px;
+  background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2);
+}
+#sound .snd-playing-main { display: flex; align-items: center; gap: 12px; }
+#sound .snd-playing .pn-hint { margin: 0; padding: 0 8px 6px 0; }
+#sound .snd-playing > .pn-actions { padding-bottom: 4px; }
+#sound .snd-place { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+#sound .snd-idle { visibility: hidden; }
+#sound .snd-stopped {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 54px; margin-bottom: 6px; padding: 4px 4px 4px 12px;
+  font-weight: 600; background: var(--raised); border-left: 4px solid var(--accent); border-radius: 4px var(--r2) var(--r2) 4px;
+}
+#sound .snd-plays-on { min-height: 52px; margin-top: 6px; padding-left: 12px; }
+
+/* Library */
+#sound .snd-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+#sound .snd-library > * + * { margin-top: 12px; }
+#sound .snd-groups legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#sound .pn-empty .pn-button { margin-top: 10px; }
+#sound .snd-row { display: flex; align-items: center; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2); }
+#sound .snd-row[data-on] { background: var(--tint); border-color: var(--accent); }
+#sound .snd-press {
+  display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; min-height: 58px; margin: 0; padding: 7px 4px 7px 12px; text-align: left;
+  background: none; border: 0; border-radius: var(--r2); -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+#sound .snd-press .pn-icon { color: var(--accent); }
+#sound .snd-press:active:not([aria-disabled="true"]) { background: var(--hover); }
+#sound .snd-press .pn-detail { overflow-wrap: anywhere; }
+#sound .snd-on { color: var(--accent); font-size: .875rem; font-weight: 600; }
+#sound .snd-row > .pn-button { align-self: stretch; }
+@media (hover: hover) {
+  #sound :is(.snd-press, .snd-quick):not([aria-disabled="true"]):hover { background: var(--hover); }
+}
+
+/* The other screens */
+#sound .pn-title + .pn-detail { margin: -10px 0 14px; }
+#sound .pn-title ~ :is(.pn-warning, .pn-error) { margin-bottom: 14px; }
+#sound .pn-actions .pn-primary { margin-left: auto; }
+#sound .snd-saved { flex: 1; margin: 0; }
+#sound .snd-more { display: flex; flex-direction: column; gap: 16px; margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
+#sound .snd-more > .pn-error { margin: 0; }
+#sound .snd-label { flex: 1; min-width: 0; font-size: .9375rem; font-weight: 600; }
+#sound .snd-other { margin-top: 10px; font-weight: 600; }
+/* Large text goes on to a second line. */
+#sound .pn-segments { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(5.1rem, 1fr)); text-align: center; }
+#sound .pn-segments input:disabled { cursor: default; }
+#sound .pn-card { gap: 14px; }
+#sound .pn-card > .pn-hint { margin: 0; }
+#sound .snd-outcome { margin-top: 12px; font-weight: 600; }
+#sound .snd-outcome:empty { display: none; }
+#sound .snd-refused li { display: flex; flex-direction: column; padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#sound section > div > .pn-primary { width: 100%; }
+
+/* Over the bottom of the panel: it moves nothing, and a finger reaches what is under it. */
+#sound > .pn-note {
+  position: sticky; z-index: 3; bottom: -4px; height: max-content; margin: 0; pointer-events: none; border: 1px solid var(--border);
+  border-left: 4px solid var(--accent); box-shadow: 0 4px 16px rgb(0 0 0 / .5); overflow-wrap: anywhere;
+}
+
+@media (max-width: 899px) and (orientation: landscape) {
+  #sound .snd-quick-list { grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
+}
+
+/* ---- The YouTube player. The output puts its frame in here, and takes it away when no video is loaded. */
+#youtube { display: none; background: #000; }
+#youtube iframe { display: block; width: 320px; height: 200px; border: 0; }
+#youtube:has(iframe) { display: block; flex: none; width: 320px; height: 200px; }
+/* In the corner under the panel, where there is room for both. */
+@media (min-width: 900px) and (min-height: 520px) {
+  #youtube { position: fixed; right: 0; bottom: 0; }
+  #app:has(#youtube iframe) #play { grid-template: "map tabs" auto "map panel" minmax(0, 1fr) "map video" 200px / minmax(0, 1fr) 320px; }
+  #app:has(#youtube iframe) #fit { width: min(560px, 100% - 320px); margin-right: max(320px, 50% - 280px); }
+  body:has(#youtube iframe) dialog { right: 320px; }
+  body:has(#youtube iframe) dialog::backdrop {
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 200px), calc(100% - 320px) calc(100% - 200px), calc(100% - 320px) 100%, 0 100%);
+  }
+}
+/* A strip under the header; the page scrolls. */
+@media (max-width: 899px), (max-height: 519px) {
+  #app:has(#youtube iframe) { overflow-y: auto; }
+  #app:has(#youtube iframe) :is(header, #youtube) { order: -1; }
+  #app:has(#youtube iframe) #youtube { align-self: center; }
+  #app:has(#youtube iframe) :is(#play, #fit) { flex: none; }
+  #app:has(#youtube iframe) #play { height: calc(100dvh - 52px); }
+  body:has(#youtube iframe) dialog { top: 260px; max-height: max(140px, 100dvh - 268px); }
+  body:has(#youtube iframe) dialog::backdrop { background: none; }
+  body:has(#youtube iframe) #panels-note { top: auto; bottom: 64px; }
+}

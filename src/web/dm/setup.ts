@@ -66,8 +66,8 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
 
   function about(): void {
     setText(el('test-about'), video.checked
-      ? 'Plays a large map, sound and a YouTube video together for 2 minutes. Watch and listen at the table.'
-      : 'Plays a large map and sound together for 2 minutes.');
+      ? 'Plays a large map, sound and a YouTube video together for 2 minutes. Watch and listen at the table. The test stops all sound first.'
+      : 'Plays a large map and sound together for 2 minutes. The test stops all sound first.');
     link.disabled = !video.checked;
     if (!video.checked) setText(el('test-error'), '');
   }
@@ -91,7 +91,6 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
       'two-tables': TWO_TABLES,
       'sound-locked': 'Press Start session on the table first.',
       'table-locked': UNLOCK_FIRST,
-      'table-signed-in': 'The table page is open in a browser that is signed in as DM. Open it in a private window or another browser to test with YouTube.',
     };
     setText(el('test-error'), texts[result.error] ?? 'Not sent. Try again.');
   });
@@ -139,7 +138,8 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
       const tableProblem = view.tableCount === 0 ? 'Connect the table display first.'
         : view.tableCount > 1 ? TWO_TABLES : view.tableView.locked && !testing ? UNLOCK_FIRST : '';
       setText(el('fit-state'), view.fitState === 'done' ? 'Done' : 'Not done');
-      setText(el('fit-why'), tableProblem);
+      const stopsVideo = view.sound.video !== null && view.sound.outputs.youtube.where === 'table';
+      setText(el('fit-why'), tableProblem || (stopsVideo ? 'Table fit stops the video at the table.' : ''));
       button('fit-open').disabled = !live || testing || tableProblem !== '';
 
       const soundProblem = tableProblem || (view.table?.audioReady ? '' : 'Press Start session on the table first.');
