@@ -21,6 +21,8 @@ import { silentOut } from './views.ts';
 const EFFECT_GRACE_MS = 2500;
 /** The table that plays keeps its place this long while it is away. */
 const TABLE_AWAY_MS = 60_000;
+/** Another page that is open on the same computer waits this long, since the first may only be reconnecting. */
+const SAME_ADDRESS_MS = 3000;
 
 type Part = 'sounds' | 'youtube';
 export type VideoCheck = 'ok' | 'no-embed' | 'gone' | 'unknown';
@@ -97,6 +99,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   let table: Pick<Device, 'clientId' | 'address'> | null = null;
   /** Runs while that table is away and its place is kept. */
   let tableAway: NodeJS.Timeout | null = null;
+  let handover: NodeJS.Timeout | null = null;
 
   let rows = new Map<string, SoundRow>();
   let settings: SoundSettings = db.change(library.readSettings);
@@ -192,6 +195,8 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   function stopWaiting(): void {
     if (tableAway) clearTimeout(tableAway);
     tableAway = null;
+    if (handover) clearTimeout(handover);
+    handover = null;
   }
   function setTable(next: Device): void {
     stopWaiting();
@@ -604,8 +609,12 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
       const device = devices.get(connId);
       devices.delete(connId);
       if (device?.role !== 'table' || device.clientId !== table?.clientId || tableIsHere()) return;
-      const restarted = [...devices.values()].find((d) => d.role === 'table' && d.address === device.address);
-      if (restarted) return setTable(restarted);
+      handover = setTimeout(() => {
+        const restarted = [...devices.values()].find((d) => d.role === 'table' && d.address === device.address);
+        if (!restarted) return;
+        setTable(restarted);
+        changed('soon');
+      }, SAME_ADDRESS_MS);
       tableAway = setTimeout(() => {
         chooseTable();
         changed('soon');

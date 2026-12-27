@@ -482,7 +482,7 @@ test('an output that waits for a tap begins where the music has got to by then',
   assert.equal(r.out(next).music?.atMs, 41_000);
 });
 
-test('a table from the same address takes the place at once, one from another address waits', async (t) => {
+test('a table from the same address takes the place at once, or after 3 s if it was already there; another address waits', async (t) => {
   const r = await rig(t);
   await r.play(await r.add('Song', 'music'));
   await r.says('playing');
@@ -491,7 +491,12 @@ test('a table from the same address takes the place at once, one from another ad
   r.desk.joined(restarted, PI); // before the server has noticed that the old page is gone
   assert.equal(r.out(restarted).music, null, 'the first one is still there');
   r.desk.left('t1');
+  mock.timers.tick(2999);
+  assert.equal(r.out(restarted).music, null, 'the old page may only be reconnecting');
+  r.heard.length = 0;
+  mock.timers.tick(1);
   assert.ok(r.out(restarted).music);
+  assert.deepEqual(r.heard, ['soon']);
   assert.equal(r.out(TABLE2).music, null);
   r.ready(restarted);
   assert.equal(r.dm().outputs.sounds.state, 'ready');
@@ -505,6 +510,24 @@ test('a table from the same address takes the place at once, one from another ad
   assert.ok(r.out(again).music, 'nobody waits for the place any more');
   assert.equal(r.out(TABLE2).music, null);
   for (const view of [r.dm(), r.out(again), r.out(TABLE2), r.desk.library()]) assert.ok(!JSON.stringify(view).includes('192.168.'));
+});
+
+test('a table that reconnects keeps its place, also with a second page open on the same computer', async (t) => {
+  const r = await rig(t);
+  await r.play(await r.add('Song', 'music', 200_000));
+  await r.says('playing');
+  const forgotten = { ...TABLE, connId: 't2', clientId: 'pi-tab' };
+  r.desk.joined(forgotten, PI);
+  mock.timers.tick(10_000);
+  r.desk.left('t1');
+  mock.timers.tick(2000);
+  const back = { ...TABLE, connId: 't3' };
+  r.desk.joined(back, PI);
+  assert.equal(r.out(back).music?.atMs, 12_000);
+  assert.equal(r.dm().music?.state, 'blocked', 'not started again, only not heard from yet');
+  mock.timers.tick(60_000);
+  assert.ok(r.out(back).music);
+  assert.equal(r.out(forgotten).music, null);
 });
 
 // ---- Reports

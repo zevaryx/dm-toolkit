@@ -181,3 +181,55 @@ test('screenshots', { skip: dir ? false : 'set SHOTS to a directory' }, async (t
   await shot(laptop, '07-laptop-maps');
   assert.deepEqual([...problems, ...phoneProblems], []);
 });
+
+test('sound screenshots', { skip: dir ? false : 'set SHOTS to a directory' }, async (t) => {
+  await mkdir(dir ?? '', { recursive: true });
+  const server = await startServer(t);
+  const browser = await startBrowser(t);
+  const shot = async (page: Page, name: string): Promise<void> => {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(dir ?? '', `${name}.png`) });
+  };
+  const { page: tv } = await openPage(browser, `${server.url}/table`, TABLE);
+  await pictureReady(tv);
+  const { page: laptop, problems } = await openDm(browser, server.url, LAPTOP);
+  const { page: phone, problems: phoneProblems } = await openDm(browser, server.url, PHONE);
+  const group = (page: Page, name: string): Promise<void> =>
+    page.locator('#sound').getByRole('radio', { name, exact: true }).filter({ visible: true }).first().click();
+  const scrollTo = (page: Page, what: Locator): Promise<void> =>
+    what.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  for (const page of [laptop, phone]) await tab(page, 'Sound');
+  const sound = phone.locator('#sound');
+
+  await group(phone, 'Music');
+  await press(sound, /^Play Tavern evening/);
+  await group(phone, 'Ambience');
+  await press(sound, /^Play Rain/);
+  await press(sound, /^Play Campfire/);
+  await phone.waitForTimeout(3500);
+  await sound.evaluate((el) => el.scrollTo(0, 0));
+  await press(sound, 'Thunder, effect');
+  await shot(phone, '01-phone-sound');
+  await shot(laptop, '02-laptop-sound');
+  await scrollTo(phone, sound.getByRole('heading', { name: 'Library' }));
+  await shot(phone, '03-phone-library');
+  await group(laptop, 'Effects');
+  await scrollTo(laptop, laptop.locator('#sound').getByRole('heading', { name: 'Library' }));
+  await shot(laptop, '04-laptop-library');
+  await press(sound, 'Edit Rain');
+  await shot(phone, '05-phone-edit');
+  await press(sound, 'Sound');
+  await press(sound, 'Add sound');
+  await shot(phone, '06-phone-add');
+  await press(sound, 'Sound');
+  await sound.locator('.snd-plays-on').click();
+  await shot(phone, '07-phone-plays-on');
+  await press(sound, 'Sound');
+  await sound.evaluate((el) => el.scrollTo(0, 0));
+  await press(sound, 'Stop all');
+  await shot(phone, '08-phone-stopped');
+  await tv.close();
+  await phone.getByText('The table computer is not connected. Nothing can be heard.').waitFor();
+  await shot(phone, '09-phone-warning');
+  assert.deepEqual([...problems, ...phoneProblems], []);
+});

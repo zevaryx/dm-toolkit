@@ -106,7 +106,7 @@ Open the **Sound** tab. Sound plays on the table computer unless you change it. 
 - **Library.** Choose **Music**, **Ambience** or **Effects**, then tap a sound. One piece of music plays at a time, and a new one fades in over the old one. Up to 6 ambience sounds can loop together. Up to 12 effects can sound at once.
 - **Volumes.** Under **Playing**, **Music**, **Ambience** and **Effects** each have **-** and **+** buttons. If one sound is louder than the rest, press **Edit** next to it and turn down **Volume of this sound**.
 - **Stop.** **Stop** ends one piece of music or ambience. **Stop effects** ends the effects. **Stop all** ends everything, with no question asked.
-- **Bring back.** After **Stop all**, press **Bring back** to return the music and ambience from about where they were. Effects do not come back. The button goes once you play something else.
+- **Bring back.** After **Stop all**, press **Bring back** to return the music and ambience from about where they were. Effects do not come back. The button goes once you play other music or ambience.
 
 Nothing plays after the app restarts until you press something. If sound cannot be heard, a warning at the top of the **Sound** tab says why.
 
