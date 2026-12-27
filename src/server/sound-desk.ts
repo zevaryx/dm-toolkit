@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { SOUND_LIMITS } from '../shared/protocol.ts';
 import type {
-  Corners, DmSound, ErrorCode, ItemStatus, OutItem, OutputInfo, PlayingRow, PlayState, Result,
+  Corners, DmSound, ErrorCode, ItemStatus, OutItem, OutputState, PlayingRow, PlayState, Result,
   ScreenCorner, SoundCommand, SoundGroup, SoundInfo, SoundOut, SoundStatus,
 } from '../shared/protocol.ts';
 import { parseYouTubeId } from '../shared/youtube.ts';
@@ -24,7 +24,8 @@ const TABLE_AWAY_MS = 60_000;
 /** Another page that is open on the same computer waits this long, since the first may only be reconnecting. */
 const SAME_ADDRESS_MS = 3000;
 
-type Part = 'sounds' | 'youtube';
+/** Where something is heard: the client id of a DM device. Null: the table. */
+type Place = string | null;
 export type VideoCheck = 'ok' | 'no-embed' | 'gone' | 'unknown';
 
 export interface SoundDesk {
@@ -70,8 +71,8 @@ export interface SoundDeskOptions {
 
 interface Device {
   connId: string; clientId: string; role: Actor['role']; address: string | undefined;
-  /** Whether its browser allows sound. Null until it said so. */
-  ready: boolean | null;
+  /** Its browser allows sound. */
+  ready: boolean;
 }
 interface Play {
   playId: string; soundId: string; group: SoundGroup;
@@ -93,8 +94,12 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   const listeners: ((urgency: Urgency) => void)[] = [];
   /** By connection, in the order in which they came. */
   const devices = new Map<string, Device>();
-  /** The client id of the DM device chosen for each part. Null: the table. */
-  const outputs: Record<Part, string | null> = { sounds: null, youtube: null };
+  /** All but YouTube. */
+  let soundsOn: Place = null;
+  /** The DM device that plays the videos which are not on the table. Empty until there is one. */
+  let laptop = '';
+  /** The DM devices whose pages are wide enough for the YouTube player, by client id. Still known after a reload. */
+  const wide = new Set<string>();
   /** The table that plays, or the last one that did. */
   let table: Pick<Device, 'clientId' | 'address'> | null = null;
   /** Runs while that table is away and its place is kept. */
@@ -114,12 +119,15 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   let effects: Effect[] = [];
   let stopped = false;
   let kept: Kept[] = [];
-  /** What the table was last told while it was an output, so that changes made elsewhere do not show. */
+  /** What the table was last told, so that changes made for another device do not show. */
   let tableVolumes = settings.volumes;
 
   function changed(urgency: Urgency = 'now'): void {
-    if (outputs.sounds === null || outputs.youtube === null) tableVolumes = settings.volumes;
+    for (const play of playing()) if (isAtTable(play)) tellVolume(play.group);
     for (const listener of listeners) listener(urgency);
+  }
+  function tellVolume(group: SoundGroup): void {
+    tableVolumes = { ...tableVolumes, [group]: settings.volumes[group] };
   }
 
   // ---- The library
@@ -140,6 +148,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
       id, name, group, tags: [...tags],
       durationMs: source.kind === 'youtube' ? null : source.durationMs,
       videoId: source.kind === 'youtube' ? source.videoId : null,
+      onTable: source.kind === 'youtube' && source.onTable,
       volume, loop, quick, missing: files.isMissing(source),
     }));
     const hash = createHash('sha256').update(JSON.stringify(sounds)).digest('base64url').slice(0, 22);
@@ -174,20 +183,26 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   }
   const lengthOf = ({ source }: SoundRow): number | null =>
     (source.kind === 'youtube' ? null : source.durationMs);
-  const partOf = ({ source }: SoundRow): Part => (source.kind === 'youtube' ? 'youtube' : 'sounds');
+  const isVideo = ({ source }: SoundRow): boolean => source.kind === 'youtube';
   const loops = ({ group, loop }: SoundRow): boolean => group === 'ambience' || (group === 'music' && loop);
 
   // ---- Outputs
 
-  function deviceFor(part: Part): Device | undefined {
-    const dm = outputs[part];
-    const clientId = dm ?? table?.clientId;
-    return [...devices.values()].findLast((d) => d.role === (dm === null ? 'table' : 'dm') && d.clientId === clientId);
+  function placeOf({ source }: SoundRow): Place {
+    if (source.kind !== 'youtube') return soundsOn;
+    return source.onTable ? null : laptop;
   }
-  function stateOf(part: Part): OutputInfo['state'] {
-    const device = deviceFor(part);
+  const isAtTable = (play: Play): boolean => placeOf(rowOf(play.soundId)) === null;
+  const laptopPlays = (): boolean => video !== null && !isAtTable(video);
+
+  function deviceFor(place: Place): Device | undefined {
+    const clientId = place ?? table?.clientId;
+    return [...devices.values()].findLast((d) => d.role === (place === null ? 'table' : 'dm') && d.clientId === clientId);
+  }
+  function stateOf(place: Place): OutputState {
+    const device = deviceFor(place);
     if (!device) return 'away';
-    return device.ready === true ? 'ready' : 'blocked';
+    return device.ready ? 'ready' : 'blocked';
   }
   const tableIsHere = (): boolean =>
     [...devices.values()].some((d) => d.role === 'table' && d.clientId === table?.clientId);
@@ -200,9 +215,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   }
   function setTable(next: Device): void {
     stopWaiting();
-    if (next.clientId !== table?.clientId) {
-      for (const part of ['sounds', 'youtube'] as const) if (outputs[part] === null) startAgain(part);
-    }
+    if (next.clientId !== table?.clientId) startAgain(playing().filter(isAtTable));
     table = next;
   }
   /** Gives the place to the table that is connected longest, or else to the next one that comes. */
@@ -212,11 +225,9 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     if (next) setTable(next);
   }
 
-  /** Another device takes over what plays. */
-  function startAgain(part: Part): void {
-    const plays = part === 'youtube' ? [video] : [music, ...ambience];
+  /** Another device takes over these. */
+  function startAgain(plays: Play[]): void {
     for (const play of plays) {
-      if (!play) continue;
       moveTo(play, positionOf(play));
       play.state = 'starting';
       play.why = null;
@@ -224,17 +235,62 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     }
   }
 
-  function setOutput(actor: Actor, part: Part, to: 'table' | 'here'): Result {
+  function setOutput(actor: Actor, to: 'table' | 'here'): Result {
     const next = to === 'here' ? actor.clientId : null;
     const needsTable = next === null && table !== null && !tableIsHere();
-    if (outputs[part] === next && !needsTable) return OK;
+    if (soundsOn === next && !needsTable) return OK;
     if (needsTable) chooseTable();
-    if (outputs[part] !== next) {
-      startAgain(part);
-      outputs[part] = next;
+    if (soundsOn !== next) {
+      startAgain(playing().filter((play) => play !== video));
+      soundsOn = next;
+      if (next === null) tellVolume('effect'); // the others follow when they play there
     }
+    changed();
+    return OK;
+  }
+
+  /**
+   * The DM device for videos: the one in the DM's hands, else the one that has them, else the newest.
+   * `isThere`: the laptop has this video already, and keeps it if its page was made narrow since.
+   */
+  function findLaptop(connId?: string, isThere = false): Device | undefined {
+    const able = [...devices.values()].filter((d) =>
+      d.role === 'dm' && (wide.has(d.clientId) || (isThere && d.clientId === laptop)));
+    return able.find((d) => d.connId === connId) ?? able.findLast((d) => d.clientId === laptop)
+      ?? able.findLast((d) => d.ready) ?? able.at(-1);
+  }
+  function setLaptop({ clientId }: Device): void {
+    if (clientId === laptop) return;
+    if (video && laptopPlays()) startAgain([video]);
+    laptop = clientId;
+  }
+  /** Before a video waits for a laptop: a page that is narrow by now must not get it. */
+  function leaveNarrowLaptop(): void {
+    if (!wide.has(laptop)) laptop = '';
+  }
+  /** Before this video starts there, once nothing else is in its way. Why it cannot, or null. */
+  function takeLaptop(row: SoundRow, actor: Actor): ErrorCode | null {
+    const next = findLaptop(actor.connId, laptopPlays() && video?.soundId === row.id);
+    if (!next) return 'no-laptop';
+    // One that needs a tap says so once it is chosen, but it takes no video from another.
+    if (next.ready || !laptopPlays()) setLaptop(next);
+    if (next.ready) return null;
+    // Only the laptop shows the button for that tap.
+    if (next.clientId !== laptop) return 'no-laptop';
+    changed();
+    return 'laptop-blocked';
+  }
+  /** Why this cannot be heard now, or null. Takes the laptop for a video, so it is the last check. */
+  function problemWith(row: SoundRow, actor: Actor): ErrorCode | null {
+    const place = placeOf(row);
+    if (isVideo(row) && place !== null) return takeLaptop(row, actor);
+    return stateOf(place) === 'ready' ? null : 'no-output';
+  }
+
+  function playVideosHere(actor: Actor): Result {
     const device = devices.get(actor.connId);
-    if (next !== null && device) device.ready ??= true; // choosing takes a tap, which allows sound
+    if (!device || !wide.has(device.clientId)) return no('no-laptop');
+    setLaptop(device);
     changed();
     return OK;
   }
@@ -271,7 +327,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
       from, at: now(), begun: false, timer: null,
     };
     moveTo(play, from);
-    if (partOf(row) === 'youtube') {
+    if (isVideo(row)) {
       if (video) end(video);
       video = play;
     } else if (row.group === 'music') {
@@ -318,22 +374,23 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     effects.push(effect);
   }
 
-  function play(soundId: string, at: number): Result {
+  function play(actor: Actor, soundId: string, at: number): Result {
     const row = rowOf(soundId);
     if (now() - at > SOUND_LIMITS.lateMs) return no('late');
     if (row.group !== 'effect' && playing().some((p) => p.soundId === soundId && p.state !== 'failed')) return OK;
     if (files.isMissing(row.source)) return no('file-missing');
-    if (stateOf(partOf(row)) !== 'ready') return no('no-output');
+    // What this one takes the place of does not count.
+    const others = playing().filter((p) => p.group === 'ambience' && p.soundId !== soundId &&
+      !(isVideo(row) && p === video));
+    if (row.group === 'ambience' && others.length >= SOUND_LIMITS.ambience) return no('ambience-full');
+    const problem = problemWith(row, actor);
+    if (problem) return no(problem);
     if (row.group === 'effect') {
       playEffect(row, Math.min(at, now()));
     } else {
-      // What this one takes the place of does not count.
-      const others = playing().filter((p) => p.group === 'ambience' && p.soundId !== soundId &&
-        !(partOf(row) === 'youtube' && p === video));
-      if (row.group === 'ambience' && others.length >= SOUND_LIMITS.ambience) return no('ambience-full');
       endSound(soundId); // one that failed
       // Music from a file takes over from a video. A video waits until it really plays.
-      if (row.group === 'music' && partOf(row) === 'sounds' && video?.group === 'music') end(video);
+      if (row.group === 'music' && !isVideo(row) && video?.group === 'music') end(video);
       start(row);
       kept = [];
       stopped = false;
@@ -360,10 +417,13 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     return row?.group === group && !files.isMissing(row.source) ? [{ row, from }] : [];
   });
 
-  function bringBack(): Result {
+  function bringBack(actor: Actor): Result {
     const back = keptRows();
     if (back.length === 0) return no('stale');
-    if (!back.some(({ row }) => stateOf(partOf(row)) === 'ready')) return no('no-output');
+    const problems = back.map(({ row }) => problemWith(row, actor));
+    const [problem] = problems;
+    if (problem && !problems.includes(null)) return no(problem);
+    leaveNarrowLaptop();
     for (const { row, from } of back) start(row, from);
     kept = [];
     stopped = false;
@@ -371,10 +431,12 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     return OK;
   }
 
-  function playVideoAgain(): Result {
+  function playVideoAgain(actor: Actor): Result {
     if (!video) return no('unknown-sound');
-    if (stateOf('youtube') !== 'ready') return no('no-output');
-    start(rowOf(video.soundId), positionOf(video));
+    const row = rowOf(video.soundId);
+    const problem = problemWith(row, actor);
+    if (problem) return no(problem);
+    start(row, positionOf(video));
     changed();
     return OK;
   }
@@ -383,7 +445,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
 
   function setState(play: Play, { state, why }: ItemStatus): boolean {
     const isNew = play.state !== state || play.why !== why;
-    if (!play.begun && partOf(rowOf(play.soundId)) === 'sounds') {
+    if (!play.begun && !isVideo(rowOf(play.soundId))) {
       // After a wait for a tap, the output begins where the sound has got to by then.
       if (play.state === 'blocked' && state !== 'blocked') moveTo(play, positionOf(play));
       // Loading took a while, and the sound began only now.
@@ -400,15 +462,20 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     if (!device) return OK;
     let isNew = device.ready !== status.ready;
     device.ready = status.ready; // also of a device that may be chosen later
-    const has = (part: Part): boolean => deviceFor(part) === device;
-    isNew &&= has('sounds') || has('youtube');
-    if (has('sounds')) {
+    if (device.role === 'dm') {
+      isNew ||= wide.has(device.clientId) !== status.hasRoom;
+      if (status.hasRoom) wide.add(device.clientId);
+      else wide.delete(device.clientId);
+    } else {
+      isNew &&= deviceFor(null) === device;
+    }
+    if (deviceFor(soundsOn) === device) {
       for (const item of status.items) {
         const play = [music, ...ambience].find((p) => p?.playId === item.playId);
         if (play && setState(play, item)) isNew = true;
       }
     }
-    if (has('youtube') && video && video.playId === status.video?.playId) {
+    if (video && video.playId === status.video?.playId && deviceFor(placeOf(rowOf(video.soundId))) === device) {
       video.from = status.video.atMs;
       video.at = now();
       if (setState(video, status.video)) isNew = true;
@@ -428,6 +495,29 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
 
   function saved(work: (sql: DatabaseSync) => void): Result {
     save(work);
+    changed();
+    return OK;
+  }
+
+  function setVolume(group: SoundGroup, volume: number): Result {
+    save((sql) => library.setGroupVolume(sql, group, volume));
+    // The table must not notice that a video plays on the laptop. It is told when it next plays this group.
+    if (soundsOn === null && !(video?.group === group && laptopPlays())) tellVolume(group);
+    changed();
+    return OK;
+  }
+
+  function setOnTable(actor: Actor, soundId: string, on: boolean): Result {
+    const { source } = rowOf(soundId);
+    const isMoving = video?.soundId === soundId && source.kind === 'youtube' && source.onTable !== on;
+    const next = isMoving && !on ? findLaptop(actor.connId) : undefined;
+    save((sql) => library.setOnTable(sql, soundId, on));
+    if (video && isMoving) {
+      startAgain([video]);
+      // Without a laptop it waits for one: players must not go on seeing it.
+      if (next) laptop = next.clientId;
+      else if (!on) leaveNarrowLaptop();
+    }
     changed();
     return OK;
   }
@@ -464,7 +554,9 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     return { ok: true, count };
   }
 
-  async function addVideo({ url, text, group, tags }: Extract<SoundCommand, { name: 'sound.youtube' }>): Promise<Result> {
+  async function addVideo(
+    { url, text, group, tags, onTable }: Extract<SoundCommand, { name: 'sound.youtube' }>,
+  ): Promise<Result> {
     const videoId = parseYouTubeId(url);
     if (videoId === null) return no('bad-link');
     if (rows.size >= SOUND_LIMITS.sounds) return no('limit');
@@ -472,7 +564,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     if (verdict === 'no-embed') return no('video-no-embed');
     if (verdict === 'gone') return no('video-gone');
     if (o.isBusy()) return no('busy');
-    const id = add({ name: text, group, tags, source: { kind: 'youtube', videoId } });
+    const id = add({ name: text, group, tags, source: { kind: 'youtube', videoId, onTable } });
     return verdict === 'ok' ? { ok: true, id } : { ok: true, id, unchecked: true };
   }
 
@@ -486,7 +578,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     if (cmd.name === 'sound.status') return report(actor, cmd.status);
     if (o.isBusy()) return no('busy');
     switch (cmd.name) {
-      case 'sound.play': return play(cmd.soundId, cmd.at);
+      case 'sound.play': return play(actor, cmd.soundId, cmd.at);
       case 'sound.stop': {
         const found = playing().find((p) => p.playId === cmd.playId);
         if (!found) return OK;
@@ -500,15 +592,17 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
         changed();
         return OK;
       case 'sound.stopAll': return stopAll();
-      case 'sound.back': return bringBack();
-      case 'sound.again': return playVideoAgain();
-      case 'sound.output': return setOutput(actor, cmd.part, cmd.to);
-      case 'sound.volume': return saved((sql) => library.setGroupVolume(sql, cmd.group, cmd.volume));
+      case 'sound.back': return bringBack(actor);
+      case 'sound.again': return playVideoAgain(actor);
+      case 'sound.output': return setOutput(actor, cmd.to);
+      case 'sound.laptop': return playVideosHere(actor);
+      case 'sound.volume': return setVolume(cmd.group, cmd.volume);
       case 'sound.corner': return saved((sql) => library.setCorner(sql, cmd.corner));
       case 'sound.edit': return edit(cmd);
       case 'sound.own': return saved((sql) => library.setOwnVolume(sql, cmd.soundId, cmd.volume));
       case 'sound.loop': return setLoop(cmd.soundId, cmd.loop);
       case 'sound.quick': return saved((sql) => library.setQuick(sql, cmd.soundId, cmd.on));
+      case 'sound.onTable': return setOnTable(actor, cmd.soundId, cmd.on);
       case 'sound.delete': return remove(cmd.soundId);
       case 'sound.starters': return addStarters();
       case 'sound.youtube': return addVideo(cmd);
@@ -550,7 +644,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   }
 
   const tableOut: SoundDesk['tableOut'] = () =>
-    ({ clientId: table?.clientId ?? null, out: out('table', outputs.sounds === null, outputs.youtube === null) });
+    ({ clientId: table?.clientId ?? null, out: out('table', soundsOn === null, !laptopPlays()) });
   function isTableOutput(connId: string): boolean {
     const device = devices.get(connId);
     return device?.role === 'table' && device.clientId === table?.clientId;
@@ -558,7 +652,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
 
   function playingRow(play: Play): PlayingRow {
     const row = rowOf(play.soundId);
-    const output = stateOf(partOf(row));
+    const output = stateOf(placeOf(row));
     const state = output === 'away' ? 'waiting' : output === 'blocked' ? 'blocked' : play.state;
     return {
       playId: play.playId, soundId: row.id, name: row.name, state, why: output === 'ready' ? play.why : null,
@@ -568,24 +662,33 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   function videoRow(play: Play): DmSound['video'] {
     if (play.group === 'effect') return null;
     const { corner } = settings;
+    const onTable = isAtTable(play);
     return {
-      ...playingRow(play), group: play.group, corner,
-      area: outputs.youtube === null ? o.videoArea(corner) : null,
+      ...playingRow(play), group: play.group, onTable, corner, area: onTable ? o.videoArea(corner) : null,
     };
   }
 
-  function outputInfo(actor: Actor, part: Part): OutputInfo {
-    const chosen = outputs[part];
+  function outputsFor({ clientId }: Actor): DmSound['outputs'] {
+    const plays = laptopPlays() ? deviceFor(laptop) : findLaptop();
     return {
-      where: chosen === null ? 'table' : chosen === actor.clientId ? 'here' : 'other', state: stateOf(part),
+      sounds: {
+        where: soundsOn === null ? 'table' : soundsOn === clientId ? 'here' : 'other', state: stateOf(soundsOn),
+      },
+      table: stateOf(null),
+      laptop: {
+        where: !plays ? 'none' : plays.clientId === clientId ? 'here' : 'other', ready: plays?.ready ?? false,
+      },
     };
   }
 
-  const isOutput = (connId: string, part: Part): boolean => deviceFor(part)?.connId === connId;
+  /** Null if this DM device is not an output. */
+  function dmOut({ connId }: Actor): SoundOut | null {
+    const [sounds, videos] = [deviceFor(soundsOn)?.connId === connId, deviceFor(laptop)?.connId === connId];
+    return sounds || videos ? out('dm', sounds, videos && laptopPlays()) : null;
+  }
   function outFor(actor: Actor): SoundOut {
     if (actor.role === 'table') return isTableOutput(actor.connId) ? tableOut().out : silentOut();
-    const [sounds, youtube] = [isOutput(actor.connId, 'sounds'), isOutput(actor.connId, 'youtube')];
-    return sounds || youtube ? out('dm', sounds, youtube) : silentOut();
+    return dmOut(actor) ?? silentOut();
   }
 
   load();
@@ -598,7 +701,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     run, outFor, tableOut, isTableOutput, add,
     joined({ connId, clientId, role }, address) {
       const isFree = !tableIsHere() && tableAway === null;
-      const device: Device = { connId, clientId, role, address, ready: null };
+      const device: Device = { connId, clientId, role, address, ready: false };
       devices.set(connId, device);
       if (role !== 'table') return;
       const isBack = clientId === table?.clientId;
@@ -630,14 +733,13 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
         video: video && videoRow(video),
         effects: [...new Set(effects.filter((e) => e.sounding).map((e) => e.soundId))],
         stopped, canBringBack: keptRows().length > 0, startersMissing,
-        outputs: { sounds: outputInfo(actor, 'sounds'), youtube: outputInfo(actor, 'youtube') },
-        out: isOutput(actor.connId, 'sounds') || isOutput(actor.connId, 'youtube') ? outFor(actor) : null,
+        outputs: outputsFor(actor), out: dmOut(actor),
       };
     },
     library: () => info,
     interrupt(by) {
       if (by === 'fit') {
-        if (!video || outputs.youtube !== null) return;
+        if (!video || !isAtTable(video)) return;
         end(video);
       } else {
         endAll();

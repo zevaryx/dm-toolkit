@@ -23,6 +23,8 @@ const TABLE: Actor = { kind: 'screen', role: 'table', connId: 't1', clientId: 'p
 const TABLE2: Actor = { kind: 'screen', role: 'table', connId: 't2', clientId: 'guest' };
 /** Of the table computer, and of a guest. */
 const [PI, GUEST] = ['192.168.1.30', '192.168.1.31'];
+/** For the YouTube player. */
+const hasRoom = ({ clientId }: Actor): boolean => clientId !== 'phone';
 const LINK = 'https://youtu.be/M7lc1UVf-VE';
 
 interface Rig {
@@ -32,8 +34,9 @@ interface Rig {
   fails(cmd: SoundCommand, error: string, actor?: Actor): Promise<void>;
   /** Adds a sound whose file exists. */
   add(name: string, group: SoundGroup, durationMs?: number): Promise<string>;
-  addVideo(name: string, group?: 'music' | 'ambience'): Promise<string>;
-  play(soundId: string): Promise<Result>;
+  /** At the table, unless told otherwise. */
+  addVideo(name: string, group?: 'music' | 'ambience', onTable?: boolean): Promise<string>;
+  play(soundId: string, actor?: Actor): Promise<Result>;
   dm(actor?: Actor): DmSound; out(actor?: Actor): SoundOut;
   ready(actor: Actor, ready?: boolean): void;
   /** The table, or another output, tells of these plays. */
@@ -80,21 +83,21 @@ async function rig(t: TestContext): Promise<Rig> {
       await files.look();
       return r.desk.add({ name, group, tags: [], source: { kind: 'file', fileId, format: 'mp3', durationMs } });
     },
-    async addVideo(text, group = 'music') {
-      const result = await r.ok({ name: 'sound.youtube', url: LINK, text, group, tags: [] });
+    async addVideo(text, group = 'music', onTable = true) {
+      const result = await r.ok({ name: 'sound.youtube', url: LINK, text, group, tags: [], onTable });
       return result.ok ? result.id ?? '' : '';
     },
-    play: (soundId) => r.run({ name: 'sound.play', soundId, at: Date.now() }),
+    play: (soundId, actor) => r.run({ name: 'sound.play', soundId, at: Date.now() }, actor),
     dm: (actor = DM) => r.desk.dmPart(actor),
     out: (actor = TABLE) => r.desk.outFor(actor),
     ready: (actor, ready = true) =>
-      void r.desk.run(actor, { name: 'sound.status', status: { ready, items: [], video: null } }),
+      void r.desk.run(actor, { name: 'sound.status', status: { ready, hasRoom: hasRoom(actor), items: [], video: null } }),
     async says(state, { why = null, ended = false, atMs = 0, actor = TABLE } = {}) {
       const { music, ambience, video } = r.dm();
       const items = [music, ...ambience].filter((x) => x !== null).map(({ playId }) => ({ playId, state, why }));
       await r.ok({
         name: 'sound.status',
-        status: { ready: true, items, video: video && { playId: video.playId, state, why, ended, atMs } },
+        status: { ready: true, hasRoom: hasRoom(actor), items, video: video && { playId: video.playId, state, why, ended, atMs } },
       }, actor);
     },
     info: (id) => r.desk.library().sounds.find((s) => s.id === id) ?? assert.fail('no such sound'),
@@ -268,7 +271,7 @@ test('a video as music takes over once it really plays, and never if it fails', 
 
 test('adding a video: the link, the check and the library', async (t) => {
   const r = await rig(t);
-  const add = { name: 'sound.youtube', url: LINK, text: 'Clip', group: 'music', tags: ['x'] } satisfies SoundCommand;
+  const add = { name: 'sound.youtube', url: LINK, text: 'Clip', group: 'music', tags: ['x'], onTable: false } satisfies SoundCommand;
   await r.fails({ ...add, url: 'https://example.com/watch?v=M7lc1UVf-VE' }, 'bad-link');
   r.verdict = 'no-embed';
   await r.fails(add, 'video-no-embed');
@@ -279,7 +282,7 @@ test('adding a video: the link, the check and the library', async (t) => {
   assert.ok(result.ok && result.unchecked === true && result.id);
   assert.deepEqual(r.info(result.id), {
     id: result.id, name: 'Clip', group: 'music', tags: ['x'], durationMs: null, videoId: 'M7lc1UVf-VE',
-    volume: 100, loop: true, quick: null, missing: false,
+    onTable: false, volume: 100, loop: true, quick: null, missing: false,
   });
   await r.fails({ name: 'sound.edit', soundId: result.id, text: 'Clip', group: 'effect', tags: [] }, 'not-allowed');
   r.verdict = 'ok';
@@ -343,7 +346,7 @@ test('starter sounds are added once, and can be put back', async (t) => {
   });
   assert.deepEqual(await r.run({ name: 'sound.starters' }), room > 0 ? { ok: true, count: room } : { ok: false, error: 'limit' });
   await r.fails({ name: 'sound.starters' }, 'limit');
-  await r.fails({ name: 'sound.youtube', url: LINK, text: 'x', group: 'music', tags: [] }, 'limit');
+  await r.fails({ name: 'sound.youtube', url: LINK, text: 'x', group: 'music', tags: [], onTable: false }, 'limit');
 });
 
 test('a sound whose file is missing cannot be played', async (t) => {
@@ -384,7 +387,8 @@ test('a DM device takes over the sounds: the table falls silent and learns nothi
   mock.timers.tick(4000);
   assert.deepEqual(r.out().warm, [], 'never at a table');
   const { playId } = r.out().music ?? {};
-  for (const part of ['sounds', 'youtube'] as const) await r.ok({ name: 'sound.output', part, to: 'here' }, PHONE);
+  r.ready(PHONE);
+  await r.ok({ name: 'sound.output', to: 'here' }, PHONE);
   assert.deepEqual([r.dm(PHONE).outputs.sounds, r.dm().outputs.sounds],
     [{ where: 'here', state: 'ready' }, { where: 'other', state: 'ready' }]);
   const { out } = r.dm(PHONE);
@@ -404,7 +408,9 @@ test('a DM device takes over the sounds: the table falls silent and learns nothi
   assert.deepEqual(r.dm().outputs.sounds, { where: 'other', state: 'away' }, 'it stays chosen');
   r.desk.joined({ ...PHONE, connId: 'd7' }, '192.168.1.20');
   assert.deepEqual(r.dm({ ...PHONE, connId: 'd7' }).outputs.sounds, { where: 'here', state: 'blocked' }, 'after a reload');
-  await r.ok({ name: 'sound.output', part: 'sounds', to: 'table' });
+  await r.ok({ name: 'sound.output', to: 'table' });
+  assert.equal(r.out().volumes.music, 10, 'nothing of that group plays there');
+  await r.play(song);
   assert.equal(r.out().volumes.music, 90);
 });
 
@@ -429,7 +435,7 @@ test('the first table plays; another takes over after 60 s, or when the DM says 
   r.desk.left('t2');
   r.desk.joined({ ...TABLE, connId: 't6' }, PI);
   assert.equal(r.out({ ...TABLE, connId: 't6' }).music, null);
-  await r.ok({ name: 'sound.output', part: 'sounds', to: 'table' });
+  await r.ok({ name: 'sound.output', to: 'table' });
   assert.ok(r.out({ ...TABLE, connId: 't6' }).music);
   r.desk.left('t6');
   mock.timers.tick(60_000);
@@ -530,12 +536,266 @@ test('a table that reconnects keeps its place, also with a second page open on t
   assert.equal(r.out(forgotten).music, null);
 });
 
+// ---- Videos on the laptop
+
+const LAPTOP2: Actor = { kind: 'screen', role: 'dm', connId: 'd3', clientId: 'laptop-2' };
+const laptopOf = (r: Rig, actor = DM): unknown => r.dm(actor).outputs.laptop;
+/** The device that has the video, by its client id. */
+const videoOn = (r: Rig): string[] =>
+  [DM, PHONE, LAPTOP2, TABLE].filter((actor) => r.out(actor).video !== null).map(({ clientId }) => clientId);
+
+test('a video plays on the laptop, started from the phone, and the table is told nothing', async (t) => {
+  const r = await rig(t);
+  const video = await r.addVideo('Clip', 'music', false);
+  const table = JSON.stringify(r.out());
+  await r.fails({ name: 'sound.play', soundId: video, at: Date.now() }, 'no-laptop', PHONE);
+  assert.deepEqual([laptopOf(r), r.dm().out], [{ where: 'none', ready: false }, null]);
+  r.ready(PHONE);
+  assert.deepEqual(await r.play(video, PHONE), { ok: false, error: 'no-laptop' }, 'a phone has no room for it');
+
+  r.ready(DM, false);
+  assert.deepEqual([laptopOf(r), r.dm().out], [{ where: 'here', ready: false }, null], 'nobody is asked for a tap yet');
+  r.heard.length = 0;
+  assert.deepEqual(await r.play(video, PHONE), { ok: false, error: 'laptop-blocked' });
+  assert.ok(r.dm().out, 'now that page asks for one');
+  assert.deepEqual([r.heard, r.dm().video], [['now'], null]);
+  r.ready(DM);
+  assert.deepEqual(await r.play(video, PHONE), { ok: true });
+  assert.deepEqual(videoOn(r), ['laptop']);
+  assert.deepEqual([r.dm(PHONE).video?.onTable, r.dm(PHONE).video?.area], [false, null]);
+  await r.says('playing', { actor: DM });
+  for (const volume of [10, 90]) await r.ok({ name: 'sound.volume', group: 'music', volume });
+  await r.ok({ name: 'sound.own', soundId: video, volume: 30 });
+  assert.deepEqual([r.out(DM).video?.volume, r.out(DM).volumes.music], [30, 90]);
+  r.desk.interrupt('fit');
+  assert.ok(r.dm().video, 'table fit leaves it alone');
+  await r.ok({ name: 'sound.stopAll' });
+  assert.equal(JSON.stringify(r.out()), table);
+
+  await r.play(await r.add('Song', 'music'));
+  assert.equal(r.out().volumes.music, 90, 'the table is told once it plays music');
+});
+
+test('which laptop: the one in hand, else the one that has it, else the newest, best one that needs no tap', async (t) => {
+  const r = await rig(t);
+  const [clip, other] = [await r.addVideo('Clip', 'music', false), await r.addVideo('Other', 'music', false)];
+  r.desk.joined(LAPTOP2);
+  r.ready(DM);
+  r.ready(LAPTOP2, false);
+  await r.play(clip, PHONE);
+  assert.deepEqual(videoOn(r), ['laptop'], 'the newer one needs a tap');
+  r.ready(LAPTOP2);
+  await r.play(other, PHONE);
+  assert.deepEqual(videoOn(r), ['laptop'], 'it stays');
+  await r.play(clip, LAPTOP2);
+  assert.deepEqual([videoOn(r), laptopOf(r), laptopOf(r, LAPTOP2)],
+    [['laptop-2'], { where: 'other', ready: true }, { where: 'here', ready: true }]);
+  await r.says('paused', { actor: LAPTOP2, atMs: 5000 });
+  await r.ok({ name: 'sound.again' }, DM);
+  assert.deepEqual([videoOn(r), r.out(DM).video?.atMs], [['laptop'], 5000]);
+  await r.ok({ name: 'sound.stopAll' });
+  await r.ok({ name: 'sound.back' }, LAPTOP2);
+  assert.deepEqual(videoOn(r), ['laptop-2']);
+  await r.ok({ name: 'sound.stopAll' });
+
+  // Neither has the place now: the newest one gets it.
+  r.desk.left('d3');
+  r.desk.left('d1');
+  const [first, second] = [{ ...DM, connId: 'd4', clientId: 'a' }, { ...DM, connId: 'd5', clientId: 'b' }];
+  for (const actor of [first, second]) {
+    r.desk.joined(actor);
+    r.ready(actor);
+  }
+  await r.play(clip, PHONE);
+  assert.ok(r.out(second).video);
+});
+
+test('a laptop that needs a tap takes no video from another, and a narrow one keeps its own', async (t) => {
+  const r = await rig(t);
+  const [clip, other] = [await r.addVideo('Clip', 'music', false), await r.addVideo('Other', 'music', false)];
+  r.desk.joined(LAPTOP2);
+  r.ready(DM);
+  r.ready(LAPTOP2, false);
+  await r.play(clip, DM);
+  await r.says('playing', { actor: DM });
+  assert.deepEqual(await r.play(other, LAPTOP2), { ok: false, error: 'no-laptop' }, 'only the laptop has the button for a tap');
+  assert.deepEqual([videoOn(r), r.dm().video?.name, r.dm().video?.state], [['laptop'], 'Clip', 'playing']);
+
+  const narrow = (state: 'playing' | 'paused'): Promise<Result> => r.ok({ name: 'sound.status', status: {
+    ready: true, hasRoom: false, items: [], video: { playId: r.dm().video?.playId ?? '', state, why: null, atMs: 9, ended: false },
+  } }, DM);
+  await narrow('playing');
+  assert.deepEqual([videoOn(r), laptopOf(r)], [['laptop'], { where: 'here', ready: true }]);
+  await narrow('paused');
+  await r.ok({ name: 'sound.again' }, PHONE);
+  assert.deepEqual(videoOn(r), ['laptop']);
+  await r.fails({ name: 'sound.laptop' }, 'no-laptop', PHONE);
+  await r.ok({ name: 'sound.laptop' }, LAPTOP2);
+  assert.deepEqual(videoOn(r), ['laptop-2'], 'only when the DM says so');
+  assert.equal(r.dm().video?.state, 'blocked');
+});
+
+test('a laptop that is away keeps its video, and the DM can take it elsewhere', async (t) => {
+  const r = await rig(t);
+  r.ready(DM);
+  await r.play(await r.addVideo('Clip', 'music', false), PHONE);
+  await r.says('playing', { actor: DM, atMs: 1000 });
+  mock.timers.tick(2000);
+  r.desk.left('d1');
+  r.desk.joined(LAPTOP2);
+  r.ready(LAPTOP2);
+  assert.deepEqual([r.dm(PHONE).video?.state, laptopOf(r, LAPTOP2), videoOn(r)], ['waiting', { where: 'none', ready: false }, []]);
+  const back = { ...DM, connId: 'd9' };
+  r.desk.joined(back);
+  assert.equal(r.out(back).video?.atMs, 3000, 'the same page after a reload');
+  r.desk.left('d9');
+  await r.ok({ name: 'sound.laptop' }, LAPTOP2);
+  assert.deepEqual([videoOn(r), r.out(LAPTOP2).video?.atMs], [['laptop-2'], 3000]);
+});
+
+test('Show on the table moves a video that plays, both ways, and is saved', async (t) => {
+  const r = await rig(t);
+  r.ready(DM);
+  const [clip, song] = [await r.addVideo('Clip', 'ambience', false), await r.add('Song', 'music')];
+  await r.fails({ name: 'sound.onTable', soundId: song, on: true }, 'not-allowed');
+  await r.fails({ name: 'sound.onTable', soundId: 'none', on: true }, 'unknown-sound');
+  await r.play(clip, PHONE);
+  await r.says('playing', { actor: DM, atMs: 1000 });
+  await r.ok({ name: 'sound.volume', group: 'ambience', volume: 70 });
+  assert.equal(r.out().volumes.ambience, 40);
+  mock.timers.tick(4000);
+  const before = r.desk.library().library;
+  await r.ok({ name: 'sound.onTable', soundId: clip, on: true }, PHONE);
+  assert.deepEqual([videoOn(r), r.out().video?.atMs, r.out().volumes.ambience, r.dm().video?.state], [['pi'], 5000, 70, 'starting']);
+  assert.ok(r.info(clip).onTable && r.desk.library().library !== before);
+  await r.says('playing', { atMs: 6000 });
+  await r.ok({ name: 'sound.onTable', soundId: clip, on: true });
+  assert.equal(r.dm().video?.state, 'playing', 'no change');
+  await r.ok({ name: 'sound.onTable', soundId: clip, on: false }, PHONE);
+  assert.deepEqual([videoOn(r), r.out(DM).video?.atMs], [['laptop'], 6000]);
+
+  // Without a laptop it leaves the table all the same.
+  await r.ok({ name: 'sound.onTable', soundId: clip, on: true });
+  r.desk.left('d1');
+  await r.ok({ name: 'sound.onTable', soundId: clip, on: false }, PHONE);
+  assert.deepEqual([videoOn(r), r.dm(PHONE).video?.state], [[], 'waiting']);
+  r.desk.reload();
+  assert.equal(r.info(clip).onTable, false);
+});
+
+test('Bring back starts what it can, and says what is missing if that is nothing', async (t) => {
+  const r = await rig(t);
+  r.ready(DM);
+  const [clip, rain] = [await r.addVideo('Clip', 'music', false), await r.add('Rain', 'ambience')];
+  await r.play(clip);
+  await r.ok({ name: 'sound.stopAll' });
+  r.desk.left('d1');
+  await r.fails({ name: 'sound.back' }, 'no-laptop', PHONE);
+  r.desk.joined(DM);
+  r.ready(DM);
+  await r.ok({ name: 'sound.back' }, PHONE);
+  await r.play(rain);
+  await r.ok({ name: 'sound.stopAll' });
+  r.desk.left('d1');
+  await r.ok({ name: 'sound.back' }, PHONE);
+  assert.deepEqual([r.dm(PHONE).ambience.length, r.dm(PHONE).video?.state], [1, 'waiting']);
+});
+
+test('a refused play changes nothing, not even the laptop', async (t) => {
+  const r = await rig(t);
+  const [clip, storm] = [await r.addVideo('Clip', 'music', false), await r.addVideo('Storm', 'ambience', false)];
+  r.desk.joined(LAPTOP2);
+  r.ready(DM);
+  r.ready(LAPTOP2);
+  await r.play(clip, DM);
+  await r.says('playing', { actor: DM });
+  for (let i = 0; i < 6; i += 1) await r.play(await r.add(`Rain ${i}`, 'ambience'));
+  const before = JSON.stringify([r.dm(), r.dm(LAPTOP2), r.out(DM)]);
+  assert.deepEqual(await r.play(storm, LAPTOP2), { ok: false, error: 'ambience-full' });
+  assert.equal(JSON.stringify([r.dm(), r.dm(LAPTOP2), r.out(DM)]), before);
+});
+
+test('a page that has become narrow gets no video that it does not have already', async (t) => {
+  const r = await rig(t);
+  const [clip, other] = [await r.addVideo('Clip', 'music', false), await r.addVideo('Other', 'music', false)];
+  const rain = await r.add('Rain', 'ambience');
+  const room = (hasIt: boolean): Promise<Result> =>
+    r.ok({ name: 'sound.status', status: { ready: true, hasRoom: hasIt, items: [], video: null } }, DM);
+  await room(true);
+  await r.play(clip);
+  await r.play(rain);
+  await room(false);
+  assert.deepEqual(videoOn(r), ['laptop'], 'it keeps the one it has');
+  assert.deepEqual(await r.play(other), { ok: false, error: 'no-laptop' });
+  assert.deepEqual([videoOn(r), r.dm().video?.name], [['laptop'], 'Clip']);
+
+  await r.ok({ name: 'sound.stopAll' });
+  await r.ok({ name: 'sound.back' });
+  assert.deepEqual([videoOn(r), r.dm().ambience.length, r.dm().video?.state], [[], 1, 'waiting']);
+  await r.ok({ name: 'sound.onTable', soundId: clip, on: true });
+  await room(true);
+  await room(false);
+  await r.ok({ name: 'sound.onTable', soundId: clip, on: false });
+  assert.deepEqual([videoOn(r), r.dm().video?.state], [[], 'waiting']);
+  await room(true);
+  await r.ok({ name: 'sound.laptop' });
+  assert.deepEqual(videoOn(r), ['laptop']);
+  await r.ok({ name: 'sound.onTable', soundId: clip, on: true });
+  await room(false);
+  await r.ok({ name: 'sound.onTable', soundId: clip, on: false });
+  assert.deepEqual(videoOn(r), [], 'nor one that comes from the table');
+});
+
+test('a narrowed laptop that plays, and a wide page that needs a tap: nobody is sent to a button that is not there', async (t) => {
+  const r = await rig(t);
+  const [clip, other] = [await r.addVideo('Clip', 'music', false), await r.addVideo('Other', 'music', false)];
+  r.desk.joined(LAPTOP2);
+  r.ready(DM);
+  r.ready(LAPTOP2, false);
+  await r.play(clip, DM);
+  await r.ok({ name: 'sound.status', status: { ready: true, hasRoom: false, items: [], video: null } }, DM);
+  assert.deepEqual(await r.play(other, PHONE), { ok: false, error: 'no-laptop' });
+  assert.deepEqual([videoOn(r), r.dm(LAPTOP2).out], [['laptop'], null]);
+});
+
+test('an idle laptop that was loaded again keeps its place before it has said anything', async (t) => {
+  const r = await rig(t);
+  const clip = await r.addVideo('Clip', 'music', false);
+  r.desk.joined(LAPTOP2);
+  r.ready(DM);
+  r.ready(LAPTOP2);
+  await r.play(clip, DM);
+  await r.ok({ name: 'sound.stopAll' });
+  r.desk.left('d1');
+  const back = { ...DM, connId: 'd8' };
+  r.desk.joined(back);
+  assert.deepEqual(laptopOf(r, back), { where: 'here', ready: false });
+  assert.deepEqual(await r.play(clip, PHONE), { ok: false, error: 'laptop-blocked' }, 'it needs a tap, and no other takes over');
+  r.ready(back);
+  await r.play(clip, PHONE);
+  assert.ok(r.out(back).video);
+});
+
+test('sounds that come back to the table do not tell it the volume of a video on the laptop', async (t) => {
+  const r = await rig(t);
+  r.ready(DM);
+  await r.play(await r.addVideo('Clip', 'ambience', false));
+  await r.ok({ name: 'sound.volume', group: 'ambience', volume: 90 });
+  await r.ok({ name: 'sound.output', to: 'here' });
+  await r.ok({ name: 'sound.volume', group: 'effect', volume: 20 });
+  assert.deepEqual(r.out().volumes, { music: 50, ambience: 40, effect: 60 });
+  await r.ok({ name: 'sound.output', to: 'table' });
+  assert.deepEqual(r.out().volumes, { music: 50, ambience: 40, effect: 20 });
+  await r.play(await r.add('Rain', 'ambience'));
+  assert.equal(r.out().volumes.ambience, 90);
+});
+
 // ---- Reports
 
 test('reports count only from the output, for its own part, and only when something changed', async (t) => {
   const r = await rig(t);
-  const [song, video] = [await r.add('Song', 'music'), await r.addVideo('Storm', 'ambience')];
-  await r.ok({ name: 'sound.output', part: 'youtube', to: 'here' });
+  const [song, video] = [await r.add('Song', 'music'), await r.addVideo('Storm', 'ambience', false)];
+  for (const actor of [DM, PHONE]) r.ready(actor);
   await r.play(song);
   await r.play(video);
   r.heard.length = 0;
@@ -550,7 +810,7 @@ test('reports count only from the output, for its own part, and only when someth
   await r.says('paused', { actor: DM });
   assert.deepEqual([r.dm().music?.state, r.dm().video?.state, r.heard.length], ['playing', 'paused', 2]);
   await r.ok({
-    name: 'sound.status', status: { ready: true, items: [{ playId: 'no', state: 'failed', why: null }], video: null },
+    name: 'sound.status', status: { ready: true, hasRoom: true, items: [{ playId: 'no', state: 'failed', why: null }], video: null },
   }, TABLE);
   assert.equal(r.heard.length, 2);
 });
@@ -570,7 +830,7 @@ test('only reports are taken while a load test or a restore runs', async (t) => 
   r.busy = true;
   await r.fails({ name: 'sound.play', soundId: song, at: Date.now() }, 'busy');
   await r.fails({ name: 'sound.stopAll' }, 'busy');
-  await r.ok({ name: 'sound.status', status: { ready: false, items: [], video: null } }, TABLE);
+  await r.ok({ name: 'sound.status', status: { ready: false, hasRoom: true, items: [], video: null } }, TABLE);
   assert.equal(r.dm().outputs.sounds.state, 'blocked');
 });
 

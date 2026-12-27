@@ -60,29 +60,45 @@ export interface ItemStatus { playId: string; state: PlayState; why: PlayProblem
 export interface SoundStatus {
   /** The browser allows sound. */
   ready: boolean;
+  /** The page is wide enough for the YouTube player. */
+  hasRoom: boolean;
   items: ItemStatus[];                       // music and ambience, at most 7
   video: (ItemStatus & { atMs: number; ended: boolean }) | null;
 }
 
 export interface PlayingRow extends ItemStatus { soundId: string; name: string }
-export interface OutputInfo { where: 'table' | 'here' | 'other'; state: 'ready' | 'blocked' | 'away' }
+export type OutputState = 'ready' | 'blocked' | 'away';
+export interface OutputInfo { where: 'table' | 'here' | 'other'; state: OutputState }
 export interface DmSound {
   /** Changes when GET /api/sounds would answer differently. */
   library: string;
   quick: { place: number; id: string; name: string; missing: boolean }[];
   volumes: Volumes; music: PlayingRow | null; ambience: PlayingRow[];
-  video: (PlayingRow & { group: 'music' | 'ambience'; corner: ScreenCorner; area: Corners | null }) | null;
+  video: (PlayingRow & {
+    group: 'music' | 'ambience'; onTable: boolean; corner: ScreenCorner;
+    /** Where it lies at the table. Null for a video on the laptop. */
+    area: Corners | null;
+  }) | null;
   /** Ids of sounds that are sounding. */
   effects: string[];
   stopped: boolean; canBringBack: boolean; startersMissing: number;
-  outputs: { sounds: OutputInfo; youtube: OutputInfo };
+  outputs: {
+    sounds: OutputInfo;
+    /** The table that plays, whatever is chosen for the sounds. */
+    table: OutputState;
+    /** The DM device that plays YouTube, or would do so now. */
+    laptop: { where: 'here' | 'other' | 'none'; ready: boolean };
+  };
   /** Only on a DM device that is an output. */
   out: SoundOut | null;
 }
 /** From GET /api/sounds. */
 export interface SoundInfo {
   id: string; name: string; group: SoundGroup; tags: string[]; durationMs: number | null;
-  videoId: string | null; volume: number; loop: boolean; quick: number | null; missing: boolean;
+  videoId: string | null;
+  /** A video that plays at the table. All others play on the laptop. */
+  onTable: boolean;
+  volume: number; loop: boolean; quick: number | null; missing: boolean;
 }
 
 export interface MapSummary {
@@ -249,15 +265,17 @@ export type Command =
   | { name: 'sound.back' }
   | { name: 'sound.starters' }
   | { name: 'sound.volume'; group: SoundGroup; volume: number }
-  | { name: 'sound.output'; part: 'sounds' | 'youtube'; to: 'table' | 'here' }  // here: the sender
+  | { name: 'sound.output'; to: 'table' | 'here' }              // all but YouTube. here: the sender
+  | { name: 'sound.laptop' }                                    // the sender plays YouTube
   | { name: 'sound.again' }                                     // the video: try again, continue
   | { name: 'sound.corner'; corner: ScreenCorner }
   | { name: 'sound.edit'; soundId: string; text: string; group: SoundGroup; tags: string[] }
   | { name: 'sound.own'; soundId: string; volume: number }      // 10 to 100
   | { name: 'sound.loop'; soundId: string; loop: boolean }      // music only
   | { name: 'sound.quick'; soundId: string; on: boolean }
+  | { name: 'sound.onTable'; soundId: string; on: boolean }     // YouTube only
   | { name: 'sound.delete'; soundId: string }
-  | { name: 'sound.youtube'; url: string; text: string; group: 'music' | 'ambience'; tags: string[] }
+  | { name: 'sound.youtube'; url: string; text: string; group: 'music' | 'ambience'; tags: string[]; onTable: boolean }
   | { name: 'sound.status'; status: SoundStatus };
 export type CommandName = Command['name'];
 export type SoundCommand = Extract<Command, { name: `sound.${string}` }>;
@@ -284,6 +302,7 @@ export const COMMAND_ROLES: Record<CommandName, readonly Role[]> = {
   'sound.play': ['dm'], 'sound.stop': ['dm'], 'sound.stopEffects': ['dm'], 'sound.stopAll': ['dm'],
   'sound.back': ['dm'], 'sound.starters': ['dm'], 'sound.volume': ['dm'], 'sound.output': ['dm'],
   'sound.again': ['dm'], 'sound.corner': ['dm'], 'sound.edit': ['dm'], 'sound.own': ['dm'],
+  'sound.laptop': ['dm'], 'sound.onTable': ['dm'],
   'sound.loop': ['dm'], 'sound.quick': ['dm'], 'sound.delete': ['dm'], 'sound.youtube': ['dm'],
   'sound.status': ['dm', 'table'],
 };
@@ -298,7 +317,8 @@ export type ErrorCode =
   | 'unknown-map' | 'at-table' | 'no-grid' | 'bad-grid' | 'bad-name' | 'limit'
   | 'not-a-picture' | 'too-many-pixels' | 'damaged'
   | 'unknown-sound' | 'no-output' | 'late' | 'ambience-full' | 'quick-full' | 'too-long'
-  | 'file-missing' | 'video-no-embed' | 'video-gone';
+  | 'file-missing' | 'video-no-embed' | 'video-gone'
+  | 'no-laptop' | 'laptop-blocked';
 export type Result =
   | { ok: true; id?: string; count?: number; unchecked?: true }
   | { ok: false; error: ErrorCode };

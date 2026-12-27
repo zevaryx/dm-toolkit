@@ -169,8 +169,8 @@ function parseVideoStatus(v: unknown): SoundStatus['video'] {
 
 function parseSoundStatus(v: unknown): SoundStatus | null {
   if (!isFields(v)) return null;
-  const { ready, items } = v;
-  if (!isBool(ready) || !Array.isArray(items) || items.length > MAX_STATUS_ITEMS) return null;
+  const { ready, hasRoom, items } = v;
+  if (!isBool(ready) || !isBool(hasRoom) || !Array.isArray(items) || items.length > MAX_STATUS_ITEMS) return null;
   const parsed: ItemStatus[] = [];
   for (const item of items) {
     const status = parseItemStatus(item);
@@ -179,7 +179,7 @@ function parseSoundStatus(v: unknown): SoundStatus | null {
   }
   const video = v.video === null ? null : parseVideoStatus(v.video);
   if (v.video !== null && !video) return null;
-  return { ready, items: parsed, video };
+  return { ready, hasRoom, items: parsed, video };
 }
 
 /** One parser per command. Each builds a new object from named fields only. */
@@ -331,10 +331,8 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
     oneOf(SOUND_GROUPS, group) && isIntIn(volume, 0, 100) && volume % 10 === 0
       ? { name: 'sound.volume', group, volume }
       : null,
-  'sound.output': ({ part, to }) =>
-    (part === 'sounds' || part === 'youtube') && (to === 'table' || to === 'here')
-      ? { name: 'sound.output', part, to }
-      : null,
+  'sound.output': ({ to }) => (to === 'table' || to === 'here' ? { name: 'sound.output', to } : null),
+  'sound.laptop': () => ({ name: 'sound.laptop' }),
   'sound.again': () => ({ name: 'sound.again' }),
   'sound.corner': ({ corner }) =>
     oneOf(CORNERS, corner) ? { name: 'sound.corner', corner } : null,
@@ -354,15 +352,17 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
     isId(soundId) && isBool(loop) ? { name: 'sound.loop', soundId, loop } : null,
   'sound.quick': ({ soundId, on }) =>
     isId(soundId) && isBool(on) ? { name: 'sound.quick', soundId, on } : null,
+  'sound.onTable': ({ soundId, on }) =>
+    isId(soundId) && isBool(on) ? { name: 'sound.onTable', soundId, on } : null,
   'sound.delete': ({ soundId }) => (isId(soundId) ? { name: 'sound.delete', soundId } : null),
   'sound.youtube': (c) => {
     // Whether it is a YouTube link is for the server to answer, with 'bad-link'.
-    const { url, group } = c;
+    const { url, group, onTable } = c;
     const text = cleanName(c.text, SOUND_LIMITS.name);
     const tags = cleanTags(c.tags);
     if (typeof url !== 'string' || url.length > MAX_LINK_LENGTH) return null;
-    if (text === null || (group !== 'music' && group !== 'ambience') || !tags) return null;
-    return { name: 'sound.youtube', url, text, group, tags };
+    if (text === null || (group !== 'music' && group !== 'ambience') || !tags || !isBool(onTable)) return null;
+    return { name: 'sound.youtube', url, text, group, tags, onTable };
   },
   'sound.status': (c) => {
     const status = parseSoundStatus(c.status);

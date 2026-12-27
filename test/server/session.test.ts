@@ -63,15 +63,16 @@ function everyCommand(r: CampaignRig): { [K in Command['name']]: Extract<Command
     'sound.stopEffects': { name: 'sound.stopEffects' }, 'sound.stopAll': { name: 'sound.stopAll' },
     'sound.back': { name: 'sound.back' }, 'sound.starters': { name: 'sound.starters' },
     'sound.volume': { name: 'sound.volume', group: 'music', volume: 50 },
-    'sound.output': { name: 'sound.output', part: 'sounds', to: 'here' },
+    'sound.output': { name: 'sound.output', to: 'here' },
     'sound.again': { name: 'sound.again' }, 'sound.corner': { name: 'sound.corner', corner: 'top-left' },
     'sound.edit': { name: 'sound.edit', soundId: 'none', text: 'x', group: 'music', tags: [] },
     'sound.own': { name: 'sound.own', soundId: 'none', volume: 50 },
     'sound.loop': { name: 'sound.loop', soundId: 'none', loop: true },
+    'sound.laptop': { name: 'sound.laptop' }, 'sound.onTable': { name: 'sound.onTable', soundId: 'none', on: true },
     'sound.quick': { name: 'sound.quick', soundId: 'none', on: true },
     'sound.delete': { name: 'sound.delete', soundId: 'none' },
-    'sound.youtube': { name: 'sound.youtube', url: 'x', text: 'x', group: 'music', tags: [] },
-    'sound.status': { name: 'sound.status', status: { ready: true, items: [], video: null } },
+    'sound.youtube': { name: 'sound.youtube', url: 'x', text: 'x', group: 'music', tags: [], onTable: true },
+    'sound.status': { name: 'sound.status', status: { ready: true, hasRoom: true, items: [], video: null } },
   };
 }
 
@@ -645,9 +646,9 @@ test('a table that is told nothing new still answers, and unknown connections ar
 
 // ---- Sound
 
-const HEARS: Command = { name: 'sound.status', status: { ready: true, items: [], video: null } };
+const HEARS: Command = { name: 'sound.status', status: { ready: true, hasRoom: true, items: [], video: null } };
 async function addVideo(r: CampaignRig): Promise<string> {
-  return ok(r.dm({ name: 'sound.youtube', url: 'https://youtu.be/M7lc1UVf-VE', text: 'Clip', group: 'music', tags: [] }));
+  return ok(r.dm({ name: 'sound.youtube', url: 'https://youtu.be/M7lc1UVf-VE', text: 'Clip', group: 'music', tags: [], onTable: true }));
 }
 
 test('fit ends the video and the load test all sound, before the table hears of them', async (t) => {
@@ -695,7 +696,7 @@ test('only the table that plays gets a new view when sound changes, and its numb
 
   const before = viewOf(guest).rev;
   r.session.tableLeft(TABLE.connId);
-  await ok(r.dm({ name: 'sound.output', part: 'sounds', to: 'table' }));
+  await ok(r.dm({ name: 'sound.output', to: 'table' }));
   assert.ok(viewOf(guest).sound.video, 'it takes over');
   assert.ok(viewOf(guest).rev > before);
 });

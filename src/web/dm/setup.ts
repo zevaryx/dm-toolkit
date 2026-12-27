@@ -38,7 +38,7 @@ function showResult(result: TestResult | null): void {
   const advice = result.verdict !== 'fail' ? ''
     : 'Check its cooling and Wi-Fi, then run it again.'
       + (result.withVideo
-        ? ' Run it again without YouTube. If that passes, play YouTube from your own computer instead.'
+        ? ' Run it again without YouTube. If that passes, leave Show on the table off for your videos, so that they play on your laptop.'
         : '');
   setText(el('result-advice'), advice);
   const { averageFps, lowestFps, withVideo, finishedAt } = result;
@@ -138,7 +138,7 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
       const tableProblem = view.tableCount === 0 ? 'Connect the table display first.'
         : view.tableCount > 1 ? TWO_TABLES : view.tableView.locked && !testing ? UNLOCK_FIRST : '';
       setText(el('fit-state'), view.fitState === 'done' ? 'Done' : 'Not done');
-      const stopsVideo = view.sound.video !== null && view.sound.outputs.youtube.where === 'table';
+      const stopsVideo = view.sound.video?.onTable === true;
       setText(el('fit-why'), tableProblem || (stopsVideo ? 'Table fit stops the video at the table.' : ''));
       button('fit-open').disabled = !live || testing || tableProblem !== '';
 

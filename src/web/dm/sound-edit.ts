@@ -6,7 +6,9 @@ import { announce, ask, setText } from './dom.ts';
 import { choice, errorLine, errorText, h, oneAtATime, pressButton, screenTitle, setIcon, tidy, toggle, uid } from './panel-ui.ts';
 import type { SoundStore } from './sound-library.ts';
 import { cannotPlay } from './sound-playing.ts';
-import { canPress, clock, GROUPS, isTesting, NOT_IN_TEST, rowsOf, setOff, volumeControl } from './sound-parts.ts';
+import {
+  allowVideo, canPress, clock, GROUPS, isTesting, NOT_IN_TEST, rowsOf, setOff, tableBox, volumeControl,
+} from './sound-parts.ts';
 import type { SoundParts } from './sound-parts.ts';
 import { nameField, readTags, tagsField } from './sound-add.ts';
 import { effectTooLong, NO_NAME } from './upload.ts';
@@ -119,6 +121,13 @@ export function createEditScreen(
     store.patch(sound.id, { quick: on ? place : null });
   });
 
+  const onTable = tableBox(async (on) => {
+    if (!sound) return;
+    const { id } = sound;
+    if (!on) await allowVideo(parts); // it may be playing, and come here
+    if (sound?.id === id) await apply({ name: 'sound.onTable', soundId: id, on }, { onTable: on });
+  });
+
   // ---- Listening
 
   const audio = new Audio();
@@ -193,7 +202,7 @@ export function createEditScreen(
         h('div', { class: 'snd-line' }, h('span', { class: 'snd-label', 'aria-hidden': 'true' }, 'Volume of this sound'),
           own.element),
         h('p', { class: 'pn-hint' }, 'Turn this down if it is louder than your other sounds.')),
-      loopBox, quick.element, changeError,
+      onTable.element, loopBox, quick.element, changeError,
       h('div', { class: 'pn-actions' }, listen, youtube, remove), listenError, removeError));
 
   function fill(now: SoundInfo, before: SoundInfo | null): void {
@@ -216,6 +225,8 @@ export function createEditScreen(
     testing.hidden = !isTesting(ctx);
     if (effectChoice) effectChoice.hidden = isVideo;
     own.set(now.volume, off);
+    onTable.set(now.onTable, off);
+    onTable.element.hidden = !isVideo;
     loop.set(now.loop);
     loopBox.hidden = now.group !== 'music';
     quick.set(now.quick !== null);

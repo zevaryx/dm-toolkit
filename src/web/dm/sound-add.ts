@@ -9,7 +9,7 @@ import {
 } from './panel-ui.ts';
 import type { Field } from './panel-ui.ts';
 import type { SoundStore } from './sound-library.ts';
-import { canPress, GROUPS, isTesting, NOT_IN_TEST, setOff } from './sound-parts.ts';
+import { canPress, GROUPS, isTesting, NOT_IN_TEST, setOff, tableBox } from './sound-parts.ts';
 import type { SoundParts } from './sound-parts.ts';
 import { checkSound, nameFromFile, NO_NAME, startSoundUpload, TOO_MANY_SOUNDS } from './upload.ts';
 import type { SoundUpload } from './upload.ts';
@@ -250,15 +250,17 @@ export function createAddScreen(
   // ---- YouTube
 
   const link = textField('YouTube link',
-    'Needs internet. YouTube may show ads. If it plays at the table, players can see the video and its title.', { type: 'url' });
+    'Needs internet. YouTube may show ads. Videos play on your laptop.', { type: 'url' });
   const videoName = nameField();
   const videoGroup = choice<'music' | 'ambience'>('Group',
     [{ value: 'music', text: 'Music' }, { value: 'ambience', text: 'Ambience' }], 'pn-segments', () => undefined);
   const videoTags = tagsField();
+  const videoOnTable = tableBox();
   const videoError = errorLine();
   const checking = h('p', { class: 'pn-hint snd-saved' });
   const addVideo = pressButton('Add', { look: 'primary', submit: true });
-  const videoForm = h('form', { novalidate: true }, link.box, videoName.box, videoGroup.element, videoTags.box, videoError,
+  const videoForm = h('form', { novalidate: true }, link.box, videoName.box, videoGroup.element, videoTags.box,
+    videoOnTable.element, videoError,
     h('div', { class: 'pn-actions' }, checking, addVideo));
   const sendVideo = oneAtATime(async () => {
     if (!canPress(ctx)) return;
@@ -280,10 +282,11 @@ export function createAddScreen(
     setText(checking, CHECKING_VIDEO);
     announce(CHECKING_VIDEO);
     const to = videoGroup.value();
-    const result = await ctx.send({ name: 'sound.youtube', url, text, group: to, tags: allTags });
+    const result = await ctx.send({ name: 'sound.youtube', url, text, group: to, tags: allTags, onTable: videoOnTable.isOn() });
     setText(checking, '');
     if (result.ok) {
       for (const field of [link, videoName, videoTags]) field.input.value = '';
+      videoOnTable.set(false);
       added(to, result.unchecked ? 'Added, but not checked: the app could not reach YouTube.' : `"${text}" added.`);
       return;
     }

@@ -4,7 +4,9 @@ import type { DmSound, PlayingRow, ScreenCorner, SoundGroup } from '../../shared
 import { announce, setText } from './dom.ts';
 import { errorText, h, isWide, keyedList, oneAtATime, pressButton } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
-import { canPlay, canPress, chooseOutput, playSound, setOff, volumeControl } from './sound-parts.ts';
+import {
+  allowVideo, canPress, laptopButton, playSound, setOff, tableBox, videoError, volumeControl,
+} from './sound-parts.ts';
 import type { SoundParts } from './sound-parts.ts';
 
 type Video = NonNullable<DmSound['video']>;
@@ -16,14 +18,18 @@ const cornerWords = (corner: ScreenCorner): string => `Video: ${corner.replace('
 const playerPort = (): string => new URL(originAt(location.protocol, location.host, 1)).port;
 
 /** What a playing row says besides its name. Empty while all is well. */
-export function stateWords({ state, why, name }: PlayingRow, isVideo: boolean, sound: DmSound): string {
-  const { where } = sound.outputs[isVideo ? 'youtube' : 'sounds'];
+export function stateWords({ state, why, name }: PlayingRow, video: Video | null, { outputs }: DmSound): string {
+  const isVideo = video !== null;
+  const isAtTable = video ? video.onTable : outputs.sounds.where === 'table';
   switch (state) {
     case 'playing': return '';
     case 'starting': return isVideo ? 'Starting YouTube…' : 'Starting…';
     case 'paused': return isVideo ? 'Paused at the player.' : 'Paused.';
-    case 'waiting': return where === 'table' ? 'Waiting for the table computer' : 'Waiting for the DM device';
-    case 'blocked': return isVideo ? 'Press play on the video, on the screen where it plays.' : 'Sound is blocked there.';
+    case 'waiting':
+      return isAtTable ? 'Waiting for the table computer' : isVideo ? 'Waiting for your laptop' : 'Waiting for the DM device';
+    case 'blocked':
+      if (video && !isAtTable && !outputs.laptop.ready) return errorText('laptop-blocked');
+      return isVideo ? 'Press play on the video, on the screen where it plays.' : 'Sound is blocked there.';
     case 'failed': break;
   }
   switch (why) {
@@ -65,8 +71,9 @@ export function createPlaying(parts: SoundParts): Playing {
     }));
     const again = pressButton('', { icon: 'again' }, oneAtATime(async () => {
       if (item.video) {
+        if (!item.video.onTable) await allowVideo(parts);
         const result = await ctx.send({ name: 'sound.again' });
-        if (!result.ok) toast.say(errorText(result.error));
+        if (!result.ok) toast.say(videoError(ctx, result.error));
       } else {
         await playSound(parts, item.row.soundId);
       }
@@ -74,10 +81,15 @@ export function createPlaying(parts: SoundParts): Playing {
       if (!element.isConnected) heading.focus({ preventScroll: true });
       else if (again.hidden) stop.focus({ preventScroll: true });
     }));
-    const here = pressButton('Play YouTube on this device', { icon: 'screen' }, oneAtATime(async () => {
-      if (await chooseOutput(parts, 'youtube', 'here') && here.hidden) stop.focus({ preventScroll: true });
-    }));
-    const orLaptop = h('p', { class: 'pn-hint' }, 'Or play YouTube from your laptop: open Sound there, then Plays on.');
+    const here = laptopButton(parts, () => {
+      if (here.hidden) stop.focus({ preventScroll: true });
+    });
+    const orLaptop = h('p', { class: 'pn-hint' }, 'Or untick Show on the table to play it on your laptop.');
+    const onTable = tableBox(async (on) => {
+      if (!on) await allowVideo(parts); // it may come here
+      const result = await ctx.send({ name: 'sound.onTable', soundId: item.row.soundId, on });
+      if (!result.ok) toast.say(errorText(result.error));
+    });
     const place = h('span', { class: 'pn-detail' });
     const move = pressButton('Move video', { icon: 'corners' }, oneAtATime(async () => {
       if (!item.video) return;
@@ -91,7 +103,7 @@ export function createPlaying(parts: SoundParts): Playing {
     const actions = h('div', { class: 'pn-actions' }, again, here);
     const element = h('li', { class: 'snd-playing' },
       h('div', { class: 'snd-playing-main' }, h('span', { class: 'pn-row-text' }, name, state), stop),
-      actions, orLaptop, placeLine, ads);
+      actions, orLaptop, onTable.element, placeLine, ads);
     return {
       element,
       update(now) {
@@ -100,10 +112,10 @@ export function createPlaying(parts: SoundParts): Playing {
         const sound = ctx.view()?.sound;
         if (!sound) return;
         const off = !canPress(ctx);
-        const atTable = sound.outputs.youtube.where === 'table';
+        const atTable = video?.onTable === true;
         const hasFailed = row.state === 'failed';
         setText(name, row.name);
-        const words = stateWords(row, video !== null, sound);
+        const words = stateWords(row, video, sound);
         setText(state, words);
         state.hidden = words === '';
         state.toggleAttribute('data-warn', hasFailed || row.state === 'blocked');
@@ -111,10 +123,13 @@ export function createPlaying(parts: SoundParts): Playing {
         const isPaused = video !== null && row.state === 'paused';
         setText(again.lastElementChild ?? again, isPaused ? 'Continue' : 'Try again');
         again.hidden = !isPaused && !canTryAgain(row, video !== null);
-        here.hidden = !(video && hasFailed && atTable && isWide());
-        orLaptop.hidden = !(video && hasFailed && atTable && !isWide());
+        here.hidden = !(video && !atTable && isWide() && sound.outputs.laptop.where !== 'here'
+          && (hasFailed || row.state === 'waiting' || row.state === 'blocked'));
+        orLaptop.hidden = !(atTable && hasFailed);
+        onTable.element.hidden = video === null;
+        onTable.set(atTable, off);
         actions.hidden = again.hidden && here.hidden;
-        placeLine.hidden = !(video && atTable);
+        placeLine.hidden = !atTable;
         if (video) setText(place, cornerWords(video.corner));
         ads.hidden = video === null || playId !== firstVideo;
         for (const b of [stop, again, here, move]) setOff(b, off);
@@ -154,6 +169,7 @@ export function createPlaying(parts: SoundParts): Playing {
   }));
   const title = h('h3', { tabindex: -1 }, 'Playing');
   const bringBack = pressButton('Bring back', { icon: 'again' }, oneAtATime(async () => {
+    await allowVideo(parts); // a video may be among them
     const result = await ctx.send({ name: 'sound.back' });
     if (result.ok) title.focus({ preventScroll: true });
     else toast.say(errorText(result.error));
@@ -177,7 +193,7 @@ export function createPlaying(parts: SoundParts): Playing {
       setOff(stopEffects, !canPress(ctx));
       stopped.hidden = !sound.stopped;
       bringBack.hidden = !sound.canBringBack;
-      setOff(bringBack, !canPlay(ctx, 'sounds') && !canPlay(ctx, 'youtube'));
+      setOff(bringBack, !canPress(ctx));
     },
   };
 }

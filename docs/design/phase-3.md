@@ -8,7 +8,7 @@ The server remembers what plays; one chosen device makes the sound. The output d
 
 ## 2. Assumptions
 
-- What plays, **Bring back** and the chosen outputs are kept in memory. After a restart nothing plays and both outputs are the table. Volumes and the video corner are saved.
+- What plays, **Bring back**, the output for sounds and the laptop for videos are kept in memory. After a restart nothing plays, the output is the table and there is no laptop yet. Volumes and the video corner are saved.
 - `This device` means this browser tab. Its `clientId` moves to `sessionStorage` (DM page only), so it survives a reload. A second tab is another device. A duplicated tab copies the id and takes over; the old one shows `Not connected`.
 - With several tables, the one connected longest plays.
 - A sound that has played may be fetched whole by a table client until the server restarts, the sound is deleted or a backup is restored.
@@ -72,10 +72,16 @@ CREATE TABLE sound_settings (
 INSERT INTO sound_settings (id) VALUES (1);
 ```
 
+**Version 3** adds where a video plays. Links from before play on the laptop.
+```sql
+ALTER TABLE sound ADD COLUMN on_table INTEGER NOT NULL DEFAULT 0
+  CHECK (on_table = 0 OR (on_table = 1 AND source = 'youtube'));
+```
+
 - **Starters.** The migration makes only tables. After opening, and after a restore, if `starters_added` is 0 the app inserts the starter rows and sets it to 1 in one transaction. One path covers first start, update and restore. **Put back** inserts listed starters with no row, up to 500 sounds.
 - **Backups.** `filesInUse()` also returns `soundIds`. A backup without a `sound` table names none; any other read error still means nothing is swept.
 - **Sweep.** At start only. Removes files that neither the live data nor any backup names. Delete and restore never remove a file.
-- **Restore.** If the live library can be read, `prepareNext` replaces `sound` and `sound_settings` in the migrated copy with the live rows. If it cannot be read (`--restore` on damaged data), the backup's own library is used. `checkCampaign` checks ids, names, tags and ranges. A missing sound file is not an error; the row shows `File missing`.
+- **Restore.** If the live library can be read, also one of version 2 that the updated app has not opened yet, `prepareNext` replaces `sound` and `sound_settings` in the migrated copy with the live rows. If it cannot be read (`--restore` on damaged data), the backup's own library is used. `checkCampaign` checks ids, names, tags and ranges. A missing sound file is not an error; the row shows `File missing`.
 - **Saving a file:** write in `data/tmp`, check, clean, flush, rename, then commit the row. Free space is kept as for pictures.
 
 ## 5. Sound files: type, length, titles
@@ -150,25 +156,32 @@ export type PlayProblem = 'cannot-play' | 'missing'                       // fil
 export interface ItemStatus { playId: string; state: PlayState; why: PlayProblem | null }
 export interface SoundStatus {
   ready: boolean;                            // the browser allows sound
+  hasRoom: boolean;                          // wide enough for the player, 900 px on the DM page
   items: ItemStatus[];                       // music and ambience, at most 7
   video: (ItemStatus & { atMs: number; ended: boolean }) | null;
 }
 
 export interface PlayingRow extends ItemStatus { soundId: string; name: string }
-export interface OutputInfo { where: 'table' | 'here' | 'other'; state: 'ready' | 'blocked' | 'away' }
+export type OutputState = 'ready' | 'blocked' | 'away';
+export interface OutputInfo { where: 'table' | 'here' | 'other'; state: OutputState }
 export interface DmSound {
   library: string;                           // changes when GET /api/sounds would answer differently
   quick: { place: number; id: string; name: string; missing: boolean }[];
   volumes: Volumes; music: PlayingRow | null; ambience: PlayingRow[];
-  video: (PlayingRow & { group: 'music' | 'ambience'; corner: ScreenCorner; area: Corners | null }) | null;
+  video: (PlayingRow & {
+    group: 'music' | 'ambience'; onTable: boolean; corner: ScreenCorner; area: Corners | null;
+  }) | null;
   effects: string[];                         // ids of sounds that are sounding
   stopped: boolean; canBringBack: boolean; startersMissing: number;
-  outputs: { sounds: OutputInfo; youtube: OutputInfo };
+  outputs: {
+    sounds: OutputInfo; table: OutputState;
+    laptop: { where: 'here' | 'other' | 'none'; ready: boolean };
+  };
   out: SoundOut | null;                      // only on a DM device that is an output
 }
 export interface SoundInfo {                 // from GET /api/sounds
   id: string; name: string; group: SoundGroup; tags: string[]; durationMs: number | null;
-  videoId: string | null; volume: number; loop: boolean; quick: number | null; missing: boolean;
+  videoId: string | null; onTable: boolean; volume: number; loop: boolean; quick: number | null; missing: boolean;
 }
 ```
 `DmView` gains `sound: DmSound`, `TableView` gains `sound: SoundOut`.
@@ -179,7 +192,9 @@ export interface SoundInfo {                 // from GET /api/sounds
 | `{ name: 'sound.stop'; playId: string }` | Unknown id: ok |
 | `sound.stopEffects`, `sound.stopAll`, `sound.back`, `sound.starters` | No fields |
 | `{ name: 'sound.volume'; group: SoundGroup; volume: number }` | Final value, not a step |
-| `{ name: 'sound.output'; part: 'sounds' \| 'youtube'; to: 'table' \| 'here' }` | `here` is the sender |
+| `{ name: 'sound.output'; to: 'table' \| 'here' }` | All but YouTube. `here` is the sender |
+| `sound.laptop` | The sender plays the videos that are not on the table. It must have room |
+| `{ name: 'sound.onTable'; soundId: string; on: boolean }` | YouTube only, else `not-allowed`. Saved, and moves the video if it plays |
 | `sound.again` | The video, for **Try again** and **Continue** |
 | `{ name: 'sound.corner'; corner: ScreenCorner }` | Saved |
 | `{ name: 'sound.edit'; soundId: string; text: string; group: SoundGroup; tags: string[] }` | A new group stops the sound and clears `quick` |
@@ -187,14 +202,14 @@ export interface SoundInfo {                 // from GET /api/sounds
 | `{ name: 'sound.loop'; soundId: string; loop: boolean }` | Music only |
 | `{ name: 'sound.quick'; soundId: string; on: boolean }` | First free place |
 | `{ name: 'sound.delete'; soundId: string }` | Stops it if it plays |
-| `{ name: 'sound.youtube'; url: string; text: string; group: 'music' \| 'ambience'; tags: string[] }` | Checked first |
+| `{ name: 'sound.youtube'; url: string; text: string; group: 'music' \| 'ambience'; tags: string[]; onTable: boolean }` | Checked first |
 | `{ name: 'sound.status'; status: SoundStatus }` | The only one with roles `['dm', 'table']` |
 
-All others have role `['dm']`. A `sound.status` from a device that is not an output is answered ok and ignored. It counts only for the part that device plays, and unknown play ids are dropped.
+All others have role `['dm']`. Every page sends `sound.status`, so that the server knows which can play. Its items count only from the device that plays them, and unknown play ids are dropped.
 
 `Result` becomes `{ ok: true; id?: string; count?: number; unchecked?: true } | { ok: false; error }`.
 
-New errors: `unknown-sound`, `no-output` (away or blocked; `sound.play`, `sound.back`, `sound.again`), `late`, `ambience-full`, `quick-full`, `too-long`, `file-missing`, `video-no-embed`, `video-gone`. Reused: `limit`, `bad-name`, `bad-link`, `not-allowed` (YouTube as an effect), `busy` (load test or restore; all but `sound.status`). `table-signed-in` goes, because YouTube no longer runs in the table page.
+New errors: `unknown-sound`, `no-output` (away or blocked; `sound.play`, `sound.back`, `sound.again`), `no-laptop` and `laptop-blocked` (the same for a video on the laptop), `late`, `ambience-full`, `quick-full`, `too-long`, `file-missing`, `video-no-embed`, `video-gone`. Reused: `limit`, `bad-name`, `bad-link`, `not-allowed` (YouTube as an effect), `busy` (load test or restore; all but `sound.status`). `table-signed-in` goes, because YouTube no longer runs in the table page.
 
 **Server time.** `view` and `beat` messages gain `now: number`, a server clock that only goes forward.
 ```ts
@@ -213,7 +228,7 @@ interface Connection { serverNow(): number; /* rest unchanged */ }
 export type SoundSource =
   | { kind: 'file'; fileId: string; format: SoundFormat; durationMs: number }
   | { kind: 'starter'; starterId: string; format: SoundFormat; durationMs: number }
-  | { kind: 'youtube'; videoId: string };
+  | { kind: 'youtube'; videoId: string; onTable: boolean };
 export interface SoundRow {
   id: string; name: string; group: SoundGroup; tags: string[]; source: SoundSource;
   volume: number; loop: boolean; quick: number | null;
@@ -271,6 +286,8 @@ Vectors:
 - **13th effect** removes the oldest. A video as ambience counts towards the 6.
 - **Video as music:** the old music stays until the status says `playing`. If the video fails, it stays. A new video replaces the old one.
 - **Bring back** holds the music, ambience, video and positions of the last **Stop all**. Playing music or ambience clears it, an effect does not. Sounds deleted since are left out. New play ids.
+- **The laptop** is one `clientId`. Each play, **Bring back** and **Try again** of a laptop video chooses it: the sender if it has room, else the present one if it is connected and has room, else the newest DM page with room, first of all one that is `ready`. A page that already has this video keeps it when it is made narrow, but gets no other. A blocked page never takes a video from another one. It becomes the laptop, so that it asks for the tap, only while no laptop video plays; otherwise the answer is `no-laptop`. Any other refusal changes nothing. Whether a page has room is remembered by `clientId`, so a reloaded laptop keeps its place before it reports.
+- **Volumes for the table:** a group's volume is not sent while a video of that group plays on the laptop, until the table next plays that group. Sounds that come back to the table bring only the volume of the effects and of the groups that play there.
 - **Changing output** keeps play ids. The new device starts at `atMs`, the old one gets silence. A chosen DM device that leaves stays chosen, as `away`.
 - **Addresses** are 16 random bytes per sound, made at its first play (or for `warm`), and stay the same until the end described in section 2. Unknown and dead ones get the same 404 as tiles.
 - `sound.play` and `sound.stop` write nothing, so there is no disk flush between a tap and the sound.
@@ -397,7 +414,7 @@ export function loopPoints(channels: readonly Float32Array[], rate: number): { s
 - **Phone locks:** its socket ends. State and output are untouched.
 - **Output drops for 15 s:** it plays on. The reconnect view has the same play ids, so nothing restarts.
 - **Table page reloads:** new page, same play ids, starts at `atMs` with a fade. Old effects are over 2 s old and skipped.
-- **Choosing This device:** the tap calls `output.unlock()` first, then `sound.output`. After a reload `out` is set but `ready()` is false, so the banner asks for a tap.
+- **Choosing This device:** the tap calls `output.unlock()` first, then `sound.output`. A press that may start a video on this laptop does the same. `unlock` reports the status first, so the server knows before the command. After a reload `out` is set but `ready()` is false, so the banner asks for a tap. On a page at least 900 px wide any click or key press calls `unlock()` while `ready()` is false.
 - **Upload of 12 files:** one POST after another. **Cancel** aborts the current one; the earlier ones stay. The DM page fetches the library again when `library` changes and the tab is visible, one request at a time.
 - **Load test, table fit, restore:** the session calls `interrupt` once the command is accepted; for a restore, before it starts.
 
@@ -405,8 +422,8 @@ export function loopPoints(channels: readonly Float32Array[], rate: number): { s
 
 | It gets | It does not get |
 |---|---|
-| Random play ids, addresses of sounds played there, volumes, loop, length, position | Names, tags, group sizes, library ids, quick effects, anything played on a DM device |
-| Video id and corner while a video plays there | Links saved but not playing |
+| Random play ids, addresses of sounds played there, volumes, loop, length, position | Names, tags, group sizes, library ids, quick effects, anything played on a DM device, that a video plays there |
+| Video id and corner while a video plays there | Links saved but not playing, videos on the laptop |
 | File bytes without title tags | File names, upload dates, whether an address ever existed |
 
 **Accepted:** recognising the same sound again, fetching the rest of a sound that has started, server run time from `now`, and a guest who opens `/table` first becoming the output, which the two tables warning shows.
@@ -451,7 +468,7 @@ By hand: a Pi with real YouTube, an iPhone and iPad (tap, locking, Ogg), Windows
 ## 14. Risks and trade-offs
 
 - **YouTube on a plain HTTP LAN address, in a sandbox, two frames deep** is (unproven).
-- **YouTube on the Pi** is still unsolved. Playing it on the laptop is the answer for now.
+- **YouTube on the Pi** is still unsolved. It plays on the laptop unless ticked.
 - **Music starts after its download.** If about 1 s feels slow, stream the current music only and keep fetching the rest.
 - **iOS** may still refuse an element started outside a tap, even from the pool. Then longer music fails there; the table is the default for this reason.
 - **Own parsers** may refuse odd but playable files. The message says to save as MP3.

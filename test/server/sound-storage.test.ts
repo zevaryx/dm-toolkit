@@ -7,11 +7,11 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { openDb, restoreOffline, SaveFailed } from '../../src/server/db.ts';
 import type { Db } from '../../src/server/db.ts';
-import { MIGRATIONS, versionOf } from '../../src/server/schema.ts';
+import { migrate, MIGRATIONS, versionOf } from '../../src/server/schema.ts';
 import { createSoundFiles } from '../../src/server/sound-files.ts';
 import type { SoundFiles } from '../../src/server/sound-files.ts';
 import { SoundRefused } from '../../src/server/sound-format.ts';
-import { addSound, addStarters, deleteSound, readSettings, readSounds, setGroupVolume } from '../../src/server/sound-library.ts';
+import { addSound, addStarters, deleteSound, readSettings, readSounds, setGroupVolume, setOnTable } from '../../src/server/sound-library.ts';
 import type { SoundSource } from '../../src/server/sound-library.ts';
 import { STARTER_SOUNDS } from '../../src/server/starter-sounds.ts';
 import { campaignRig, firstCampaign, ok } from './campaign-rig.ts';
@@ -75,6 +75,62 @@ test('a version 1 campaign is backed up, updated and gets the starter sounds onc
   assert.deepEqual(names(db.sql), [...STARTER_SOUNDS.map((s) => s.name), 'Mine'], 'a restore of version 1 keeps them all');
 });
 
+/** Takes a library back to version 2, as the app before that change left it, with one video more. */
+function makeVersion2(dataDir: string): void {
+  const old = new DatabaseSync(join(dataDir, 'campaign.db'));
+  old.exec(`CREATE TABLE copy AS SELECT * FROM sound; DROP TABLE sound; PRAGMA user_version = 1`);
+  old.exec('DROP TABLE sound_settings');
+  migrate(old, MIGRATIONS.slice(0, 2));
+  old.exec(`INSERT INTO sound SELECT id, created_at, name, kind, tags, source, ref, format, duration_ms, volume, loop, quick FROM copy;
+    DROP TABLE copy;
+    INSERT INTO sound (id, created_at, name, kind, source, ref) VALUES ('vvvvvvvvvvvvvvvvvvvvvv', 'z', 'Clip', 'music', 'youtube', 'M7lc1UVf-VE')`);
+  old.close();
+}
+
+test('a library of version 2 is updated: its videos play on the laptop, and also those of an old backup', async (t) => {
+  const dataDir = await folder(t);
+  const now = await firstCampaign(dataDir);
+  addTo(now, 'Song');
+  now.close();
+  makeVersion2(dataDir);
+
+  const { db } = await openDb({ dataDir, log: () => undefined });
+  assert.equal(versionOf(db.sql), 3);
+  const clip = (): unknown => readSounds(db.sql).find((s) => s.name === 'Clip')?.source;
+  assert.deepEqual(clip(), { kind: 'youtube', videoId: 'M7lc1UVf-VE', onTable: false });
+  db.change((sql) => setOnTable(sql, 'v'.repeat(22), true));
+  assert.throws(() => db.change((sql) => sql.exec("UPDATE sound SET on_table = 1 WHERE source = 'file'")));
+  const id = db.backups().find((b) => b.reason === 'before-update')?.id ?? '';
+  await db.restore(id);
+  assert.deepEqual(clip(), { kind: 'youtube', videoId: 'M7lc1UVf-VE', onTable: true }, 'the current library stays');
+  db.close();
+  await writeFile(join(dataDir, 'campaign.db'), 'broken'.repeat(1000));
+  await restoreOffline(dataDir, id);
+  const saved = await firstCampaign(dataDir);
+  t.after(() => saved.close());
+  assert.deepEqual([names(saved.sql), versionOf(saved.sql)], [['Song', 'Clip'], 3]);
+  assert.deepEqual(readSounds(saved.sql)[1]?.source, { kind: 'youtube', videoId: 'M7lc1UVf-VE', onTable: false });
+});
+
+test('a restore with the flag keeps a library of version 2 that the updated app has never opened', async (t) => {
+  const dataDir = await folder(t);
+  const db = await firstCampaign(dataDir);
+  addTo(db, 'Old');
+  const { id } = await db.backup('made-by-you');
+  addTo(db, 'New', 'n'.repeat(22));
+  db.close();
+  makeVersion2(dataDir);
+  await restoreOffline(dataDir, id);
+  const after = await firstCampaign(dataDir);
+  t.after(() => after.close());
+  assert.deepEqual(names(after.sql), ['Old', 'New', 'Clip']);
+  assert.deepEqual(readSounds(after.sql)[2]?.source, { kind: 'youtube', videoId: 'M7lc1UVf-VE', onTable: false });
+  const saved = after.backups().find((b) => b.reason === 'before-restore')?.id ?? '';
+  const copy = new DatabaseSync(join(dataDir, 'backups', saved), { readOnly: true });
+  assert.deepEqual([versionOf(copy), copy.prepare('SELECT count(*) AS n FROM sound').get()?.n], [2, 3], 'the live data was only read');
+  copy.close();
+});
+
 test('a restore keeps the current library and volumes, also when a sound file is missing', async (t) => {
   const dataDir = await folder(t);
   const db = await firstCampaign(dataDir);
@@ -118,7 +174,8 @@ test('a backup with a bad library is refused when its library would be used', as
     "UPDATE sound SET name = ' x'", 'UPDATE sound SET name = hex(zeroblob(30))', "UPDATE sound SET tags = 'x'",
     "UPDATE sound SET tags = '[\"a\",\"A\"]'", "UPDATE sound SET tags = '[1]'", 'UPDATE sound SET duration_ms = 0',
     'UPDATE sound SET duration_ms = 86400001', "UPDATE sound SET kind = 'effect', duration_ms = 60501",
-    'UPDATE sound SET loop = 2', 'UPDATE sound_settings SET music = 55', "UPDATE sound_settings SET corner = 'middle'",
+    'UPDATE sound SET loop = 2', 'PRAGMA ignore_check_constraints = ON; UPDATE sound SET on_table = 2',
+    'ALTER TABLE sound DROP COLUMN on_table', 'UPDATE sound_settings SET music = 55', "UPDATE sound_settings SET corner = 'middle'",
     'DELETE FROM sound_settings', `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
       INSERT INTO sound (id, created_at, name, kind, source, ref, format, duration_ms)
       SELECT printf('%022d', i), '', 'x', 'music', 'file', printf('%022d', i), 'mp3', 5 FROM n`,
@@ -138,8 +195,8 @@ test('a backup with a bad library is refused when its library would be used', as
 test('a restore from the DM page stops all sound, keeps the library and ends every address', async (t) => {
   const r = await campaignRig(t);
   const backupId = await ok(r.dm({ name: 'backup.make' }));
-  await ok(r.table({ name: 'sound.status', status: { ready: true, items: [], video: null } }));
-  await ok(r.dm({ name: 'sound.youtube', url: 'https://youtu.be/M7lc1UVf-VE', text: 'Clip', group: 'music', tags: [] }));
+  await ok(r.table({ name: 'sound.status', status: { ready: true, hasRoom: true, items: [], video: null } }));
+  await ok(r.dm({ name: 'sound.youtube', url: 'https://youtu.be/M7lc1UVf-VE', text: 'Clip', group: 'music', tags: [], onTable: true }));
   const { sounds } = r.session.sounds.library();
   const clip = sounds.find((s) => s.name === 'Clip')?.id ?? '';
   await ok(r.dm({ name: 'sound.play', soundId: clip, at: performance.now() }));
@@ -147,7 +204,7 @@ test('a restore from the DM page stops all sound, keeps the library and ends eve
 
   let answer: (verdict: 'ok') => void = () => undefined;
   r.video.verdict = new Promise((resolve) => { answer = resolve; });
-  const adding = r.dm({ name: 'sound.youtube', url: 'https://youtu.be/M7lc1UVf-VE', text: 'Late', group: 'music', tags: [] });
+  const adding = r.dm({ name: 'sound.youtube', url: 'https://youtu.be/M7lc1UVf-VE', text: 'Late', group: 'music', tags: [], onTable: true });
   assert.deepEqual(await r.dm({ name: 'backup.restore', backupId }), { ok: false, error: 'busy' }, 'the check of a link counts as a job');
   assert.ok(r.tableView().sound.video, 'a refused restore stops nothing');
   answer('ok');
@@ -156,7 +213,7 @@ test('a restore from the DM page stops all sound, keeps the library and ends eve
   const restoring = r.dm({ name: 'backup.restore', backupId });
   assert.equal(r.tableView().sound.video, null);
   assert.deepEqual(await r.dm({ name: 'sound.stopAll' }), { ok: false, error: 'busy' });
-  await ok(r.table({ name: 'sound.status', status: { ready: true, items: [], video: null } }));
+  await ok(r.table({ name: 'sound.status', status: { ready: true, hasRoom: true, items: [], video: null } }));
   await ok(restoring);
   assert.deepEqual(r.session.sounds.library().sounds.map((s) => s.name), [...sounds.map((s) => s.name), 'Late']);
   assert.equal(r.view().sound.canBringBack, false);
@@ -240,7 +297,7 @@ test('only good names become paths, and folders are not sounds', async (t) => {
   await mkdir(join(dataDir, 'sounds', 'd'.repeat(22)), { recursive: true });
   const starter = (starterId: string): SoundSource => ({ kind: 'starter', starterId, format: 'mp3', durationMs: 5 });
   for (const source of [starter('../../secret'), starter('nothing'), fileSource('../secret'), fileSource('d'.repeat(22)),
-    { kind: 'youtube', videoId: 'M7lc1UVf-VE' } as const]) {
+    { kind: 'youtube', videoId: 'M7lc1UVf-VE', onTable: false } as const]) {
     assert.equal(await files.open(source), null);
   }
   const bell = await files.open(starter('bell'));

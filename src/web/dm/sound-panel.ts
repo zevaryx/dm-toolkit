@@ -10,9 +10,10 @@ import { createEditScreen } from './sound-edit.ts';
 import { createLibrary, createSoundStore } from './sound-library.ts';
 import { createOutputScreen } from './sound-output.ts';
 import {
-  canPlay, canPress, chooseOutput, createToast, isTesting, NOT_IN_TEST, outputWords, playSound, rowsOf, setOff, stopOffPresses,
+  canPlay, canPress, chooseOutput, createToast, isTesting, NO_YOUTUBE, NOT_IN_TEST, outputWords, playSound, rowsOf, setOff,
+  stopOffPresses, tableProblem,
 } from './sound-parts.ts';
-import type { Part, SoundParts } from './sound-parts.ts';
+import type { SoundParts } from './sound-parts.ts';
 import { createPlaying, stateWords } from './sound-playing.ts';
 
 export interface SoundPanel {
@@ -25,27 +26,22 @@ export interface SoundPanel {
 type Screen = 'main' | 'edit' | 'add' | 'output';
 interface Warning { text: string; act: 'output' | 'table' | null }
 
-/** Why nothing, or no YouTube, can be heard. One cause at a time, the one for the sounds first. */
+/** Why something cannot be heard. One cause at a time, the one for the sounds first. */
 function warningFor(sound: DmSound, tableCount: number): Warning | null {
-  const { sounds, youtube } = sound.outputs;
-  const part: Part | null = sounds.state !== 'ready' ? 'sounds' : youtube.state !== 'ready' ? 'youtube' : null;
-  if (part) {
-    const { where, state } = sound.outputs[part];
-    const isBoth = sounds.where === youtube.where;
-    const [what, unheard] = part === 'youtube' ? ['YouTube', 'YouTube cannot be heard.']
-      : ['sound', isBoth ? 'Nothing can be heard.' : 'Only YouTube can be heard.'];
-    if (where === 'table') {
-      return state === 'away' ? { text: `The table computer is not connected. ${unheard}`, act: 'output' }
-        : { text: `${part === 'youtube' ? what : 'Sound'} is blocked at the table. Press Start session there.`, act: null };
-    }
-    if (where === 'other') {
-      return state === 'away' ? { text: `The DM device that plays ${what} is not connected.`, act: 'table' }
-        : { text: `The DM device that plays ${what} needs a tap. Open the app there and press Turn on sound.`, act: null };
-    }
-    // On this device the banner above all tabs says it.
+  const { outputs: { sounds: { where, state }, table }, video } = sound;
+  if (state !== 'ready' && where === 'table') {
+    const unheard = video?.state === 'playing' ? 'Only YouTube can be heard.' : 'Nothing can be heard.';
+    return { text: tableProblem(state, 'Sound', unheard), act: state === 'away' ? 'output' : null };
   }
-  const usesTable = sounds.where === 'table' || youtube.where === 'table';
-  return usesTable && tableCount > 1 ? { text: 'Two table displays are open. Close one.', act: null } : null;
+  if (state !== 'ready' && where === 'other') {
+    return state === 'away' ? { text: 'The DM device that plays sound is not connected.', act: 'table' }
+      : { text: 'The DM device that plays sound needs a tap. Open the app there and press Turn on sound.', act: null };
+  }
+  // On this device the banner above all tabs says it.
+  const showsVideo = video?.onTable === true;
+  if (showsVideo && table !== 'ready') return { text: tableProblem(table, 'YouTube', NO_YOUTUBE), act: null };
+  return (where === 'table' || showsVideo) && tableCount > 1
+    ? { text: 'Two table displays are open. Close one.', act: null } : null;
 }
 
 export function createSoundPanel(host: HTMLElement, ctx: DmContext, output: Output): SoundPanel {
@@ -66,10 +62,7 @@ export function createSoundPanel(host: HTMLElement, ctx: DmContext, output: Outp
   const warningButton = pressButton('', {}, oneAtATime(async () => {
     if (warning?.act === 'output') show('output');
     if (warning?.act !== 'table') return;
-    const outputs = ctx.view()?.sound.outputs;
-    for (const part of ['sounds', 'youtube'] as const) {
-      if (outputs?.[part].where === 'other' && outputs[part].state === 'away') await chooseOutput(parts, part, 'table');
-    }
+    await chooseOutput(parts, 'table');
     if (warningButton.hidden || warningBox.hidden) stopAll.focus({ preventScroll: true });
   }));
   const warningBox = h('div', { class: 'pn-warning snd-warning' }, icon('warn'), warningText, warningButton);
@@ -97,7 +90,7 @@ export function createSoundPanel(host: HTMLElement, ctx: DmContext, output: Outp
         setText(words, effect.name);
         press.setAttribute('aria-label', `${effect.name}, effect${effect.missing ? ', file missing' : ''}`);
         press.toggleAttribute('data-on', isPlaying);
-        setOff(press, effect.missing || !canPlay(ctx, 'sounds'));
+        setOff(press, effect.missing || !canPlay(ctx));
       },
     };
   });
@@ -183,7 +176,7 @@ export function createSoundPanel(host: HTMLElement, ctx: DmContext, output: Outp
   function tell(was: DmSound, now: DmSound): void {
     if (was.outputs.sounds.where === 'here' && now.outputs.sounds.where === 'other') {
       toast.say('Sound now plays on another device.');
-    } else if (was.outputs.youtube.where === 'here' && now.outputs.youtube.where === 'other') {
+    } else if (was.video?.onTable === false && was.outputs.laptop.where === 'here' && now.outputs.laptop.where === 'other') {
       toast.say('YouTube now plays on another device.');
     } else if (outputWords(was) !== outputWords(now)) {
       announce(outputWords(now));
@@ -205,7 +198,7 @@ export function createSoundPanel(host: HTMLElement, ctx: DmContext, output: Outp
       const { state } = old.find((r) => r.playId === row.playId) ?? {};
       if (row.state === state) continue;
       if (row.state === 'playing') words.push(`${row.name} is playing.`);
-      else if (row.state === 'failed') words.push(`${row.name}: ${stateWords(row, row === now.video, now)}`);
+      else if (row.state === 'failed') words.push(`${row.name}: ${stateWords(row, row === now.video ? now.video : null, now)}`);
     }
     const hasMusic = now.music !== null || now.video?.group === 'music';
     for (const row of old) {

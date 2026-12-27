@@ -281,8 +281,19 @@ function filesInUse(live: DatabaseSync, paths: Paths): FilesInUse | null {
 
 // ---- Restoring
 
+/**
+ * With --restore the live data may still be of version 2. It is only read, so a temporary table
+ * stands in front of its sounds, with the column that version 3 adds.
+ */
+function readAsNewest(sql: DatabaseSync): void {
+  if (versionOf(sql) !== 2) return;
+  sql.exec(`PRAGMA temp_store = MEMORY;
+    CREATE TEMP TABLE sound AS SELECT *, 0 AS on_table FROM main.sound ORDER BY rowid`);
+}
+
 function hasGoodSounds(sql: DatabaseSync): boolean {
   try {
+    readAsNewest(sql);
     checkSounds(sql);
     return true;
   } catch {

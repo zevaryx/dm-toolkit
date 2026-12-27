@@ -687,6 +687,9 @@ test('a YouTube link is checked, and starter sounds are put back', async (t) => 
     await press(tab, 'Add');
     await seen(tab, text);
   }
+  const onTable = field(tab, 'Show on the table');
+  assert.equal(await onTable.isChecked(), false);
+  await onTable.check();
   await press(tab, 'Put back starter sounds');
   await seen(tab, '5 starter sounds put back.');
   await heard(page, '5 starter sounds put back.');
@@ -694,8 +697,11 @@ test('a YouTube link is checked, and starter sounds are put back', async (t) => 
   await group(tab, 'Ambience');
   await press(tab, 'Add');
   await seen(tab, 'Harbour');
-  assert.deepEqual(fake.sent('sound.youtube').at(-1), { name: 'sound.youtube', url: VIDEO, text: 'Harbour', group: 'ambience', tags: ['sea'] });
+  assert.deepEqual(fake.sent('sound.youtube').at(-1), { name: 'sound.youtube', url: VIDEO, text: 'Harbour', group: 'ambience', tags: ['sea'], onTable: true });
+  await seen(tab, 'sea · YouTube · shown on the table');
   await waitFocus(heading(tab, 'Library'), 'Library');
+  await press(tab, 'Add sound');
+  assert.equal(await onTable.isChecked(), false, 'the next one starts unticked');
 });
 
 test('Plays on: this device, another device, and back', async (t) => {
@@ -703,14 +709,18 @@ test('Plays on: this device, another device, and back', async (t) => {
   await press(tab, 'Plays on: Table computer');
   await waitFocus(heading(tab, 'Plays on'), 'the heading');
   const sounds = tab.getByRole('group', { name: 'Sounds', exact: true });
-  const youtube = tab.getByRole('group', { name: 'YouTube', exact: true });
-  await youtube.getByRole('radio', { name: 'This device' }).check();
-  await until(() => fake.sound.outputs.youtube.where === 'here', 'the output');
-  assert.deepEqual(fake.sent('sound.output'), [{ name: 'sound.output', part: 'youtube', to: 'here' }]);
+  await seen(tab, 'Videos play on your laptop. Tick Show on the table for a video to play it there instead.');
+  await seen(tab, 'Now: another DM device.');
+  await press(tab, 'Play YouTube on this device');
+  await seen(tab, 'Now: this device.');
+  assert.equal(fake.sent('sound.laptop').length, 1);
+  await waitFocus(heading(tab, 'YouTube'), 'YouTube');
+  await button(tab, 'Play YouTube on this device').waitFor({ state: 'hidden' });
   await press(tab, 'Sound');
-  await waitFocus(button(tab, 'Sounds: Table computer. YouTube: This device.'), 'Plays on');
+  await waitFocus(button(tab, 'Plays on: Table computer'), 'Plays on');
 
-  fake.sound.outputs = { sounds: { where: 'other', state: 'ready' }, youtube: { where: 'other', state: 'ready' } };
+  await press(tab, /^Play Storm/);
+  fake.sound.outputs = { sounds: { where: 'other', state: 'ready' }, table: 'ready', laptop: { where: 'other', ready: true } };
   fake.sound.out = null;
   fake.push();
   await seen(tab, 'YouTube now plays on another device.');
@@ -728,7 +738,7 @@ test('Plays on: this device, another device, and back', async (t) => {
   const chosen = fake.sent('sound.output').length;
   await sounds.getByRole('radio', { name: 'Table computer' }).click();
   await until(() => fake.sent('sound.output').length > chosen, 'the command');
-  assert.deepEqual(fake.sent('sound.output').slice(chosen), [{ name: 'sound.output', part: 'sounds', to: 'table' }]);
+  assert.deepEqual(fake.sent('sound.output').slice(chosen), [{ name: 'sound.output', to: 'table' }]);
   await sounds.getByRole('radio', { name: 'Table computer' }).press('Space');
   await until(() => fake.sent('sound.output').length === chosen + 2, 'the command by keyboard');
   await sounds.getByRole('radio', { name: 'Table computer' }).press('ArrowRight');
@@ -736,8 +746,10 @@ test('Plays on: this device, another device, and back', async (t) => {
   assert.equal(fake.sent('sound.output').length, chosen + 3, 'one command for each press');
   await until(() => sounds.getByRole('radio', { name: 'This device' }).isChecked(), 'the choice');
   await page.setViewportSize({ width: 700, height: 800 });
-  await seen(tab, 'Needs a wider screen, such as a laptop.');
-  assert.equal(await youtube.getByRole('radio', { name: 'This device' }).isDisabled(), true);
+  fake.sound.outputs.laptop = { where: 'none', ready: false };
+  fake.push();
+  await seen(tab, 'Now: no laptop is open.');
+  assert.equal(await button(tab, 'Play YouTube on this device').count(), 0);
   await seen(tab, 'Sound on this phone stops when it locks. The table computer keeps playing.');
 });
 
@@ -747,55 +759,122 @@ test('one warning names why nothing can be heard, and only starting is off', asy
   const other = (state: 'ready' | 'blocked' | 'away') => ({ where: 'other', state }) as const;
   fake.sound.music = { playId: 'p', soundId: 'battle', name: 'Battle', state: 'waiting', why: null };
   const cases = [
-    [table('away'), table('away'), 'The table computer is not connected. Nothing can be heard.', true],
-    [table('blocked'), table('blocked'), 'Sound is blocked at the table. Press Start session there.', true],
-    [other('blocked'), other('blocked'), 'The DM device that plays sound needs a tap. Open the app there and press Turn on sound.', true],
-    [table('ready'), other('away'), 'The DM device that plays YouTube is not connected.', false],
-    [table('ready'), other('blocked'), 'The DM device that plays YouTube needs a tap. Open the app there and press Turn on sound.', false],
-    [other('away'), other('away'), 'The DM device that plays sound is not connected.', true],
+    [table('away'), 'away', false, 'The table computer is not connected. Nothing can be heard.', true],
+    [table('blocked'), 'blocked', false, 'Sound is blocked at the table. Press Start session there.', true],
+    [other('blocked'), 'ready', false, 'The DM device that plays sound needs a tap. Open the app there and press Turn on sound.', true],
+    [other('ready'), 'away', true, 'The table computer is not connected. YouTube cannot be heard.', false],
+    [other('ready'), 'blocked', true, 'YouTube is blocked at the table. Press Start session there.', false],
+    [other('away'), 'ready', false, 'The DM device that plays sound is not connected.', true],
   ] as const;
-  for (const [sounds, youtube, text, soundsOff] of cases) {
-    fake.sound.outputs = { sounds, youtube };
+  for (const [sounds, atTable, showsVideo, text, soundsOff] of cases) {
+    fake.sound.outputs = { sounds, table: atTable, laptop: { where: 'none', ready: false } };
+    fake.sound.video = showsVideo ? {
+      playId: 'v', soundId: 'sirens', name: 'Sirens', state: 'waiting', why: null, group: 'music', onTable: true, corner: 'bottom-right', area: null,
+    } : null;
     fake.push();
     await seen(tab, text);
     assert.equal(await tab.locator('.snd-warning').filter({ visible: true }).count(), 1);
     assert.equal(await button(tab, 'Fireball, effect').isDisabled(), soundsOff, text);
     assert.equal(await button(tab, /^Play Tavern/).isDisabled(), soundsOff, text);
-    assert.equal(await button(tab, /^Play Storm/).isDisabled(), true, text);
+    assert.equal(await button(tab, /^Play Storm/).isDisabled(), false, 'a video answers what is missing');
     for (const name of ['Stop all', 'Music volume up']) assert.equal(await button(tab, name).isDisabled(), false);
     assert.equal(await button(tab.locator('.snd-now'), 'Stop Battle').isDisabled(), false);
   }
   await seen(tab, 'Waiting for the DM device');
   await press(tab, 'Play on the table computer');
-  await until(() => fake.sound.outputs.youtube.where === 'table', 'both at the table');
+  await until(() => fake.sound.outputs.sounds.where === 'table', 'sounds at the table');
   await tab.locator('.snd-warning').waitFor({ state: 'hidden' });
   await waitFocus(button(tab, 'Stop all'), 'Stop all');
 
-  fake.sound.outputs = { sounds: table('away'), youtube: table('away') };
+  const laptop = { where: 'none', ready: false } as const;
+  fake.sound.outputs = { sounds: table('away'), table: 'away', laptop };
   fake.push();
   await seen(tab, 'Waiting for the table computer');
   await press(tab.locator('.snd-warning'), 'Plays on');
   await waitFocus(heading(tab, 'Plays on'), 'the heading');
   await press(tab, 'Sound');
-  fake.sound.outputs = { sounds: table('ready'), youtube: table('ready') };
+  fake.sound.outputs = { sounds: table('ready'), table: 'ready', laptop };
   fake.patch = (view) => (view.tableCount = 2);
   fake.push();
   await seen(tab, 'Two table displays are open. Close one.');
   assert.equal(await button(tab, 'Fireball, effect').isDisabled(), false);
   assert.equal(await page.getByText('Turn on sound').isVisible(), false);
+  fake.patch = null;
+  fake.push();
+  await tab.locator('.snd-warning').waitFor({ state: 'hidden' }); // no laptop is no reason for a warning
+});
+
+test('a video that cannot play says what is missing when it is pressed', async (t) => {
+  const { tab, fake } = await dm(t, PHONE, [...LIBRARY(), sound('film', 'Film', { durationMs: null, videoId: 'M7lc1UVf-VE', onTable: true })]);
+  for (const [error, text] of [
+    ['no-laptop', 'Open this app on your laptop to play YouTube, or tick Show on the table.'],
+    ['laptop-blocked', 'YouTube needs a tap on your laptop. Open the app there and press Turn on sound.'],
+  ] as const) {
+    fake.failNext('sound.play', error);
+    await press(tab, /^Play Storm/);
+    await seen(tab, text);
+    await tab.page().waitForTimeout(650); // a second tap sooner is ignored
+  }
+  for (const [state, text] of [
+    ['away', 'The table computer is not connected. YouTube cannot be heard.'],
+    ['blocked', 'YouTube is blocked at the table. Press Start session there.'],
+  ] as const) {
+    fake.sound.outputs = { sounds: { where: 'here', state: 'ready' }, table: state, laptop: { where: 'none', ready: false } };
+    fake.failNext('sound.play', 'no-output');
+    fake.push();
+    await press(tab, /^Play Film, music, YouTube, shown on the table/);
+    await seen(tab, text);
+    await tab.page().waitForTimeout(650);
+  }
+});
+
+test('Show on the table: in Edit and in the playing row, at once, and undone if it is refused', async (t) => {
+  const { page, tab, fake } = await dm(t, PHONE);
+  await press(tab, 'Edit Battle');
+  assert.equal(await field(tab, 'Show on the table').count(), 0, 'only for videos');
+  await press(tab, 'Sound');
+  await press(tab, 'Edit Storm at sea');
+  const box = field(tab, 'Show on the table');
+  await seen(tab, 'Players can then see the video and its title.');
+  await checkLayout(page, tab);
+  await box.click();
+  await until(() => fake.sounds.find((s) => s.id === 'storm')?.onTable === true, 'the change');
+  assert.deepEqual(fake.sent('sound.onTable'), [{ name: 'sound.onTable', soundId: 'storm', on: true }]);
+  assert.equal(await box.isChecked(), true);
+  fake.failNext('sound.onTable', 'busy');
+  await box.click();
+  await seen(tab, 'The app is busy. Try again in a moment.');
+  await until(() => box.isChecked(), 'the tick to come back');
+  await press(tab, 'Sound');
+
+  await press(tab, /^Play Storm at sea/);
+  const row = tab.locator('.snd-playing');
+  await seen(row, 'Video: bottom right');
+  const tick = row.getByRole('checkbox', { name: 'Show on the table' });
+  assert.equal(await tick.isChecked(), true);
+  await tick.press('Space');
+  await until(() => fake.sound.video?.onTable === false, 'the video on the laptop');
+  await button(row, 'Move video').waitFor({ state: 'hidden' });
+  assert.equal(await tick.isChecked(), false);
+  fake.down();
+  await page.locator('#status-text').getByText('Reconnecting…').waitFor();
+  await tick.dispatchEvent('click');
+  assert.equal(await tick.isChecked(), false, 'off without a connection');
 });
 
 test('a device that plays asks for a tap after a reload, on every tab', async (t) => {
   const { page, tab, fake } = await dm(t);
   await tabTo(page, 'Maps');
-  fake.sound.outputs = { sounds: { where: 'here', state: 'blocked' }, youtube: { where: 'table', state: 'ready' } };
+  fake.sound.outputs = { sounds: { where: 'here', state: 'blocked' }, table: 'ready', laptop: { where: 'here', ready: false } };
   fake.sound.out = silent();
   fake.push();
   const banner = page.locator('#notice-sound');
+  await banner.waitFor({ state: 'hidden' }); // it has been clicked
+  await page.reload();
   await seen(banner, 'Sound is off on this device until you tap.');
   await press(banner, 'Turn on sound');
   await banner.waitFor({ state: 'hidden' });
-  await waitFocus(page.locator('#tab-maps'), 'the tab');
+  await waitFocus(page.locator('#tab-tokens'), 'the tab');
   await tabTo(page, 'Sound');
   assert.equal(await tab.locator('.snd-warning').isVisible(), false);
 });
@@ -818,12 +897,12 @@ test('without a connection everything is off, nothing is sent, and the focus sta
   await page.locator('#status-text').getByText('Connected', { exact: true }).waitFor();
   assert.equal(await focused(volume), true);
   assert.equal(await button(tab, 'Stop all').isDisabled(), false);
-  assert.equal(fake.commands.slice(before).filter((c) => c.name.startsWith('sound.')).length, 0);
+  assert.equal(fake.commands.slice(before).filter((c) => c.name.startsWith('sound.') && c.name !== 'sound.status').length, 0);
 });
 
 for (const [size, options] of SIZES) {
   test(`${size}: what can go wrong with a video, and what helps`, async (t) => {
-    const { page, tab, fake } = await dm(t, options);
+    const { page, tab, fake } = await dm(t, options, LIBRARY().map((s) => (s.id === 'storm' ? { ...s, onTable: true } : s)));
     await press(tab, /^Play Storm at sea/);
     const row = tab.locator('.snd-playing');
     await seen(row, 'Starting YouTube…');
@@ -845,8 +924,8 @@ for (const [size, options] of SIZES) {
       set('failed', why);
       await seen(row, text);
       assert.equal(await button(row, 'Try again').count(), canTry ? 1 : 0, why);
-      assert.equal(await button(row, 'Play YouTube on this device').count(), size === 'laptop' ? 1 : 0);
-      if (size === 'phone') await seen(row, 'Or play YouTube from your laptop: open Sound there, then Plays on.');
+      assert.equal(await button(row, 'Play YouTube on this device').count(), 0);
+      await seen(row, 'Or untick Show on the table to play it on your laptop.');
       await checkLayout(page, tab);
     }
     set('blocked');
@@ -869,11 +948,20 @@ for (const [size, options] of SIZES) {
     await press(tab, /^Play Sirens/);
     await seen(tab, '"Storm at sea" stopped. Only one YouTube video can play at a time.');
     assert.equal(await row.getByText('YouTube may show an ad.', { exact: false }).isVisible(), false);
+    assert.equal(await button(row, 'Move video').count(), 0, 'only at the table');
+    set('waiting');
+    await seen(row, 'Waiting for your laptop');
+    fake.sound.outputs.laptop.ready = false;
+    set('blocked');
+    await seen(row, 'YouTube needs a tap on your laptop. Open the app there and press Turn on sound.');
+    set('failed', 'stuck');
+    assert.equal(await row.getByText('Or untick', { exact: false }).isVisible(), false);
+    assert.equal(await button(row, 'Play YouTube on this device').count(), size === 'laptop' ? 1 : 0);
     if (size === 'laptop') {
-      set('failed', 'stuck');
       await press(row, 'Play YouTube on this device');
-      await until(() => fake.sound.outputs.youtube.where === 'here', 'the output');
-      await button(row, 'Move video').waitFor({ state: 'hidden' });
+      await until(() => fake.sound.outputs.laptop.where === 'here', 'the laptop');
+      await button(row, 'Play YouTube on this device').waitFor({ state: 'hidden' });
+      await waitFocus(button(row, 'Stop Sirens'), 'Stop');
     }
   });
 }
@@ -891,20 +979,19 @@ test('a video that starts leaves the old music in its row until it plays', async
   await heard(page, 'Storm at sea is playing.');
 });
 
-/** YouTube plays here, and a real tap has allowed it. No video yet. */
+/** YouTube plays here, and the click on the tab has allowed it. No video yet. */
 async function youtubeHere({ page, fake }: Dm): Promise<void> {
-  fake.sound.outputs = { sounds: { where: 'table', state: 'ready' }, youtube: { where: 'here', state: 'ready' } };
+  fake.sound.outputs = { sounds: { where: 'table', state: 'ready' }, table: 'ready', laptop: { where: 'here', ready: true } };
   fake.sound.out = silent();
   fake.push();
-  const banner = page.locator('#notice-sound');
-  await press(banner, 'Turn on sound');
-  await banner.waitFor({ state: 'hidden' });
+  await until(() => fake.sent('sound.status').at(-1)?.status.ready === true, 'sound to be allowed');
+  await page.locator('#notice-sound').waitFor({ state: 'hidden' });
 }
 /** As the server does. The page makes the frame, and the real player page on the next port answers. */
 async function startVideo({ page, fake }: Dm): Promise<Locator> {
   const playId = 'v';
   fake.sound.video = {
-    playId, soundId: 'storm', name: 'Storm at sea', state: 'starting', why: null, group: 'music', corner: 'bottom-right', area: null,
+    playId, soundId: 'storm', name: 'Storm at sea', state: 'starting', why: null, group: 'music', onTable: false, corner: 'bottom-right', area: null,
   };
   fake.sound.out = { ...silent(), video: { playId, videoId: 'M7lc1UVf-VE', group: 'music', volume: 100, loop: true, atMs: 0, corner: 'bottom-right' } };
   fake.push();
@@ -1019,7 +1106,7 @@ test('the map shows which squares the video covers at the table', async (t) => {
   assert.equal(await label.isVisible(), false);
   fake.patch = (view) => (view.tableView.lit = [{ x: -10, y: -6 }, { x: 10, y: -6 }, { x: 10, y: 6 }, { x: -10, y: 6 }]);
   fake.sound.video = {
-    playId: 'v', soundId: 'storm', name: 'Storm at sea', state: 'playing', why: null, group: 'music', corner: 'bottom-right',
+    playId: 'v', soundId: 'storm', name: 'Storm at sea', state: 'playing', why: null, group: 'music', onTable: true, corner: 'bottom-right',
     area: [{ x: 5, y: 3 }, { x: 9, y: 3 }, { x: 9, y: 5 }, { x: 5, y: 5 }],
   };
   fake.push();
@@ -1044,7 +1131,7 @@ test('Setup says what stops the sound, and the load test turns the controls off'
   fake.patch = (view) => (view.tableCount = 1);
   fake.push();
   await page.locator('#fit-why').getByText('').waitFor({ state: 'hidden' });
-  fake.sound.video = { playId: 'v', soundId: 'storm', name: 'Storm at sea', state: 'playing', why: null, group: 'music', corner: 'top-left', area: null };
+  fake.sound.video = { playId: 'v', soundId: 'storm', name: 'Storm at sea', state: 'playing', why: null, group: 'music', onTable: true, corner: 'top-left', area: null };
   fake.push();
   await page.locator('#fit-why').getByText('Table fit stops the video at the table.').waitFor();
 
@@ -1078,7 +1165,7 @@ test('Tab goes through the panel in the order of the design, then to the video',
     if (name === 'video') break;
     await page.keyboard.press('Tab');
   }
-  const order = ['Stop all', 'Fireball, effect', 'Music volume down', 'Effects volume up', 'Sounds: Table computer. YouTube: This device.', 'Add sound', 'Play Battle, music, 4 minutes', 'Edit Battle', 'video'];
+  const order = ['Stop all', 'Fireball, effect', 'Music volume down', 'Effects volume up', 'Plays on: Table computer', 'Add sound', 'Play Battle, music, 4 minutes', 'Edit Battle', 'video'];
   assert.deepEqual(names.filter((n) => order.includes(n)), order);
 });
 

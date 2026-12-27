@@ -28,7 +28,7 @@ import { chunk, format, riff, wav } from './sound-samples.ts';
 const ADDRESS = 'a'.repeat(22);
 const SOUND = 's'.repeat(22);
 const INFO: SoundInfo = {
-  id: SOUND, name: 'Rain', group: 'ambience', tags: [], durationMs: 5, videoId: null, volume: 100, loop: true, quick: null, missing: false,
+  id: SOUND, name: 'Rain', group: 'ambience', tags: [], durationMs: 5, videoId: null, onTable: false, volume: 100, loop: true, quick: null, missing: false,
 };
 
 interface Rig extends TestServer {

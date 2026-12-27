@@ -19,25 +19,30 @@ export interface Output {
   audio(): AudioContext | null;                          // for the load test
 }
 
-/** `onChange`: `ready()` or `videoHost.hidden` has changed. The host is hidden while it is empty. */
-export function createOutput({ videoHost, send, onChange }: {
-  videoHost: HTMLElement; send(status: SoundStatus): void; onChange(): void;
+/**
+ * `onChange`: `ready()` or `videoHost.hidden` has changed. The host is hidden while it is empty.
+ * `room`: when the page is wide enough for the player. Without it, always.
+ */
+export function createOutput({ videoHost, send, onChange, room }: {
+  videoHost: HTMLElement; send(status: SoundStatus): void; onChange(): void; room?: MediaQueryList;
 }): Output {
   const env = browserEnv();
   let out: SoundOut | null = null;
   let sent = '';
   let seen = '';
   let cancelReport: (() => void) | null = null;
-  let isLost = false;
+  /** Nothing can be reported: there is no connection, or no view has come yet. */
+  let isLost = true;
   let cancelSilence: (() => void) | null = null;
 
   function status(): SoundStatus {
-    return { ready: engine.ready(), items: engine.items(), video: video.status() };
+    return { ready: engine.ready(), hasRoom: room?.matches ?? true, items: engine.items(), video: video.status() };
   }
 
   function report(): void {
+    cancelReport?.();
     cancelReport = null;
-    if (!out) return;
+    if (isLost) return;
     const next = status();
     // A video's place moves on by itself. The server counts it on from the last report.
     const key = JSON.stringify({ ...next, video: next.video && { ...next.video, atMs: 0 } });
@@ -62,14 +67,20 @@ export function createOutput({ videoHost, send, onChange }: {
     onMoved: () => { sent = ''; },
   });
 
+  room?.addEventListener('change', changed);
+
   return {
-    unlock: () => engine.unlock(),
+    async unlock() {
+      const allowed = await engine.unlock();
+      report(); // before the command that the tap was for
+      return allowed;
+    },
     ready: () => engine.ready(),
     audio: () => engine.audio(),
     update(next, lateMs) {
       const before = out;
       out = next;
-      if (!next || isLost) sent = ''; // what was sent meanwhile did not arrive
+      if (isLost) sent = ''; // what was sent meanwhile did not arrive
       isLost = false;
       cancelSilence?.();
       cancelSilence = null;

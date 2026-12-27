@@ -1,13 +1,12 @@
 /** What the screens of the Sound tab share. */
-import type { DmSound, OutputInfo, PlayingRow, SoundGroup } from '../../shared/protocol.ts';
+import type { DmSound, OutputInfo, OutputState, PlayingRow, SoundGroup } from '../../shared/protocol.ts';
 import { SOUND_LIMITS } from '../../shared/protocol.ts';
 import type { Output } from '../common/output.ts';
 import type { DmContext } from './context.ts';
 import { announce, setText } from './dom.ts';
-import { createNote, errorText, h, NOT_SENT, pressButton } from './panel-ui.ts';
+import { createNote, errorText, h, isWide, NOT_SENT, oneAtATime, pressButton, uid } from './panel-ui.ts';
 import type { Note } from './panel-ui.ts';
 
-export type Part = 'sounds' | 'youtube';
 export const GROUPS: readonly { value: SoundGroup; text: string }[] = [
   { value: 'music', text: 'Music' }, { value: 'ambience', text: 'Ambience' }, { value: 'effect', text: 'Effects' },
 ];
@@ -22,8 +21,9 @@ export interface SoundParts { ctx: DmContext; output: Output; toast: Note }
 
 export const isTesting = (ctx: DmContext): boolean => ctx.view()?.activity.kind === 'test';
 export const canPress = (ctx: DmContext): boolean => ctx.live() && !isTesting(ctx);
-export const canPlay = (ctx: DmContext, part: Part): boolean =>
-  canPress(ctx) && ctx.view()?.sound.outputs[part].state === 'ready';
+/** For all but YouTube. A video can always be pressed, and the answer says what is missing. */
+export const canPlay = (ctx: DmContext): boolean =>
+  canPress(ctx) && ctx.view()?.sound.outputs.sounds.state === 'ready';
 
 /** Everything that plays without ending by itself. */
 export const rowsOf = ({ music, ambience, video }: DmSound): PlayingRow[] =>
@@ -68,8 +68,27 @@ export function createToast(host: HTMLElement): Note {
   };
 }
 
+/** Why the table is not heard. */
+export const tableProblem = (state: OutputState, what: 'Sound' | 'YouTube', unheard: string): string =>
+  (state === 'away' ? `The table computer is not connected. ${unheard}`
+    : `${what} is blocked at the table. Press Start session there.`);
+export const NO_YOUTUBE = 'YouTube cannot be heard.';
+
+/** Why a video, or what it is part of, did not start. */
+export function videoError(ctx: DmContext, error: Parameters<typeof errorText>[0]): string {
+  const table = ctx.view()?.sound.outputs.table;
+  return errorText(error, table && table !== 'ready' ? { 'no-output': tableProblem(table, 'YouTube', NO_YOUTUBE) } : {});
+}
+
+/** Call inside a tap that may start a video on this laptop: only then may its browser play it. */
+export async function allowVideo({ output }: SoundParts): Promise<void> {
+  if (isWide()) await output.unlock();
+}
+
 /** Sends the tap. A tap without an answer is given up after the time in which the server would drop it. */
-export async function playSound({ ctx, toast }: SoundParts, soundId: string): Promise<void> {
+export async function playSound(parts: SoundParts, soundId: string, video: { onTable: boolean } | null = null): Promise<void> {
+  const { ctx, toast } = parts;
+  if (video?.onTable === false) await allowVideo(parts);
   let gaveUp = false;
   const timer = window.setTimeout(() => {
     gaveUp = true;
@@ -78,7 +97,7 @@ export async function playSound({ ctx, toast }: SoundParts, soundId: string): Pr
   const result = await ctx.send({ name: 'sound.play', soundId, at: ctx.serverNow() });
   window.clearTimeout(timer);
   if (!result.ok) {
-    const text = errorText(result.error);
+    const text = video ? videoError(ctx, result.error) : errorText(result.error);
     if (!gaveUp || text !== NOT_SENT) toast.say(text);
   } else if (gaveUp) {
     toast.clear();
@@ -173,15 +192,51 @@ export function volumeControl(
 const WHERE: Record<OutputInfo['where'], string> = {
   table: 'Table computer', here: 'This device', other: 'Another DM device',
 };
-export function outputWords({ outputs: { sounds, youtube } }: DmSound): string {
-  return sounds.where === youtube.where ? `Plays on: ${WHERE[sounds.where]}`
-    : `Sounds: ${WHERE[sounds.where]}. YouTube: ${WHERE[youtube.where]}.`;
-}
+export const outputWords = ({ outputs: { sounds } }: DmSound): string => `Plays on: ${WHERE[sounds.where]}`;
 
 /** Call inside the tap: only then may this device's browser start to play. */
-export async function chooseOutput({ ctx, output, toast }: SoundParts, part: Part, to: 'table' | 'here'): Promise<boolean> {
+export async function chooseOutput({ ctx, output, toast }: SoundParts, to: 'table' | 'here'): Promise<void> {
   if (to === 'here') await output.unlock();
-  const result = await ctx.send({ name: 'sound.output', part, to });
+  const result = await ctx.send({ name: 'sound.output', to });
   if (!result.ok) toast.say(errorText(result.error));
-  return result.ok;
+}
+
+/** Makes this device the laptop. `pressed` follows when it is. */
+export function laptopButton(parts: SoundParts, pressed: () => void): HTMLButtonElement {
+  return pressButton('Play YouTube on this device', { icon: 'screen' }, oneAtATime(async () => {
+    await allowVideo(parts);
+    const result = await parts.ctx.send({ name: 'sound.laptop' });
+    if (result.ok) pressed();
+    else parts.toast.say(errorText(result.error));
+  }));
+}
+
+export interface TableBox { element: HTMLElement; isOn(): boolean; set(on: boolean, off?: boolean): void }
+
+/** The checkbox that shows a video on the table. With `change` it is applied at once. */
+export function tableBox(change?: (on: boolean) => Promise<void>): TableBox {
+  const hint = h('p', { class: 'pn-hint', id: uid() }, 'Players can then see the video and its title.');
+  const input = h('input', { type: 'checkbox', 'aria-describedby': hint.id });
+  let known = false;
+  let sending = false;
+  input.addEventListener('change', async () => {
+    if (!change || sending) return;
+    sending = true;
+    let sent: boolean;
+    do { // the last choice wins if the connection is slow
+      sent = input.checked;
+      await change(sent);
+    } while (sent !== input.checked);
+    sending = false;
+    input.checked = known;
+  });
+  return {
+    element: h('div', { class: 'snd-table-box' }, h('label', { class: 'pn-check' }, input, h('span', {}, 'Show on the table')), hint),
+    isOn: () => input.checked,
+    set(on, off = false) {
+      known = on;
+      if (!sending) input.checked = on;
+      setOff(input, off);
+    },
+  };
 }

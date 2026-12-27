@@ -183,18 +183,21 @@ const row = (tab: Locator, name: string): Locator => tab.locator('.snd-row').fil
 const tapRow = (tab: Locator, name: string): Promise<void> => row(tab, name).locator('.snd-press').click();
 const show = (tab: Locator, group: GroupName): Promise<void> => pick(tab, 'Group', group);
 
-async function playsOn(tab: Locator, part: 'Sounds' | 'YouTube', where: 'Table computer' | 'This device'): Promise<void> {
+async function playsOn(tab: Locator, where: 'Table computer' | 'This device'): Promise<void> {
   await tab.locator('.snd-plays-on').click();
-  await pick(tab, part, where);
+  await pick(tab, 'Sounds', where);
   await press(tab, 'Sound');
 }
 
-async function addVideo(tab: Locator, name: string, link = VIDEO, group: 'Music' | 'Ambience' = 'Music'): Promise<void> {
+async function addVideo(
+  tab: Locator, name: string, link = VIDEO, { onTable = true, group = 'Music' }: { onTable?: boolean; group?: 'Music' | 'Ambience' } = {},
+): Promise<void> {
   await press(tab, 'Add sound');
   const form = tab.locator('form').filter({ has: tab.page().getByLabel('YouTube link') });
   await form.getByLabel('YouTube link').fill(link);
   await form.getByLabel('Name').fill(name);
   await pick(form, 'Group', group);
+  await form.getByLabel('Show on the table').setChecked(onTable);
   await press(form, 'Add');
 }
 
@@ -348,11 +351,11 @@ describe('sound at the table', { concurrency: 4 }, () => {
     await tapRow(tab, 'Low');
     await hear(table.page, LOW);
 
-    await playsOn(tab, 'Sounds', 'This device');
+    await playsOn(tab, 'This device');
     await hear(page, LOW);
     await hush(table.page, LOW);
-    await seen(tab, 'Sounds: This device. YouTube: Table computer.');
-    await seen(phone.tab, 'Sounds: Another DM device. YouTube: Table computer.');
+    await seen(tab, 'Plays on: This device');
+    await seen(phone.tab, 'Plays on: Another DM device');
 
     await page.reload();
     await seen(page, 'Sound is off on this device until you tap.');
@@ -363,15 +366,15 @@ describe('sound at the table', { concurrency: 4 }, () => {
     assert.ok(await isSilent(table.page, LOW));
 
     await tabTo(page, 'Sound');
-    await playsOn(tab, 'Sounds', 'Table computer');
+    await playsOn(tab, 'Table computer');
     await hear(table.page, LOW);
     await hush(page, LOW);
     await seen(tab, 'Plays on: Table computer');
 
     // The phone takes over, the laptop is told, and the phone goes away.
-    await playsOn(phone.tab, 'Sounds', 'This device');
+    await playsOn(phone.tab, 'This device');
     await hear(phone.page, LOW);
-    await playsOn(tab, 'Sounds', 'This device');
+    await playsOn(tab, 'This device');
     await hear(page, LOW);
     await hush(phone.page, LOW);
     await seen(phone.tab, 'Sound now plays on another device.');
@@ -651,9 +654,8 @@ describe('sound at the table', { concurrency: 4 }, () => {
     const laptop = await openDm(browser, server.url, LAPTOP);
     await cause(frame, 'onError', 150);
     for (const at of [tab, laptop.tab]) await seen(at, 'YouTube does not allow this video in other apps. Choose another video.');
-    await seen(tab, 'Or play YouTube from your laptop: open Sound there, then Plays on.');
-    assert.equal(await button(tab, 'Play YouTube on this device').count(), 0);
-    await press(laptop.tab, 'Play YouTube on this device');
+    await seen(tab, 'Or untick Show on the table to play it on your laptop.');
+    await playingArea(laptop.tab).getByLabel('Show on the table').click();
     const own = await playerFrame(laptop.page);
     await until(async () => (await fakePlayer(own)).volume === 50, 'the volume on the laptop');
     const box = await laptop.page.locator('#youtube iframe').boundingBox();
@@ -661,6 +663,112 @@ describe('sound at the table', { concurrency: 4 }, () => {
     assert.equal(await table.locator('#youtube iframe').count(), 0, 'gone from the table');
     await press(tab, 'Stop all');
     await laptop.page.locator('#youtube iframe').waitFor({ state: 'detached' });
+  });
+
+  test('a video plays on the laptop when the phone presses play, the table shows nothing, and the box moves it', async (t) => {
+    const server = await startServer(t);
+    const browser = await startBrowser(t);
+    const strict = await startBrowser(t, NEEDS_TAP);
+    const views: string[] = [];
+    const [table, phone] = await Promise.all([
+      openTable(browser, server.url, 'plays', async (page) => {
+        page.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => {
+          if (String(payload).includes('"t":"view"')) views.push(String(payload));
+        }));
+      }),
+      openDm(browser, server.url),
+    ]);
+    const { tab } = phone;
+    const frames = (page: Page): Promise<number> => page.locator('#youtube iframe').count();
+    await addVideo(tab, 'Storm', VIDEO, { onTable: false });
+    await tapRow(tab, 'Storm');
+    await seen(tab, 'Open this app on your laptop to play YouTube, or tick Show on the table.');
+    assert.equal(await tab.locator('.snd-warning').isVisible(), false);
+
+    const laptop = await openDm(strict, server.url, LAPTOP);
+    const untouched = async (): Promise<void> => {
+      await laptop.page.reload();
+      await laptop.page.locator('#viewport[data-picture="ready"]').waitFor();
+    };
+    await untouched();
+    await sleep(700); // it has said that it has room, and a second tap counts again
+    assert.equal(await laptop.page.locator('#notice-sound').isVisible(), false, 'nobody asks for a tap yet');
+    const before = views.length;
+    await tapRow(tab, 'Storm');
+    await seen(tab, 'YouTube needs a tap on your laptop. Open the app there and press Turn on sound.');
+    await seen(laptop.page, 'YouTube is off on this device until you tap.');
+    await press(laptop.page, 'Turn on sound');
+    await laptop.page.locator('#notice-sound').waitFor({ state: 'hidden' });
+    await sleep(700);
+    await tapRow(tab, 'Storm');
+    await until(async () => (await fakePlayer(await playerFrame(laptop.page))).volume === 50, 'the video on the laptop');
+    await press(playingArea(tab), 'Music volume up');
+    await until(async () => (await fakePlayer(await playerFrame(laptop.page))).volume === 60, 'a louder video');
+    await sleep(500);
+    assert.deepEqual([await frames(table.page), views.length], [0, before], 'the table is told nothing at all');
+
+    const player = await playerFrame(laptop.page);
+    await cause(player, 'onStateChange', 2, 42);
+    await seen(tab, 'Paused at the player.');
+    await cause(player, 'onStateChange', 1, 42);
+    await tab.getByText('Paused at the player.').waitFor({ state: 'hidden' });
+    await playingArea(tab).getByLabel('Show on the table').click();
+    const shown = await playerFrame(table.page);
+    await laptop.page.locator('#youtube iframe').waitFor({ state: 'detached' });
+    const start = (await fakePlayer(shown)).calls.find(([name]) => name === 'new')?.[2];
+    assert.ok(typeof start === 'number' && start >= 41 && start <= 47, `it goes on near the same place, at ${start}`);
+    await seen(tab, 'Video: bottom right');
+    await seen(row(tab, 'Storm'), 'YouTube · shown on the table');
+
+    // Back, by the laptop itself, which has been loaded anew and needs no other tap than this one.
+    await laptop.page.reload();
+    await tabTo(laptop.page, 'Sound');
+    await playingArea(laptop.tab).getByLabel('Show on the table').click();
+    await playerFrame(laptop.page);
+    await table.page.locator('#youtube iframe').waitFor({ state: 'detached' });
+    await press(playingArea(laptop.tab), 'Stop Storm');
+    await laptop.page.locator('#youtube iframe').waitFor({ state: 'detached' });
+    await sleep(700);
+    await laptop.page.reload();
+    await tabTo(laptop.page, 'Sound');
+    await tapRow(laptop.tab, 'Storm');
+    await playerFrame(laptop.page);
+    await until(async () => (await tab.getByText('Starting YouTube…').filter({ visible: true }).count()) === 0, 'the video');
+    assert.deepEqual([...table.problems, ...laptop.problems, ...phone.problems], []);
+  });
+
+  test('a laptop page that was only clicked on the map, or had a key pressed, plays what the phone starts', async (t) => {
+    const server = await startServer(t);
+    const [browser, strict] = [await startBrowser(t), await startBrowser(t, NEEDS_TAP)];
+    const [laptop, { tab }] = await Promise.all([openDm(strict, server.url, LAPTOP), openDm(browser, server.url)]);
+    const { page } = laptop;
+    await addVideo(tab, 'Storm', VIDEO, { onTable: false });
+    const presses = [
+      () => page.locator('#viewport').click({ position: { x: 300, y: 300 } }),
+      () => page.keyboard.press('Tab'),
+    ];
+    for (const act of presses) {
+      await page.reload();
+      await page.locator('#viewport[data-picture="ready"]').waitFor();
+      for (const key of ['Escape', 'Shift']) await page.keyboard.press(key);
+      await sleep(700);
+      assert.equal(await page.evaluate(() => 'ear' in window), false, 'those keys are no press');
+      await act();
+      await page.waitForFunction(() => 'ear' in window);
+      await sleep(700);
+      await tapRow(tab, 'Storm');
+      await until(async () => (await fakePlayer(await playerFrame(page))).volume === 50, 'the video on the laptop');
+      assert.equal(await page.locator('#notice-sound').isVisible(), false);
+      await press(playingArea(tab), 'Stop Storm');
+      await page.locator('#youtube iframe').waitFor({ state: 'detached' });
+    }
+    // The browser may take it back later. The next press allows it again.
+    const state = (): Promise<string> => page.evaluate(() => (window as unknown as Ears).ear.context.state);
+    await page.evaluate(() => (window as unknown as { ear: { context: AudioContext } }).ear.context.suspend());
+    assert.equal(await state(), 'suspended');
+    await page.locator('#viewport').click({ position: { x: 300, y: 300 } });
+    await until(async () => (await state()) === 'running', 'sound again');
+    assert.deepEqual(laptop.problems, []);
   });
 
   test('without internet at the table the DM reads why, and other sounds still work', async (t) => {

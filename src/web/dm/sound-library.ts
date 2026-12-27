@@ -156,7 +156,7 @@ export function createLibrary(
       if (at - (pressedAt.get(id) ?? -Infinity) < SECOND_TAP_MS) return;
       pressedAt.set(id, at);
       if (playId === null) {
-        await playSound(parts, id);
+        await playSound(parts, id, sound.videoId === null ? null : sound);
         return;
       }
       const result = await ctx.send({ name: 'sound.stop', playId });
@@ -179,14 +179,17 @@ export function createLibrary(
         playing.hidden = !row;
         setText(name, next.name);
         setText(detail, next.missing ? errorText('file-missing') : [
-          next.durationMs === null ? '' : clock(next.durationMs), next.tags.join(', '), isVideo ? 'YouTube' : '',
+          next.durationMs === null ? '' : clock(next.durationMs), next.tags.join(', '),
+          isVideo ? 'YouTube' : '', next.onTable ? 'shown on the table' : '',
         ].filter(Boolean).join(' · '));
         detail.toggleAttribute('data-warn', next.missing);
         const length = next.durationMs === null ? '' : lengthInWords(next.durationMs);
         press.setAttribute('aria-label', row ? `Stop ${next.name}`
-          : [`Play ${next.name}`, next.group, length, isVideo ? 'YouTube' : '', next.missing ? 'file missing' : '']
-            .filter(Boolean).join(', '));
-        setOff(press, row ? !canPress(ctx) : next.missing || !canPlay(ctx, isVideo ? 'youtube' : 'sounds'));
+          : [
+            `Play ${next.name}`, next.group, length, isVideo ? 'YouTube' : '', next.onTable ? 'shown on the table' : '',
+            next.missing ? 'file missing' : '',
+          ].filter(Boolean).join(', '));
+        setOff(press, row || isVideo ? !canPress(ctx) : next.missing || !canPlay(ctx));
         edit.setAttribute('aria-label', `Edit ${next.name}`);
       },
     };

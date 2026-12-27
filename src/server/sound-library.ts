@@ -12,7 +12,8 @@ import { STARTER_SOUNDS } from './starter-sounds.ts';
 export type SoundSource =
   | { kind: 'file'; fileId: string; format: SoundFormat; durationMs: number }
   | { kind: 'starter'; starterId: string; format: SoundFormat; durationMs: number }
-  | { kind: 'youtube'; videoId: string };
+  /** `onTable`: it plays at the table, not on the laptop. */
+  | { kind: 'youtube'; videoId: string; onTable: boolean };
 export interface NewSound { name: string; group: SoundGroup; tags: string[]; source: SoundSource }
 export interface SoundRow extends NewSound {
   id: string; volume: number; loop: boolean;
@@ -25,7 +26,7 @@ const GROUPS: readonly SoundGroup[] = ['music', 'ambience', 'effect'];
 const CORNERS: readonly ScreenCorner[] = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
 const VOLUME_COLUMNS: Record<SoundGroup, string> = { music: 'music', ambience: 'ambience', effect: 'effects' };
 const COLUMNS = ['id', 'created_at', 'name', 'kind', 'tags', 'source', 'ref', 'format', 'duration_ms',
-  'volume', 'loop', 'quick'];
+  'volume', 'loop', 'quick', 'on_table'];
 const SETTINGS = ['music', 'ambience', 'effects', 'corner', 'starters_added'];
 
 // ---- Reading
@@ -47,7 +48,8 @@ function toTags(value: string): string[] {
 function toSource(row: Row): SoundSource {
   const kind = oneOf(['file', 'starter', 'youtube'] as const, row.source, 'source');
   const ref = text(row, 'ref');
-  if (kind === 'youtube') return { kind, videoId: ref };
+  const onTable = flag(row, 'on_table');
+  if (kind === 'youtube') return { kind, videoId: ref, onTable };
   const file = { format: oneOf(SOUND_FORMATS, row.format, 'format'), durationMs: int(row, 'duration_ms') };
   return kind === 'file' ? { kind, fileId: ref, ...file } : { kind, starterId: ref, ...file };
 }
@@ -107,9 +109,10 @@ export function addSound(sql: DatabaseSync, { name, group, tags, source }: NewSo
   const ref = source.kind === 'file' ? source.fileId
     : source.kind === 'starter' ? source.starterId : source.videoId;
   const file = source.kind === 'youtube' ? null : source;
-  sql.prepare(`INSERT INTO sound (id, created_at, name, kind, tags, source, ref, format, duration_ms)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, new Date().toISOString(), name, group,
-    JSON.stringify(tags), source.kind, ref, file?.format ?? null, file?.durationMs ?? null);
+  sql.prepare(`INSERT INTO sound (id, created_at, name, kind, tags, source, ref, format, duration_ms, on_table)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, new Date().toISOString(), name, group,
+    JSON.stringify(tags), source.kind, ref, file?.format ?? null, file?.durationMs ?? null,
+    Number(source.kind === 'youtube' && source.onTable));
   return id;
 }
 
@@ -156,6 +159,11 @@ export function setQuick(sql: DatabaseSync, id: string, on: boolean): void {
   const free = Array.from({ length: SOUND_LIMITS.quick }, (_, place) => place).find((place) => !taken.has(place));
   if (on && free === undefined) throw new Refused('quick-full');
   sql.prepare('UPDATE sound SET quick = ? WHERE id = ?').run(on ? free ?? null : null, id);
+}
+
+export function setOnTable(sql: DatabaseSync, id: string, on: boolean): void {
+  if (need(sql, id).source.kind !== 'youtube') throw new Refused('not-allowed');
+  sql.prepare('UPDATE sound SET on_table = ? WHERE id = ?').run(Number(on), id);
 }
 
 /** The file stays, because a backup may name it. */

@@ -13,7 +13,7 @@ import { createJoin, readSession } from './join.ts';
 import { createMoveTool } from './map.ts';
 import { createMapsPanel } from './maps-panel.ts';
 import { createMeasure } from './measure.ts';
-import { STORAGE_FAILED } from './panel-ui.ts';
+import { isWide, onWidth, STORAGE_FAILED, WIDE } from './panel-ui.ts';
 import { createSetup } from './setup.ts';
 import { createSoundPanel } from './sound-panel.ts';
 import { createStage } from './stage.ts';
@@ -95,6 +95,7 @@ const output = createOutput({
   videoHost: el('youtube'),
   send: (status) => void connection?.request({ name: 'sound.status', status }),
   onChange: () => render(),
+  room: WIDE,
 });
 const soundPanel = createSoundPanel(el('sound'), ctx, output);
 createMapsPanel(el('maps'), el('grid-steps'), ctx);
@@ -114,7 +115,6 @@ const fit = createFit(send, () => {
 const join = createJoin(start);
 
 /** On a laptop the map is always there, and the panel keeps its last tab. */
-const isWide = window.matchMedia('(min-width: 900px)');
 let shownTab: Tab = 'map';
 let panelTab: Exclude<Tab, 'map'> = 'tokens';
 function showTab(tab: Tab): void {
@@ -124,7 +124,7 @@ function showTab(tab: Tab): void {
   el('app').dataset['tab'] = tab;
   for (const name of TABS) {
     const b = button(`tab-${name}`);
-    if (name === (isWide.matches ? panelTab : shownTab)) b.setAttribute('aria-current', 'page');
+    if (name === (isWide() ? panelTab : shownTab)) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
     if (name !== 'map') el(name).hidden = name !== panelTab;
   }
@@ -132,7 +132,7 @@ function showTab(tab: Tab): void {
   if (hasSound && !hadSound) soundPanel.shown();
   if (!hasSound && hadSound) soundPanel.left();
 }
-isWide.addEventListener('change', () => showTab(shownTab));
+onWidth(() => showTab(shownTab));
 
 /** A message on every tab that goes by itself. */
 function notify(text: string): void {
@@ -163,7 +163,7 @@ button('show-at-table').addEventListener('click', async () => {
   notify(answer.text);
   if (!answer.ok) return;
   // The pressed button is gone with its banner. On a phone the map may be behind another tab.
-  if (isWide.matches || shownTab === 'map') el('map-focus').focus({ preventScroll: true });
+  if (isWide() || shownTab === 'map') el('map-focus').focus({ preventScroll: true });
   else button(`tab-${shownTab}`).focus();
 });
 
@@ -171,7 +171,9 @@ button('show-at-table').addEventListener('click', async () => {
 function renderSoundOff(now: DmView): void {
   const { out, outputs } = now.sound;
   const isOff = out !== null && !output.ready();
+  const hadFocus = el('notice-sound').contains(document.activeElement);
   el('notice-sound').hidden = !isOff;
+  if (!isOff && hadFocus) button(`tab-${isWide() ? panelTab : shownTab}`).focus();
   if (!isOff) return;
   const what = outputs.sounds.where === 'here' ? 'Sound' : 'YouTube';
   setText(el('sound-off-text'), `${what} is off on this device until you tap.`);
@@ -181,8 +183,15 @@ button('sound-on').addEventListener('click', async () => {
   if (view) renderSoundOff(view);
   if (!allowed) return;
   announce('Sound is on.');
-  button(`tab-${isWide.matches ? panelTab : shownTab}`).focus();
+  button(`tab-${isWide() ? panelTab : shownTab}`).focus();
 });
+/** Any press on a laptop allows sound there, so that the phone can start a video on it. */
+const NO_PRESS = new Set(['Escape', 'Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
+function allowSound(e: Event): void {
+  if (!isWide() || output.ready() || (e instanceof KeyboardEvent && NO_PRESS.has(e.key))) return;
+  void output.unlock();
+}
+for (const type of ['click', 'keydown']) document.addEventListener(type, allowSound, { capture: true });
 
 function render(): void {
   const live = link === 'live';
@@ -246,6 +255,7 @@ function onStatus(status: ConnStatus): void {
     link = 'offline';
     // The same device is connected from another tab, which plays instead.
     output.update(null, 0);
+    output.lost(0);
   }
   render();
 }
@@ -313,6 +323,7 @@ function signedOut(state: 'none' | 'expired'): void {
   connection = null;
   old?.close();
   output.update(null, 0);
+  output.lost(0);
   soundPanel.left();
   view = null;
   wantedMap = null;

@@ -59,7 +59,13 @@ INSERT INTO sound_settings (id) VALUES (1);
 `);
 }
 
-export const MIGRATIONS: readonly Migration[] = [version1, version2];
+/** Until then all videos played on one device. Now each says whether it plays at the table. */
+function version3(sql: DatabaseSync): void {
+  sql.exec(`ALTER TABLE sound ADD COLUMN on_table INTEGER NOT NULL DEFAULT 0
+    CHECK (on_table = 0 OR (on_table = 1 AND source = 'youtube'))`);
+}
+
+export const MIGRATIONS: readonly Migration[] = [version1, version2, version3];
 
 export function versionOf(sql: DatabaseSync): number {
   const value = sql.prepare('PRAGMA user_version').get()?.user_version;

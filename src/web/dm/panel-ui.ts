@@ -30,6 +30,8 @@ const ERRORS: Errors = {
   'file-missing': 'File missing. Delete this and upload it again.',
   'video-no-embed': 'YouTube does not allow this video in other apps. Choose another video.',
   'video-gone': 'This video is private or was removed.',
+  'no-laptop': 'Open this app on your laptop to play YouTube, or tick Show on the table.',
+  'laptop-blocked': 'YouTube needs a tap on your laptop. Open the app there and press Turn on sound.',
 };
 
 export function errorText(error: ErrorCode | 'lost', special: Errors = {}): string {
@@ -319,7 +321,7 @@ export function tokenArt(): Art {
   };
 }
 
-const wide = window.matchMedia('(min-width: 900px)');
-/** The panel and the map are side by side. */
-export const isWide = (): boolean => wide.matches;
-export const onWidth = (run: () => void): void => wide.addEventListener('change', run);
+/** The panel and the map are side by side, and there is room for the YouTube player. */
+export const WIDE = window.matchMedia('(min-width: 900px)');
+export const isWide = (): boolean => WIDE.matches;
+export const onWidth = (run: () => void): void => WIDE.addEventListener('change', run);

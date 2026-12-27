@@ -1,7 +1,7 @@
 /**
  * The leak test (docs/design/phase-2.md and phase-3.md, section 13). One script of commands runs on two real servers
  * whose campaigns differ only in what is hidden: pixels, tokens, names, other maps, titles in sound
- * files, and everything the DM does in private. Everything a table client receives is recorded, and the two records must be equal
+ * files, videos on the laptop, and everything the DM does in private. Everything a table client receives is recorded, and the two records must be equal
  * byte for byte, in play, table fit and load test modes.
  */
 import assert from 'node:assert/strict';
@@ -13,7 +13,9 @@ import type { TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createApp } from '../../src/server/app.ts';
 import { serverNow } from '../../src/server/sockets.ts';
-import type { Command, CommandName, DmToken, Grid, SoundGroup, SoundOut, TableView } from '../../src/shared/protocol.ts';
+import type {
+  Command, CommandName, DmToken, Grid, SoundGroup, SoundOut, SoundStatus, TableView,
+} from '../../src/shared/protocol.ts';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import { STARTER_TOKENS } from '../../src/shared/starters.ts';
 import { joinAsClient } from '../e2e/dm-client.ts';
@@ -88,6 +90,10 @@ interface Table {
 
 const itemsOf = (sound: SoundOut): { playId: string; url: string }[] =>
   [...(sound.music ? [sound.music] : []), ...sound.ambience, ...sound.effects];
+/** The video in both campaigns that players may see. */
+const SHOWN_VIDEO = 'M7lc1UVf-VE';
+/** Only in the busy campaign, on the laptop. */
+const PRIVATE_VIDEO = 'qqBusyqq_-9';
 
 async function openTable(port: number, clientId: string): Promise<Table> {
   const record: string[] = [];
@@ -136,6 +142,12 @@ async function openTable(port: number, clientId: string): Promise<Table> {
           assert.ok(Number.isSafeInteger(timed[key]));
           timed[key] = '<now>';
         }
+      }
+      if (sound.video) {
+        playIds.add(sound.video.playId);
+        name(sound.video.playId);
+        assert.ok(Number.isSafeInteger(sound.video.atMs));
+        Object.assign(sound.video, { atMs: '<now>' });
       }
       assert.deepEqual(sound.warm, []);
     }
@@ -270,33 +282,45 @@ async function addSound(
 
 const play = (soundId: string): Command => ({ name: 'sound.play', soundId, at: serverNow() });
 
-/** Changes to the library, and sound that only a DM device hears. */
-async function soundInPrivate(url: string, dm: DmClient, { word, seed, busy: isBusy }: Secrets, round: number): Promise<void> {
-  if (!isBusy) return;
+const addVideo = (dm: DmClient, videoId: string, text: string, onTable: boolean): Promise<string> =>
+  dm.must({ name: 'sound.youtube', url: `https://youtu.be/${videoId}`, text, group: 'ambience', tags: [], onTable });
+
+/** Changes to the library, and sound that only a DM device hears, a video among it. The quiet campaign has none. */
+async function soundInPrivate(url: string, dm: DmClient, hidden: Secrets, round: number): Promise<void> {
+  if (!hidden.busy) return;
+  const { word, seed } = hidden;
+  const says = (video: SoundStatus['video']): Promise<string> =>
+    dm.must({ name: 'sound.status', status: { ready: true, hasRoom: true, items: [], video } });
+  await says(null);
+  const clip = await addVideo(dm, PRIVATE_VIDEO, `${word} clip`, false);
+  await dm.must(play(clip));
+  const { playId = '' } = dm.view().sound.video ?? {};
+  await says({ playId, state: 'playing', why: null, atMs: seed, ended: false });
   const bang = await addSound(url, dm, word, `bang ${round}`, 'effect', seed % 256);
   const song = await addSound(url, dm, word, `song ${round}`, 'music', (seed + round) % 256);
   await dm.must({ name: 'sound.quick', soundId: bang, on: true });
   await dm.must({ name: 'sound.edit', soundId: song, text: `${word} tune ${round}`, group: 'ambience', tags: [word] });
   await dm.must({ name: 'sound.own', soundId: song, volume: 40 });
   await dm.must({ name: 'sound.corner', corner: 'top-left' });
-  await dm.must({ name: 'sound.youtube', url: 'https://youtu.be/M7lc1UVf-VE', text: `${word} clip`, group: 'ambience', tags: [word] });
-  const { sounds } = await (await fetch(`${url}/api/sounds`, { headers: { cookie: dm.cookie } })).json();
-  const clip = sounds.findLast((x: { videoId: string | null }) => x.videoId !== null).id;
-  await dm.must({ name: 'sound.output', part: 'youtube', to: 'here' });
-  await dm.must(play(clip));
+  await dm.must({ name: 'sound.edit', soundId: clip, text: `${word} film`, group: 'ambience', tags: [word] });
+  await dm.must({ name: 'sound.own', soundId: clip, volume: 30 });
+  await dm.must({ name: 'sound.volume', group: 'ambience', volume: 90 });
+  await says({ playId, state: 'paused', why: null, atMs: 9000, ended: false });
+  await dm.must({ name: 'sound.again' });
+  await dm.must({ name: 'sound.laptop' });
   if (dm.view().sound.music === null) {
-    await dm.must({ name: 'sound.output', part: 'sounds', to: 'here' });
+    await dm.must({ name: 'sound.output', to: 'here' });
     for (const id of [song, bang]) await dm.must(play(id));
-    await dm.must({ name: 'sound.volume', group: 'ambience', volume: 90 });
+    await dm.must({ name: 'sound.volume', group: 'ambience', volume: 70 });
     await dm.must({ name: 'sound.stopAll' });
     await dm.must({ name: 'sound.back' });
     await dm.must({ name: 'sound.stopAll' });
-    await dm.must({ name: 'sound.volume', group: 'ambience', volume: 40 });
-    await dm.must({ name: 'sound.output', part: 'sounds', to: 'table' });
+    await dm.must({ name: 'sound.output', to: 'table' });
   } else {
     await dm.must({ name: 'sound.stop', playId: dm.view().sound.video?.playId ?? '' });
   }
-  await dm.must({ name: 'sound.output', part: 'youtube', to: 'table' });
+  // Ticked while it does not play, which the table must not notice either.
+  for (const on of [true, false]) await dm.must({ name: 'sound.onTable', soundId: clip, on });
   if (round % 2 === 0) await dm.must({ name: 'sound.delete', soundId: bang });
 }
 
@@ -333,7 +357,7 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await dm.must({ name: 'map.open', mapId: cave });
 
   const table = await openTable(app.port, 'projector');
-  await table.send({ name: 'sound.status', status: { ready: true, items: [], video: null } });
+  await table.send({ name: 'sound.status', status: { ready: true, hasRoom: true, items: [], video: null } });
   await table.settle('the sample map');
   for (const path of ['/table', '/web/table.js', '/web/table.css', '/api/session', ...STARTER_TOKENS.map((a) => `/art/${a.id}.svg`)]) {
     await table.get(path);
@@ -356,11 +380,20 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await table.settle('an effect, and louder');
   await table.send({
     name: 'sound.status',
-    status: { ready: true, items: [{ playId: table.view().sound.music?.playId ?? '', state: 'playing', why: null }], video: null },
+    status: { ready: true, hasRoom: true, items: [{ playId: table.view().sound.music?.playId ?? '', state: 'playing', why: null }], video: null },
   });
   await dm.must({ name: 'sound.stopAll' });
   await soundInPrivate(url, dm, hidden, 3);
   await table.settle('silence');
+  // What players may see is the same in both.
+  await dm.must({ name: 'sound.corner', corner: 'bottom-right' });
+  await dm.must({ name: 'sound.volume', group: 'ambience', volume: 40 });
+  const shown = await addVideo(dm, SHOWN_VIDEO, `${word} film for all`, true);
+  await dm.must(play(shown));
+  await table.settle('a video that players may see');
+  await dm.must({ name: 'sound.onTable', soundId: shown, on: false });
+  await table.settle('it moved to the laptop');
+  await dm.must({ name: 'sound.stopAll' });
   await guest.settle('after all sound');
   // Only the step and the answer to its own status.
   assert.deepEqual(guest.record.slice(guestHeard).map((entry) => entry.slice(0, 20)), ['step after all sound', 'message {"t":"result'],
@@ -517,13 +550,14 @@ test('a table client receives the same bytes whatever is hidden, in play, fit an
   assert.ok(count('message {"t":"view"') >= 18, `${count('message {"t":"view"')} views`);
   assert.ok(count('GET /tiles/') >= 30, `${count('GET /tiles/')} tiles`);
   assert.equal(count('GET /sound/'), 2, 'the sounds that played at the table');
+  assert.ok(count('step it moved') === 1 && a.record.some((entry) => entry.includes(SHOWN_VIDEO)), 'the video at the table');
   for (const mode of ['"kind":"play"', '"kind":"fit"', '"kind":"test"']) assert.ok(a.record.some((entry) => entry.includes(mode)), mode);
 
   assert.equal(firstDifference(a.record, b.record), '');
   for (const { raw } of records) {
     for (const text of raw) {
       assert.ok(!text.includes('Boss'), `the hidden boss in ${text.slice(0, 200)}`);
-      for (const word of ['Zyxomma', 'Quagswag', 'lair', 'Sample map', 'Ruined']) {
+      for (const word of ['Zyxomma', 'Quagswag', PRIVATE_VIDEO, 'lair', 'Sample map', 'Ruined']) {
         assert.ok(!text.toLowerCase().includes(word.toLowerCase()), `${word} in ${text.slice(0, 200)}`);
       }
     }

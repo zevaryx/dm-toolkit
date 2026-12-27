@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import type { Locator, Page } from 'playwright';
 import type { Point } from '../../src/shared/protocol.ts';
 import { openDm, openPage, pictureReady, startBrowser, startDmClient, startServer, until } from './real-helpers.ts';
+import { routeYouTube } from './sound-rig.ts';
 
 const dir = process.env['SHOTS'];
 const LAPTOP = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 };
@@ -192,8 +193,11 @@ test('sound screenshots', { skip: dir ? false : 'set SHOTS to a directory' }, as
   };
   const { page: tv } = await openPage(browser, `${server.url}/table`, TABLE);
   await pictureReady(tv);
+  // YouTube itself stays out of the pictures: a stand-in answers for it.
+  await routeYouTube(tv, 'plays');
   const { page: laptop, problems } = await openDm(browser, server.url, LAPTOP);
   const { page: phone, problems: phoneProblems } = await openDm(browser, server.url, PHONE);
+  await routeYouTube(laptop, 'plays');
   const group = (page: Page, name: string): Promise<void> =>
     page.locator('#sound').getByRole('radio', { name, exact: true }).filter({ visible: true }).first().click();
   const scrollTo = (page: Page, what: Locator): Promise<void> =>
@@ -228,6 +232,40 @@ test('sound screenshots', { skip: dir ? false : 'set SHOTS to a directory' }, as
   await sound.evaluate((el) => el.scrollTo(0, 0));
   await press(sound, 'Stop all');
   await shot(phone, '08-phone-stopped');
+
+  await group(phone, 'Music');
+  await press(sound, 'Add sound');
+  await sound.getByLabel('YouTube link').fill('https://youtu.be/M7lc1UVf-VE');
+  const form = sound.locator('form').filter({ has: phone.getByLabel('YouTube link') });
+  await form.getByLabel('Name').fill('Storm at sea');
+  await scrollTo(phone, sound.getByRole('heading', { name: 'YouTube link' }));
+  await shot(phone, '10-phone-add-youtube');
+  await press(form, 'Add');
+  const note = sound.locator(':scope > .pn-note');
+  await note.waitFor();
+  await note.waitFor({ state: 'hidden' }); // it would cover the pictures
+  await press(sound, 'Edit Storm at sea');
+  await shot(phone, '11-phone-edit-video');
+  await press(sound, 'Sound');
+  await group(laptop, 'Music');
+  await press(laptop.locator('#sound'), /^Play Storm at sea/);
+  await sound.locator('.snd-playing').getByLabel('Show on the table').waitFor();
+  await laptop.locator('#youtube iframe').waitFor();
+  await until(async () => sound.getByText('Starting YouTube…').isHidden(), 'the video');
+  await sound.evaluate((el) => el.scrollTo(0, 0));
+  await laptop.locator('#sound').evaluate((el) => el.scrollTo(0, 0));
+  await shot(phone, '12-phone-playing-video');
+  await shot(laptop, '13-laptop-video');
+  await sound.locator('.snd-plays-on').click();
+  await shot(phone, '14-phone-plays-on-youtube');
+  await press(sound, 'Sound');
+  await sound.locator('.snd-playing').getByLabel('Show on the table').click();
+  await tv.locator('#youtube iframe').waitFor();
+  await sound.getByText('Video: bottom right').waitFor();
+  await shot(tv, '15-table-video');
+  await sound.evaluate((el) => el.scrollTo(0, 0));
+  await shot(phone, '16-phone-playing-on-table');
+  await press(sound, 'Stop all');
   await tv.close();
   await phone.getByText('The table computer is not connected. Nothing can be heard.').waitFor();
   await shot(phone, '09-phone-warning');

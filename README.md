@@ -100,7 +100,7 @@ The table view moves in whole squares. If you move it away and back at the same 
 
 ## Play sound
 
-Open the **Sound** tab. Sound plays on the table computer unless you change it. The DM page can be just the remote control.
+Open the **Sound** tab. Sound plays on the table computer unless you change it, so the DM page can be just the remote control. YouTube videos are different: they [play on your laptop](#youtube).
 
 - **Quick effects.** Tap a button to play that effect. Each tap plays it again, on top of the last. There are up to 9 buttons. To change them, press **Edit** next to an effect and switch **Quick effect** on or off.
 - **Library.** Choose **Music**, **Ambience** or **Effects**, then tap a sound. One piece of music plays at a time, and a new one fades in over the old one. Up to 6 ambience sounds can loop together. Up to 12 effects can sound at once.
@@ -127,17 +127,27 @@ Press **Edit** next to a sound to rename it, move it to another group, or delete
 1. Press **Add sound**. Under **YouTube link**, paste the link, type a name, choose **Music** or **Ambience**, and press **Add**.
 2. Tap it in the library to play it.
 
-YouTube needs internet and may show ads. One video plays at a time. The video has to stay visible, so at the table it appears small in a corner, and players can see it and its title. To move it to another corner, press **Move video** in its row under **Playing**. **Table fit** and the load test stop it.
+Videos play on your laptop, so players see neither the video nor its title. The sound comes from the laptop too, so connect the laptop to your speakers.
+
+- You can start a video from your phone. The laptop must have the DM page open, in a wide window.
+- The laptop's browser needs one tap or click before it can play sound. If you see `YouTube needs a tap on your laptop.`, press **Turn on sound** on the laptop, then tap the video again.
+
+**To play a video at the table instead,** tick **Show on the table**. Players can then see the video and its title. You find the checkbox when you add the link, under **Edit**, and in the video's row under **Playing**, where it moves the video at once. The video appears small in a corner. To move it to another corner, press **Move video**. **Table fit** stops a video at the table.
+
+YouTube needs internet and may show ads. One video plays at a time. YouTube does not allow its player to be hidden, which is why videos play on your laptop instead of hidden at the table. The load test stops all sound, videos too.
 
 ### Choose where sound plays
 
-On the **Sound** tab, press **Plays on**. **Sounds** and **YouTube** each have the choice **Table computer** or **This device**.
+On the **Sound** tab, press **Plays on**.
+
+**Sounds** (everything except YouTube) has the choice **Table computer** or **This device**.
 
 - Choose **This device** on the device itself. It cannot be chosen from another one.
 - Sound on a phone stops when the phone locks. The table computer keeps playing.
-- **This device** for YouTube needs a wider window, such as on a laptop.
-- If YouTube goes black or stutters at the table, open the DM page on your laptop and set **YouTube** to **This device**. The other sounds can stay on the table computer.
-- If a chosen DM device shows `Sound is off on this device until you tap.`, press **Turn on sound**.
+
+**YouTube** shows which laptop plays your videos, such as `Now: this device.` To use a different one, open **Plays on** there and press **Play YouTube on this device**. The button needs a wide window. Pressing play on a video in a wide window also moves YouTube to that device.
+
+If a DM device shows `Sound is off on this device until you tap.` or `YouTube is off on this device until you tap.`, press **Turn on sound**.
 
 ### Starter sounds
 
@@ -333,7 +343,7 @@ If the laptop's address changes, make the certificate again.
 - Hidden areas and hidden tokens are never sent to the table page. A token standing even partly in a hidden area is not sent either. Players can still see the shape of the hidden areas and the map's size in squares, and hiding something does not make them forget it.
 - Players see the labels and conditions of the tokens they can see. Numbered labels, such as `Goblin 5`, can give away how many there are.
 - The table page is never sent sound names, tags, file names or your library. It does get the sounds that play there, and can fetch a sound it has played again until the app restarts, the sound is deleted or a backup is restored.
-- A YouTube video at the table shows its title to everyone who can see the table.
+- The table page is sent nothing about a video that plays on your laptop. A video with **Show on the table** ticked shows the video and its title to everyone who can see the table.
 - Sound plays on one table page only. If someone else opens the table page before your table computer does, the sound goes to their screen. The DM page then warns `Two table displays are open. Close one.` once both are open.
 - Map names, sound names and monsters' private names are shown only on the DM page. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read them and other DM traffic, including hidden things.
 
@@ -436,12 +446,16 @@ The Pi is waiting for the app. Check that the app is running and that the addres
 - Press **Plays on** and check which device is chosen.
 - Turn up the projector's or speakers' volume.
 - Check that the table computer sends sound to the projector or speakers.
+- For YouTube on your laptop, check the laptop's volume and its connection to the speakers.
 
 **YouTube does not play**
 
+- `Open this app on your laptop to play YouTube, or tick Show on the table.` Open the DM page on your laptop, and make the window wide.
+- `YouTube needs a tap on your laptop.` Press **Turn on sound** on the laptop, then tap the video again.
 - Check the internet on the device that plays it.
 - `The video player could not load.` Allow port 3001 (3444 with HTTPS) in the laptop's firewall.
-- If the video is black or stutters at the table, [play it from the laptop](#choose-where-sound-plays).
+- `YouTube is blocked at the table.` Press **Start session** on the table computer.
+- If the video is black or stutters at the table, untick **Show on the table** to play it on your laptop.
 
 **The iPhone shows a security warning**
 

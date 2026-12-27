@@ -155,7 +155,7 @@ test('mouse: wheel, drag, buttons and keys pan and zoom this screen only', async
   const still = await picture(page);
   await page.getByRole('group', { name: 'Pan map' }).getByRole('button', { name: 'Right', exact: true }).click();
   assert.ok((await picture(page)).x < still.x);
-  assert.deepEqual(net.commands, []);
+  assert.deepEqual(net.commands.filter((c) => c.name !== 'sound.status'), []); // which every page sends once
   assert.deepEqual(problems, []);
 });
 
@@ -176,7 +176,7 @@ test('phone: one finger pans, two fingers pan and zoom in any tool, and the page
   await drag(page, { x: 200, y: 350 }, { x: 150, y: 330 });
   assert.ok(Math.abs((await picture(page)).x - panned.x + 50) < 2);
   assert.equal(await page.evaluate(() => window.visualViewport?.scale), 1);
-  assert.deepEqual(net.commands, []);
+  assert.deepEqual(net.commands.filter((c) => c.name !== 'sound.status'), []); // which every page sends once
   assert.deepEqual(problems, []);
 });
 

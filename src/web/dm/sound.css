@@ -58,6 +58,8 @@
 #sound .snd-playing .pn-hint { margin: 0; padding: 0 8px 6px 0; }
 #sound .snd-playing > .pn-actions { padding-bottom: 4px; }
 #sound .snd-place { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+/* Under the words of the label. */
+#sound .snd-table-box .pn-hint { margin: 0 0 0 30px; }
 #sound .snd-idle { visibility: hidden; }
 #sound .snd-stopped {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 54px; margin-bottom: 6px; padding: 4px 4px 4px 12px;

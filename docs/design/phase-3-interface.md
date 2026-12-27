@@ -9,6 +9,7 @@ Extends [phase-1-interface.md](phase-1-interface.md) and [phase-2-interface.md](
 - Each sound is in one group: **Music**, **Ambience** or **Effects**. Tags are optional words for finding it.
 - One piece of music, up to 6 ambience loops and up to 12 effects at once. A 13th effect ends the oldest.
 - One YouTube video at a time, as music or ambience, because every playing video must be visible.
+- Videos play on the DM's laptop, unless a video is ticked to show on the table.
 - Volumes, the playing state and where sound plays are shared by all DM devices. The chosen library group, tag and search are not.
 - Fades are fixed: music crossfades over 3 s, **Stop** and **Stop all** take 1 s, volume steps glide over 0.2 s.
 - Nothing plays after the app restarts, until the DM presses something.
@@ -63,6 +64,7 @@ One column at every size, in this order. The first row stays in place while the 
 
 ### Edit a sound
 - **Name** (up to 40 characters), **Group**, **Tags** (`Separate with commas, for example: tavern, calm.`). These change on **Save**. YouTube items offer only Music and Ambience.
+- **Show on the table** (YouTube only), applied at once.
 - **Volume of this sound:** **-**, `100%`, **+**, from 10% to 100%, applied at once. Hint: `Turn this down if it is louder than your other sounds.`
 - **Loop** (music only, on): when off, the music plays once and then stops. Ambience always loops, effects never do.
 - **Quick effect** (effects only). When full: `There are 9 quick effects. Turn one off first.`
@@ -86,8 +88,8 @@ One column at every size, in this order. The first row stays in place while the 
 - No disk space: the phase 2 storage warning.
 
 **YouTube link**
-- **YouTube link**, **Name**, **Group** (Music or Ambience), **Tags**, **Add**.
-- Hint: `Needs internet. YouTube may show ads. If it plays at the table, players can see the video and its title.`
+- **YouTube link**, **Name**, **Group** (Music or Ambience), **Tags**, **Show on the table**, **Add**.
+- Hint: `Needs internet. YouTube may show ads. Videos play on your laptop.`
 - Adding checks the video first: `Checking the video…`
 - `That is not a YouTube video link.` / `YouTube does not allow this video in other apps. Choose another video.` / `This video is private or was removed.`
 - Check not possible: it is saved, with `Added, but not checked: the app could not reach YouTube.`
@@ -95,26 +97,33 @@ One column at every size, in this order. The first row stays in place while the 
 **Starter sounds:** only if some were deleted: **Put back starter sounds**. `5 starter sounds put back.`
 
 ## Plays on
-Two choices, applied at once. This separates YouTube from the other sounds without any mixing settings.
-
-- **Sounds:** **Table computer** (default) / **This device**
-- **YouTube:** **Table computer** (default) / **This device**
-
+**Sounds**, applied at once: **Table computer** (default) / **This device**
 - A device can be chosen only by a tap on that same device, because its browser needs that tap before it may play.
 - If another device is chosen, neither is marked and the text says `Now: another DM device.` Choosing here takes over. The other device shows `Sound now plays on another device.`
-- On a phone, under **Sounds**: `Sound on this phone stops when it locks. The table computer keeps playing.`
-- Under **YouTube**: `If the video goes black or stutters at the table, open this page on your laptop and choose This device.`
-- **YouTube on this device** is off in a window under 900 px: `Needs a wider screen, such as a laptop.` The video must stay in sight, and on a phone it would hide the map.
-- On an iPad, under **YouTube**: `Use the iPad's own buttons for YouTube volume.` There YouTube starts and stops without a fade.
-- What is playing moves over and fades in. A YouTube video starts again near the same place.
-- The row on the Sound tab shows both when they differ: `Sounds: Table computer. YouTube: This device.`
+- On a phone: `Sound on this phone stops when it locks. The table computer keeps playing.`
+- The row on the Sound tab names only this choice: `Plays on: Table computer`.
+
+**YouTube:** `Videos play on your laptop. Tick Show on the table for a video to play it there instead.`
+- Then which laptop that is now: `Now: this device.` / `Now: another DM device.` / `Now: no laptop is open.`
+- **Play YouTube on this device**, on a page at least 900 px wide that is not the laptop. The video must stay in sight, and on a phone it would hide the map.
+- On an iPad: `Use the iPad's own buttons for YouTube volume.` There YouTube starts and stops without a fade.
+
+What is playing moves over and fades in. A YouTube video starts again near the same place.
+
+### Show on the table
+Videos play on the DM's laptop, so players see neither the video nor its title. YouTube does not allow its player to be covered or hidden, so this is the way to use a video as background music.
+- A checkbox for each video, off at first: **Show on the table**. Hint: `Players can then see the video and its title.`
+- It is in **Add sound**, in **Edit** (applied at once) and in the row of the playing video, where it moves the video at once.
+- The library row of a ticked video says `YouTube · shown on the table`.
+- The laptop is the wide page where play was pressed. From a phone, it is the laptop that played last, or else the one opened last, first of all one whose browser allows sound.
+- Unticked with no laptop open, the video leaves the table and waits.
 
 ## YouTube while playing
 - The new video starts quietly and rises. The old music fades only once the video is really playing, so a failed video never leaves silence.
 - Starting a second video stops the first: `"Storm at sea" stopped. Only one YouTube video can play at a time.`
 - A looping video starts again with a short gap, and may show another ad.
 - **On the laptop:** a 320 x 200 px player, fixed at the bottom right under the panel, on every tab and during the grid steps and table fit. The panel gets shorter, so nothing is covered. It appears only while a video is loaded. Floating messages and dialogs keep clear of it. If the window is made narrow or zoomed in, it becomes a strip under the header and the page scrolls.
-- **At the table:** the row for the video adds `Video: bottom right` and **Move video**, which moves it to the next corner without stopping it. Corners are named as on the DM's map. The place is remembered.
+- **At the table**, for a ticked video: the row for the video adds `Video: bottom right` and **Move video**, which moves it to the next corner without stopping it. Corners are named as on the DM's map. The place is remembered.
 - On the DM's map, inside the `Table` frame, a thin black and white outline marked `Video` shows which squares it covers.
 
 **States, shown in the video's row on every DM device**
@@ -125,24 +134,27 @@ Two choices, applied at once. This separates YouTube from the other sounds witho
 - No internet: `Cannot reach YouTube. Check the internet on the device that plays it. Your other sounds still work.`
 - Not allowed, private or removed: the words from **Add sound**.
 - Ads: `YouTube may show an ad. Skip it on the video itself.` shown for the first video of a session.
-- Every failure at the table also offers **Play YouTube on this device** on a wide screen. On a phone it says `Or play YouTube from your laptop: open Sound there, then Plays on.`
-- The app cannot tell when a video is black but still running. The hint in **Plays on** covers that.
+- A failure at the table adds `Or untick Show on the table to play it on your laptop.`
+- A laptop video that failed, waits or is blocked offers **Play YouTube on this device** on another wide page.
+- The app cannot tell when a video is black but still running.
 
 ## When sound cannot be heard
-One warning at the top of the Sound tab, naming the cause. Play buttons are off while the needed device is missing or blocked. **Stop**, **Stop all** and volume still work.
+One warning at the top of the Sound tab, naming the cause. Play buttons of sounds are off while their device is missing or blocked. Those of videos can always be pressed, and the answer says what is missing. **Stop**, **Stop all** and volume still work.
 - `The table computer is not connected. Nothing can be heard.` **Plays on**
 - `Sound is blocked at the table. Press Start session there.`
 - `Two table displays are open. Close one.` Only the first one plays.
 - `The DM device that plays sound is not connected.` **Play on the table computer**. The app never switches by itself, since a sudden start at the table could surprise everyone.
 - On the chosen device after a reload, on every tab: `Sound is off on this device until you tap.` **Turn on sound**
 - On other devices: `The DM device that plays sound needs a tap. Open the app there and press Turn on sound.`
-- If only YouTube is affected, the warning says `YouTube` instead of `sound` and other sounds stay on.
+- A ticked video that plays while only the table is missing or blocked: `The table computer is not connected. YouTube cannot be heard.` / `YouTube is blocked at the table. Press Start session there.`
+- That no laptop is open gives no warning, only an answer to pressing play: `Open this app on your laptop to play YouTube, or tick Show on the table.`
+- The laptop's browser blocks sound: `YouTube needs a tap on your laptop. Open the app there and press Turn on sound.` The laptop then shows `YouTube is off on this device until you tap.` on every tab. Any click, tap or key press on a wide DM page allows sound there without a word, so this happens only on a page nobody has touched since it loaded.
 - Format not supported there: `This device cannot play "Rain". Save it as MP3 and upload it again.`
 
 **Lost and regained**
 - Phone locks or leaves: the table computer and other devices play on. When the phone wakes, it shows what is playing now.
 - This DM device is offline: the phase 1 notice, all sound controls off, nothing queued.
-- The output device loses the app: it plays on through short Wi-Fi drops. After 60 s it fades out, because nobody could stop it. Playing rows say `Waiting for the table computer` or `Waiting for the DM device`. On return, music and ambience fade in unless they were stopped meanwhile.
+- The output device loses the app: it plays on through short Wi-Fi drops. After 60 s it fades out, because nobody could stop it. Playing rows say `Waiting for the table computer`, `Waiting for the DM device` or, for a video, `Waiting for your laptop`. On return, music and ambience fade in unless they were stopped meanwhile.
 
 ## Table display
 - Normally nothing new is shown: no names, icons or volume. Sound errors go only to the DM.
@@ -171,11 +183,12 @@ One warning at the top of the Sound tab, naming the cause. Play buttons are off 
 - Each sound: id, private name, group, tags, length, own volume, loop, quick effect place, file or YouTube, whether the file is missing.
 - Playing now: music, ambience list, effects still sounding, state of each (starting, playing, paused, waiting, failed and why), and whether **Bring back** is possible.
 - Group volumes, video corner, video size and place for the outline on the map.
-- For sounds and for YouTube: which output (table, this device, another device), and whether it is connected, blocked or ready.
+- For sounds: which output (table, this device, another device), and whether it is connected, blocked or ready. The same state of the table, and which device is the laptop.
+- For each video: whether it shows on the table.
 
 **To the device that plays**
 - For each item: a play id, an opaque address, group, volume, loop and start position. For YouTube, the video id and corner.
-- **The table never gets** names, tags, file names, the library, or items not playing. Addresses, download headers and errors must not carry names. Remove titles stored inside uploaded files if practical. A YouTube title is the one exception, because YouTube shows it.
+- **The table never gets** names, tags, file names, the library, or items not playing. Addresses, download headers and errors must not carry names. Remove titles stored inside uploaded files if practical. Of a video on the laptop it gets nothing, not even that one plays. The title of a video shown on the table is the one exception, because YouTube shows it.
 - A signed-in DM device gets the same for playing. Its address for **Listen on this device** needs a sign-in.
 
 **Behaviour**

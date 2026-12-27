@@ -82,7 +82,7 @@ The test plays a large map, sound and a YouTube video for 2 minutes.
 
 **Then, only if it failed:** untick **Include YouTube video** and run the test again. Write down the average and lowest numbers for this run too.
 
-- **Only the run without YouTube passes:** play YouTube from the laptop instead (**Sound**, then **Plays on**). No new hardware is needed.
+- **Only the run without YouTube passes:** leave **Show on the table** unticked for your videos, so that they play on your laptop. Connect the laptop to your speakers. No new computer is needed.
 - **Both fail:** check the Pi's cooling and Wi-Fi, and run again. If they still fail, report both results.
 - **`Not finished`:** the test did not measure anything. Fix the reason shown (for example, no internet) and run it again.
 
@@ -150,20 +150,21 @@ The test plays a large map, sound and a YouTube video for 2 minutes.
 
 **If it fails, write down:** which effect, roughly how long the delay was, and whether it was the first play.
 
-## 16. YouTube at the table, then from the laptop
+## 16. YouTube from the laptop, then at the table
 
 **Do:**
 
-1. Play some ambience, then your YouTube video. Watch and listen at the table for five minutes.
-2. On the laptop, open **Sound**, press **Plays on**, and under **YouTube** choose **This device**. Listen for one minute.
+1. Open the DM page on the laptop, in a wide window, and connect the laptop to your speakers. **Show on the table** must be unticked for your video (check under **Edit**).
+2. On a phone, play some ambience, then your YouTube video. If the phone says `YouTube needs a tap on your laptop.`, press **Turn on sound** on the laptop, then tap the video again. Listen for one minute.
+3. In the video's row under **Playing**, tick **Show on the table**. Watch and listen at the table for five minutes.
 
-**Expect:** At the table, the video plays smoothly and can be heard. After the change, the video plays on the laptop, from about the same place, and the ambience still comes from the table.
+**Expect:** At first the video plays on the laptop, the table shows no video, and the ambience comes from the table. After the tick, the video plays at the table from about the same place, smoothly and with sound.
 
-**If it fails, write down:** whether the video was black, stuttered or silent, after how long, any message, and whether ads appeared. Note part 1 and part 2 separately.
+**If it fails, write down:** whether the video was black, stuttered or silent, after how long, any message, and whether ads appeared. Note the laptop and the table separately.
 
 ## 17. The small video's corner
 
-**Do:** Set **YouTube** back to **Table computer**. With the video playing, press **Move video** four times and look at the table each time. Leave it in the corner you like best.
+**Do:** With the video still playing at the table, press **Move video** four times and look at the table each time. Leave it in the corner you like best.
 
 **Expect:** The video moves to the next corner without starting again. It is all on the table, and the DM's map shows where it is with an outline marked `Video`.
 
@@ -171,11 +172,11 @@ The test plays a large map, sound and a YouTube video for 2 minutes.
 
 ## 18. Sound through the projector or speakers
 
-**Do:** Play music, ambience and effects at the volume you would play with. Sit where each player sits.
+**Do:** Press **Stop all**, then untick **Show on the table** for your video (under **Edit**). Play music, ambience and effects at the volume you would play with. Then play the video, which comes from the laptop. Sit where each player sits.
 
 **Expect:** Everyone can hear it and still talk over it. There is no crackle, and the sound comes from the projector or speakers you chose.
 
-**If it fails, write down:** the projector or speakers, how they are connected, and what was wrong.
+**If it fails, write down:** the projector or speakers, how they and the laptop are connected, and what was wrong.
 
 ## 19. Wi-Fi drop with sound
 
@@ -225,8 +226,8 @@ iPhone and browser:
 13. Music, ambience, effect at once: pass / fail -
 14. Phone locks, sound goes on:      pass / fail - Android    iPhone
 15. Effect feels instant:            pass / fail -
-16. YouTube at the table, 5 minutes: pass / fail -
-    YouTube from the laptop:         pass / fail -
+16. YouTube from the laptop:         pass / fail -
+    YouTube at the table, 5 minutes: pass / fail -
 17. Small video's corner:            pass / fail - corner you chose
 18. Projector or speaker sound:      pass / fail -
 19. Wi-Fi drop with sound:           pass / fail -

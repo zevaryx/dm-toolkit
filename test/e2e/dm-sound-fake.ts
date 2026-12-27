@@ -12,7 +12,7 @@ export const MINUTE = 60 * SECOND;
 
 export function sound(id: string, name: string, more: Partial<SoundInfo> = {}): SoundInfo {
   return {
-    id, name, group: 'music', tags: [], durationMs: 2 * MINUTE, videoId: null, volume: 100, loop: true, quick: null,
+    id, name, group: 'music', tags: [], durationMs: 2 * MINUTE, videoId: null, onTable: false, volume: 100, loop: true, quick: null,
     missing: false, ...more,
   };
 }
@@ -64,7 +64,7 @@ export async function fakeSound(page: Page, sounds: SoundInfo[] = []): Promise<S
     sound: {
       library: 'v1', quick: [], volumes: { music: 50, ambience: 40, effect: 60 }, music: null, ambience: [], video: null,
       effects: [], stopped: false, canBringBack: false, startersMissing: 0,
-      outputs: { sounds: { where: 'table', state: 'ready' }, youtube: { where: 'table', state: 'ready' } }, out: null,
+      outputs: { sounds: { where: 'table', state: 'ready' }, table: 'ready', laptop: { where: 'other', ready: true } }, out: null,
     },
     patch: null, commands: [], uploads: [], answers: [], listAnswer: null, fetched: 0,
     push() {
@@ -110,7 +110,7 @@ export async function fakeSound(page: Page, sounds: SoundInfo[] = []): Promise<S
     if ([now.music, now.video, ...now.ambience].some((r) => r?.soundId === id && r.state === 'failed')) stopSound(id);
     const playing = row(wanted, `play-${(nextId += 1)}`);
     if (wanted.videoId !== null && wanted.group !== 'effect') {
-      now.video = { ...playing, state: 'starting', group: wanted.group, corner: 'bottom-right', area: null };
+      now.video = { ...playing, state: 'starting', group: wanted.group, onTable: wanted.onTable, corner: 'bottom-right', area: null };
     } else if (wanted.group === 'music') now.music = playing;
     else if (wanted.group === 'effect') now.effects = [...now.effects.filter((e) => e !== id), id];
     else if (now.ambience.length >= 6) return { ok: false, error: 'ambience-full' };
@@ -145,9 +145,16 @@ export async function fakeSound(page: Page, sounds: SoundInfo[] = []): Promise<S
         now.volumes[cmd.group] = cmd.volume;
         return { ok: true };
       case 'sound.output':
-        now.outputs[cmd.part] = { where: cmd.to, state: 'ready' };
-        now.out = now.outputs.sounds.where === 'here' || now.outputs.youtube.where === 'here' ? silent() : null;
+        now.outputs.sounds = { where: cmd.to, state: 'ready' };
+        now.out = cmd.to === 'here' ? silent() : null;
         return { ok: true };
+      case 'sound.laptop':
+        now.outputs.laptop = { where: 'here', ready: true };
+        now.out = silent();
+        return { ok: true };
+      case 'sound.onTable':
+        if (now.video?.soundId === cmd.soundId) Object.assign(now.video, { onTable: cmd.on, state: 'starting', why: null });
+        return edit(cmd.soundId, { onTable: cmd.on });
       case 'sound.again':
         if (now.video) Object.assign(now.video, { state: 'starting', why: null });
         return { ok: true };
@@ -172,7 +179,7 @@ export async function fakeSound(page: Page, sounds: SoundInfo[] = []): Promise<S
         return { ok: true };
       case 'sound.youtube': {
         const id = `video-${(nextId += 1)}`;
-        fake.sounds = [...fake.sounds, sound(id, cmd.text, { group: cmd.group, tags: cmd.tags, durationMs: null, videoId: 'M7lc1UVf-VE' })];
+        fake.sounds = [...fake.sounds, sound(id, cmd.text, { group: cmd.group, tags: cmd.tags, durationMs: null, videoId: 'M7lc1UVf-VE', onTable: cmd.onTable })];
         now.library = `v${(nextId += 1)}`;
         return { ok: true, id };
       }
