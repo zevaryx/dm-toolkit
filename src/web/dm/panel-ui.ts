@@ -1,5 +1,5 @@
 /** Building blocks shared by the panels. */
-import type { ErrorCode, TokenKind, TokenSize } from '../../shared/protocol.ts';
+import type { Condition, ErrorCode, TokenKind, TokenSize } from '../../shared/protocol.ts';
 import { announce, ignoreHeldEnter, setText } from './dom.ts';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -288,6 +288,7 @@ export function keyedList<T extends { id: string }>(
   return {
     row: (id) => rows.get(id),
     update(items) {
+      const active = document.activeElement;
       const wanted = new Set(items.map((item) => item.id));
       for (const [id, row] of rows) {
         if (wanted.has(id)) continue;
@@ -305,6 +306,10 @@ export function keyedList<T extends { id: string }>(
         if (row.element === at) at = at.nextElementSibling;
         else list.insertBefore(row.element, at);
       }
+      // A row that was moved in the page has lost the focus.
+      if (active instanceof HTMLElement && active !== document.activeElement && list.contains(active)) {
+        active.focus({ preventScroll: true });
+      }
     },
   };
 }
@@ -318,6 +323,19 @@ export function screenTitle(text: string, backTo: string, back: () => void): {
 }
 
 export const sizeName = (size: TokenSize): string => `${size.charAt(0).toUpperCase()}${size.slice(1)}`;
+
+export const conditionName = (c: Condition): string => `${c.charAt(0).toUpperCase()}${c.slice(1)}`;
+
+/** `Kira`, `Kira and Tom`, `Kira, Tom and Ash`. */
+export const nameList = (names: readonly string[]): string =>
+  (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** Null unless it is a whole number within the limits. */
+export function wholeNumber(text: string, min: number, max: number): number | null {
+  const typed = text.trim().replace('\u2212', '-');
+  const n = /^[+-]?\d{1,6}$/.test(typed) ? Number(typed) : NaN;
+  return n >= min && n <= max ? n + 0 : null;
+}
 
 export interface Art { element: HTMLElement; set(art: string, kind: TokenKind, faded: boolean): void }
 
@@ -340,3 +358,26 @@ export function tokenArt(): Art {
 export const WIDE = window.matchMedia('(min-width: 900px)');
 export const isWide = (): boolean => WIDE.matches;
 export const onWidth = (run: () => void): void => WIDE.addEventListener('change', run);
+
+const SECOND_PRESS_MS = 300;
+const SAME_PLACE_PX = 24;
+let pressed = { until: 0, x: 0, y: 0 };
+function dropSecondPress(e: Event): void {
+  if (!(e instanceof MouseEvent) || performance.now() > pressed.until) return;
+  if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > SAME_PLACE_PX) return;
+  // The rest of this press belongs to it.
+  if (e.type === 'pointerdown') pressed.until = performance.now() + SECOND_PRESS_MS;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}
+for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click']) {
+  window.addEventListener(type, dropSecondPress, { capture: true });
+}
+
+/**
+ * For a press that puts another screen under the finger. The second press of a double tap must not
+ * work whatever is there now, such as a digit, a row or a square of the map.
+ */
+export function ignoreSecondPress(e: MouseEvent): void {
+  if (e.detail > 0) pressed = { until: performance.now() + SECOND_PRESS_MS, x: e.clientX, y: e.clientY };
+}

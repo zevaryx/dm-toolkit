@@ -1,1 +1,204 @@
-/* The Initiative tab, the turn strip, the turn mark on the map, and Hit points. Shared parts (.pn-*) are in panels.css. */
+/* The Initiative tab, the turn strip, the turn mark on the map, and Hit points. Shared parts (.pn-*) are in panels.css.
+   That file is joined after this one, so :root:root is what lets a rule here win. */
+:is(#fight, .several, .hp, #turn-strip, #message) button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+:root:root :is(#fight, .several, .hp) :is([aria-disabled="true"], .pn-primary[aria-disabled="true"]) { opacity: .5; cursor: default; }
+:root:root :is(#fight, .several, .hp) .pn-button:active:not([aria-disabled="true"]) { background: var(--hover); }
+:root:root :is(#fight, .several, .hp) .pn-primary:active:not([aria-disabled="true"]) { background: #a6c6fa; }
+.fight-note-icon { display: flex; flex: none; color: var(--select); }
+
+/* ---- The message with the result, over the header, so that nothing moves when it comes or goes. On a phone it
+   may reach over the tools (4 lines), but never over Next turn below them. */
+#message {
+  position: fixed; z-index: 20; top: 4px; left: 50%; width: max-content; max-width: min(680px, calc(100% - 16px)); transform: translateX(-50%);
+  display: flex; align-items: center; justify-content: flex-end; gap: 4px 12px; padding: 4px 6px 4px 14px;
+  background: var(--raised); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--r2);
+  box-shadow: 0 4px 16px rgb(0 0 0 / .5);
+}
+#message p {
+  cursor: pointer;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; flex: 1 1 auto; min-width: 0;
+  margin: 4px 0; font-size: .9375rem; line-height: 1.3; overflow-wrap: anywhere;
+}
+/* Two buttons stand under the words where there is no room beside them. */
+#message:has(button + button) { flex-wrap: wrap; }
+.message-actions { display: flex; flex: none; max-width: 100%; gap: 8px; }
+.message-actions button { display: inline-flex; align-items: center; gap: 8px; padding-inline: 12px; background: var(--surface); }
+.message-actions .pn-icon { width: 20px; height: 20px; }
+
+/* ---- The turn strip */
+#turn-strip { display: flex; align-items: center; gap: var(--s3); min-width: 0; margin-left: auto; padding: var(--s2) var(--s3); }
+#turn-strip p { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; font-weight: 600; line-height: 1.2; }
+#turn-strip .strip-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+#turn-strip .strip-round { color: var(--muted); font-weight: 500; }
+#turn-strip .strip-eye { flex: none; color: var(--warn); }
+#turn-strip .strip-eye .pn-icon { display: block; width: 20px; height: 20px; }
+#turn-strip button { flex: none; }
+#turn-strip button[aria-disabled="true"] { opacity: .45; cursor: default; }
+
+/* ---- The turn mark on the map, in the shape that players see */
+.turn-mark { position: absolute; z-index: 10; transform: translate(-50%, -50%); pointer-events: none; }
+.turn-mark.glide { transition: left .1s, top .1s; }
+.turn-mark svg { position: absolute; width: var(--arrow); height: var(--arrow); overflow: visible; }
+.turn-mark path { fill: #fff; stroke: #000; stroke-width: 2.5; stroke-linejoin: round; paint-order: stroke; }
+.turn-mark [data-corner="top-left"] { right: 100%; bottom: 100%; }
+.turn-mark [data-corner="top-right"] { left: 100%; bottom: 100%; transform: rotate(90deg); }
+.turn-mark [data-corner="bottom-right"] { left: 100%; top: 100%; transform: rotate(180deg); }
+.turn-mark [data-corner="bottom-left"] { right: 100%; top: 100%; transform: rotate(270deg); }
+@media (prefers-reduced-motion: reduce) { .turn-mark.glide { transition: none; } }
+
+/* ---- Screens. What stays in place is sticky: More above, the main buttons below. */
+:root:root #fight > div:not([hidden]) { display: flex; flex-direction: column; min-height: 100%; }
+:root:root #fight .pn-note + div { min-height: 0; }
+:root:root #fight .fight-none { gap: 8px; }
+:root:root #fight .fight-none .pn-title { margin-bottom: 4px; }
+:root:root #fight .fight-none .pn-empty { margin: 0 0 4px; }
+:root:root #fight { scroll-padding: 70px 0 96px; }
+:root:root :is(#fight, .several) .fight-foot {
+  position: sticky; z-index: 2; bottom: -16px; display: flex; flex-wrap: wrap; gap: 0 8px; margin: auto -16px -16px; padding: 12px 16px;
+  background: var(--surface); border-top: 1px solid var(--line);
+}
+:root:root :is(#fight, .several) .fight-foot > .pn-primary { flex: 1 1 0; min-height: 56px; }
+:root:root :is(#fight, .several) .fight-foot .pn-error { flex: 1 0 100%; margin: 0 0 8px; }
+:root:root #fight .fight-previous { width: 56px; min-height: 56px; padding: 0; }
+:root:root #fight .fight-previous .pn-icon { width: 24px; height: 24px; margin: 0; }
+:root:root #fight .fight-top {
+  position: sticky; z-index: 2; top: -16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px;
+  margin: -16px -16px 0; padding: 10px 16px; background: var(--surface);
+}
+:root:root #fight .fight-top > .pn-quiet { flex-direction: row-reverse; margin-right: -10px; }
+:root:root #fight .fight-top > .pn-quiet .pn-icon { margin: 0 -2px 0 0; }
+:root:root #fight .fight-top > .pn-quiet[aria-expanded="true"] .pn-icon { transform: rotate(180deg); }
+:root:root #fight .fight-menu { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; padding: 4px 0 6px; }
+:root:root #fight .fight-menu .pn-button { justify-content: flex-start; padding-inline: 10px; font-size: .9375rem; text-align: left; }
+:root:root #fight .fight-elsewhere { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+:root:root #fight .fight-elsewhere p { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+
+/* ---- The order */
+:root:root #fight .fight-order { padding-bottom: 16px; }
+:root:root #fight ol { margin: 0; padding: 0; list-style: none; }
+:root:root #fight .fight-ties { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; padding: 10px 12px; font-size: .875rem; line-height: 1.4; background: var(--raised); border-radius: var(--r2); }
+:root:root #fight .fight-score { flex: none; min-width: 1.6em; text-align: center; font-size: 1.125rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+:root:root #fight .fight-list .pn-row { gap: 10px; }
+:root:root #fight div.pn-row { background: none; }
+:root:root #fight .pn-row[data-now] { background: var(--tint); border-color: var(--text); box-shadow: 0 0 0 2px var(--text); }
+:root:root #fight .pn-row[data-now]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+:root:root #fight .fight-now {
+  display: inline-flex; flex: none; align-items: center; gap: 3px; padding: 0 7px 0 4px; font-size: .8125rem; font-weight: 700; line-height: 1.5;
+  color: #000; background: var(--text); border-radius: 10px;
+}
+:root:root #fight .fight-now .pn-icon { width: 15px; height: 15px; }
+:root:root #fight .fight-note {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line;
+  font-size: .875rem; line-height: 1.35; overflow-wrap: anywhere;
+}
+:root:root #fight .fight-note:empty { display: none; }
+:root:root #fight .fight-table { margin: 8px 2px 4px; color: var(--warn); }
+:root:root #fight .fight-out .pn-row { flex-wrap: wrap; }
+:root:root #fight .fight-out .pn-row-text { flex: 1 1 5.5em; }
+:root:root #fight .fight-out .pn-row .pn-button { margin-left: auto; flex: none; padding-inline: 10px; font-size: .875rem; }
+:root:root #fight .fight-number { width: 64px; min-height: 48px; padding: 8px 4px; text-align: center; font-size: 1.125rem; font-weight: 600; background: var(--bg); }
+:root:root #fight .fight-number[aria-invalid] { border: 2px solid var(--error); }
+
+/* Changing it */
+:root:root #fight .fight-change {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2);
+}
+:root:root #fight .fight-who { display: flex; flex: 1 1 84px; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
+:root:root #fight .fight-moves { display: flex; flex: none; gap: 4px; margin-left: auto; }
+:root:root #fight .fight-moves .pn-button { padding-inline: 8px; font-size: .875rem; }
+:root:root #fight .fight-moves .pn-button:has(.pn-icon) { width: 44px; padding: 0; gap: 0; }
+:root:root #fight .fight-moves .pn-icon { margin: 0; }
+:root:root #fight .fight-change .fight-number { width: 56px; }
+:root:root #fight .fight-change > .pn-error { flex: 1 0 100%; margin: 0; }
+
+/* ---- New fight */
+:root:root #fight .fight-new section { margin-top: 20px; }
+:root:root #fight .fight-new .pn-title { margin-bottom: 0; }
+:root:root #fight .fight-new section > h3 { margin-bottom: 2px; }
+:root:root #fight .fight-new section > h3 + .pn-hint { margin: 0 0 8px; }
+:root:root #fight .fight-pick {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; padding: 6px 8px 6px 0;
+  background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2);
+}
+:root:root #fight .fight-tick { display: grid; place-items: center; min-height: 48px; cursor: pointer; }
+:root:root #fight .fight-label { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px; padding-right: 8px; cursor: pointer; }
+:root:root #fight .fight-pick .pn-art { width: 40px; height: 40px; }
+:root:root #fight .fight-pick > .pn-error { grid-column: 2 / -1; }
+:root:root #fight .fight-modifier { grid-column: 2 / -1; display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 6px; color: var(--muted); font-size: .875rem; }
+:root:root #fight .fight-modifier > :first-child { margin-right: 8px; }
+:root:root #fight .fight-modifier .pn-button { width: 48px; padding: 0; font-size: 1.25rem; color: var(--text); }
+:root:root #fight .fight-modifier-value { min-width: 2.6em; text-align: center; font-size: 1rem; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+:root:root #fight .fight-extra { margin-bottom: 20px; }
+:root:root #fight .fight-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-bottom: 10px; padding: 12px; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2); }
+:root:root #fight .fight-line > :first-child { grid-column: 1 / -1; }
+:root:root #fight .fight-line .pn-button { align-self: end; }
+:root:root #fight .fight-line .fight-number { width: 80px; }
+:root:root #fight .fight-line .pn-button .pn-icon { margin: 0; }
+
+/* ---- Several tokens */
+:root:root :is(#tokens, #fight) .several { display: flex; flex-direction: column; min-height: 100%; }
+:root:root :is(#tokens, #fight) .several .pn-title { margin-bottom: 4px; }
+:root:root :is(#tokens, #fight) .several .pn-list { margin: 10px 0 16px; }
+:root:root :is(#tokens, #fight) .several .pn-hint { margin: 0; }
+:root:root :is(#tokens, #fight) .several .several-result { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 8px; }
+:root:root :is(#tokens, #fight) .several .several-result p { flex: 1 1 160px; min-width: 0; }
+:root:root :is(#tokens, #fight) .several .several-row { display: flex; align-items: center; gap: 8px; padding-right: 8px; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2); }
+:root:root :is(#tokens, #fight) .several .several-row:has(input:checked) { background: var(--tint); border-color: var(--accent); }
+:root:root :is(#tokens, #fight) .several .several-row label { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; min-height: 60px; padding: 6px 0 6px 12px; cursor: pointer; }
+:root:root :is(#tokens, #fight) .several .several-half { min-width: 60px; }
+:root:root :is(#tokens, #fight) .several .several-half[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent); box-shadow: none; }
+:root:root #tokens .pn-title + .pn-switch ~ .pn-button { width: 100%; }
+:root:root #tokens .pn-primary + .pn-button { margin-top: 8px; }
+:root:root #tokens .pn-info { flex-direction: column; margin-top: 12px; }
+:root:root #tokens .pn-info .pn-row { min-height: 52px; padding-left: 14px; }
+:root:root #tokens .pn-info .pn-row-text { flex-direction: row; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+:root:root #tokens .pn-info .pn-detail { min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .9375rem; }
+
+/* ---- Hit points. Everything is in sight on a phone of 390 x 664. */
+.sheet .sheet-body:has(> .hp) { padding: 10px 16px 12px; }
+:root:root :is(#sheet, #sheet-dialog) .hp { display: grid; gap: 7px; }
+:root:root :is(#sheet, #sheet-dialog) .hp p { margin: 0; }
+:root:root :is(#sheet, #sheet-dialog) .hp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-height: 34px; }
+:root:root :is(#sheet, #sheet-dialog) .hp-head :empty { display: none; }
+:root:root :is(#sheet, #sheet-dialog) .hp-now { font-size: 1.625rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+:root:root :is(#sheet, #sheet-dialog) .hp-temp { font-weight: 600; }
+:root:root :is(#sheet, #sheet-dialog) .hp-about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: .9375rem; line-height: 1.35; overflow-wrap: anywhere; }
+:root:root :is(#sheet, #sheet-dialog) .hp-entry { display: flex; gap: 8px; }
+:root:root :is(#sheet, #sheet-dialog) .hp-box { position: relative; display: grid; flex: 1; min-width: 0; align-items: center; }
+:root:root :is(#sheet, #sheet-dialog) .hp .hp-number { min-height: 48px; padding: 2px 12px; font-size: 1.625rem; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; background: var(--bg); }
+:root:root :is(#sheet, #sheet-dialog) .hp-hint { position: absolute; inset-inline: 4px; color: var(--muted); font-size: .9375rem; text-align: center; pointer-events: none; }
+:root:root :is(#sheet, #sheet-dialog) .hp .pn-error { margin: 0; }
+:root:root :is(#sheet, #sheet-dialog) .hp-pad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+:root:root :is(#sheet, #sheet-dialog) .hp-pad .pn-button { min-height: 48px; padding: 0; font-size: 1.375rem; font-weight: 600; user-select: none; -webkit-user-select: none; }
+:root:root :is(#sheet, #sheet-dialog) .hp-pad .pn-button:nth-child(10) { grid-column: span 2; }
+:root:root :is(#sheet, #sheet-dialog) .hp-pad .pn-icon { width: 26px; height: 26px; margin: 0; }
+:root:root :is(#sheet, #sheet-dialog) .hp-pad .pn-button > span:empty { display: none; }
+:root:root :is(#sheet, #sheet-dialog) .hp-main, :root:root :is(#sheet, #sheet-dialog) .hp-other { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+:root:root :is(#sheet, #sheet-dialog) .hp-main { position: sticky; z-index: 1; bottom: -12px; padding: 1px 0; background: var(--surface); }
+:root:root :is(#sheet, #sheet-dialog) .hp-main .pn-button { min-height: 56px; padding-inline: 6px; font-size: 1.125rem; font-weight: 600; }
+:root:root :is(#sheet, #sheet-dialog) .hp-other .pn-button { padding-inline: 6px; font-size: .9375rem; }
+:root:root :is(#sheet, #sheet-dialog) .hp-last { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 44px; font-size: .9375rem; }
+:root:root :is(#sheet, #sheet-dialog) .hp-more { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+:root:root :is(#sheet, #sheet-dialog) .hp-more .pn-button { padding: 4px 8px; font-size: .875rem; line-height: 1.2; }
+
+@media (max-width: 899px) {
+  #message { width: calc(100% - 16px); }
+  #turn-strip { flex: 1 0 100%; gap: 10px; min-height: 48px; margin: 0; padding: 2px var(--s2); }
+  #turn-strip p { flex: 1; font-size: .9375rem; }
+  #turn-strip .primary { padding-inline: 14px; }
+}
+@media (max-width: 899px) and (orientation: landscape) and (max-height: 560px) {
+  /* Only as high as the header here, as Next turn is right below it. */
+  #message { top: 0; padding-block: 0; }
+  #message:has(button + button) { flex-wrap: nowrap; }
+  #message p { margin: 0; font-size: .8125rem; line-height: 1.25; -webkit-line-clamp: 2; }
+  :root:root :is(#sheet, #sheet-dialog) .hp { grid-template: "entry head" auto "pad main" auto "pad other" auto "pad last" auto "pad more" 1fr / minmax(0, 1fr) minmax(0, 1fr); gap: 6px 20px; align-items: start; }
+  :root:root :is(#sheet, #sheet-dialog) .hp > .pn-error { grid-column: 1 / -1; }
+  :root:root :is(#sheet, #sheet-dialog) .hp-head { grid-area: head; align-self: center; }
+  :root:root :is(#sheet, #sheet-dialog) .hp-entry { grid-area: entry; }
+  :root:root :is(#sheet, #sheet-dialog) .hp-pad { grid-area: pad; }
+  :root:root :is(#sheet, #sheet-dialog) .hp-main { grid-area: main; position: static; }
+  :root:root :is(#sheet, #sheet-dialog) .hp-other { grid-area: other; }
+  :root:root :is(#sheet, #sheet-dialog) .hp-last { grid-area: last; }
+  :root:root :is(#sheet, #sheet-dialog) .hp-more { grid-area: more; }
+}

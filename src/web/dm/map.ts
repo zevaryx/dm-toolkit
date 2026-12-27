@@ -2,7 +2,9 @@
 import type { DmToken, MoveInput, Point, Square } from '../../shared/protocol.ts';
 import { sizeInSquares } from '../../shared/squares.ts';
 import { announce, button, byId, createSettle, el, focusMap, ignoreHeldEnter, setText } from './dom.ts';
+import { hpWords } from './hp-change.ts';
 import { svg } from './marks.ts';
+import { h, ignoreSecondPress } from './panel-ui.ts';
 import { buildPad } from './pad.ts';
 import { placeLabel } from './stage.ts';
 import type { Gesture } from './stage.ts';
@@ -15,6 +17,7 @@ const FAR = 5;
 const GRAB_PX = 44;
 const MIN_DISC_PX = 14;
 const SMALL_DISC_PX = 28;
+const MIN_ARROW_PX = 14;
 /** How far the selection ring reaches past the token (.token.selected .halo in style.css). */
 const RING_PX = 7;
 const START = 'Tap a token to select it.';
@@ -36,9 +39,9 @@ interface Placed {
 const same = (a: Square, b: Square): boolean => a.col === b.col && a.row === b.row;
 const capital = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
 
-function spoken(t: DmToken, at: Square): string {
+function spoken(t: DmToken, at: Square, isNow: boolean): string {
   const seen = !t.shown ? ['hidden from players'] : t.inHiddenArea ? ['in a hidden area'] : [];
-  return [t.name, t.kind, capital(t.size), ...seen, ...t.conditions.map(capital), describe(at)].join(', ');
+  return [t.name, t.kind, capital(t.size), ...isNow ? ['its turn now'] : [], ...seen, ...t.conditions.map(capital), describe(at)].join(', ');
 }
 
 export interface MoveTool extends Tool {
@@ -59,6 +62,8 @@ export function createMoveTool(
   const pending = new Map<string, Pending>();
   const announced = new Map<string, string>();
   const removed = new Set<string>();
+  const hpNow = h('span', { class: 'token-hp-now' });
+  button('token-hp').append(' ', hpNow);
   let selected: string | null = null;
   let drag: { id: string; to: Square | null } | null = null;
   let mapId = '';
@@ -66,6 +71,9 @@ export function createMoveTool(
   let message = '';
   let isError = false;
   let sending = false;
+
+  /** The token that has the turn mark. */
+  let marked: string | null = null;
 
   const tokenOf = (id: string | null): DmToken | undefined => ctx.view()?.open.tokens.find((t) => t.id === id);
   const position = (t: DmToken): Square => pending.get(t.id)?.to ?? { col: t.col, row: t.row };
@@ -121,6 +129,28 @@ export function createMoveTool(
     return entry;
   }
 
+  /** Around the one whose turn it is, as on the table: an arrowhead at each corner, outside its squares. */
+  const turnMark = h('span', { class: 'turn-mark', 'aria-hidden': 'true', hidden: true });
+  for (const corner of ['top-left', 'top-right', 'bottom-right', 'bottom-left']) {
+    const arrow = svg('svg', { viewBox: '0 0 24 24', 'data-corner': corner });
+    arrow.append(svg('path', { d: 'M21 21L3 14.5L10.5 10.5L14.5 3Z' }));
+    turnMark.append(arrow);
+  }
+  layer.append(turnMark);
+  /** The token whose turn it is, on whatever map it is. */
+  const turnToken = (): string | null => {
+    const fight = ctx.view()?.fight;
+    return (fight && fight.round > 0 && fight.entries.find((e) => e.id === fight.turnId)?.token?.id) || null;
+  };
+  function markTurn(p: Placed, left: string, top: string, w: number, height: number): void {
+    turnMark.style.left = left;
+    turnMark.style.top = top;
+    turnMark.style.width = `${w}px`;
+    turnMark.style.height = `${height}px`;
+    turnMark.style.setProperty('--arrow', `${Math.min(30, Math.max(MIN_ARROW_PX, Math.min(w, height) * 0.42))}px`);
+    turnMark.classList.toggle('glide', p.button.classList.contains('glide'));
+  }
+
   let drawnZoom = 0;
   function putInPlace(p: Placed): void {
     const g = stage.grid();
@@ -128,15 +158,16 @@ export function createMoveTool(
     const { zoom } = stage.camera();
     const side = sizeInSquares(p.token.size);
     const w = g.cellW * zoom;
-    const h = g.cellH * zoom;
+    const cellH = g.cellH * zoom;
     p.button.style.left = `${(g.x0 + (p.at.col + side / 2) * g.cellW) * zoom}px`;
     p.button.style.top = `${(g.y0 + (p.at.row + side / 2) * g.cellH) * zoom}px`;
-    const size = Math.max(MIN_DISC_PX, Math.min(w, h) * (p.token.size === 'tiny' ? 0.5 : side * 0.9));
+    const size = Math.max(MIN_DISC_PX, Math.min(w, cellH) * (p.token.size === 'tiny' ? 0.5 : side * 0.9));
     p.disc.style.width = p.disc.style.height = `${size}px`;
     p.disc.style.setProperty('--number', `${Math.min(Math.max(10, size * 0.3), 22)}px`);
     p.button.classList.toggle('small', size < SMALL_DISC_PX);
     p.button.style.width = `${Math.max(GRAB_PX, w * side)}px`;
-    p.button.style.height = `${Math.max(GRAB_PX, h * side)}px`;
+    p.button.style.height = `${Math.max(GRAB_PX, cellH * side)}px`;
+    if (p.token.id === marked) markTurn(p, p.button.style.left, p.button.style.top, w * side, cellH * side);
   }
   stage.onDraw(() => {
     if (!stage.grid()) return;
@@ -152,6 +183,9 @@ export function createMoveTool(
   function drawTokens(): void {
     const tokens = ctx.view()?.open.tokens ?? [];
     const ids = new Set(tokens.map((t) => t.id));
+    const turn = turnToken();
+    marked = turn !== null && ids.has(turn) ? turn : null;
+    turnMark.hidden = marked === null;
     for (const [id, p] of placed) {
       if (ids.has(id)) continue;
       p.button.remove();
@@ -178,7 +212,7 @@ export function createMoveTool(
       classList.toggle('not-shown', !t.shown);
       classList.toggle('has-condition', t.conditions.length > 0);
       classList.toggle('in-hidden', t.shown && t.inHiddenArea);
-      const label = spoken(t, position(t));
+      const label = spoken(t, position(t), t.id === marked);
       if (p.button.getAttribute('aria-label') !== label) p.button.setAttribute('aria-label', label);
       p.button.setAttribute('aria-pressed', String(selected === t.id));
       p.button.disabled = !canMove() || !isOn();
@@ -210,6 +244,9 @@ export function createMoveTool(
     setText(el('move-text'), message || (t ? `${t.name}. Tap a square.` : hasGrid ? START : 'Grid not set'));
     el('move-text').classList.toggle('error', isError && message !== '');
     el('move-buttons').hidden = !t;
+    el('move-panel').toggleAttribute('data-selected', t !== undefined);
+    el('move-panel').toggleAttribute('data-message', message !== '');
+    setText(hpNow, t?.hp ? hpWords(t.hp) : '');
     setText(button('token-shown'), t?.shown ? 'Hide from players' : 'Show to players');
     button('token-shown').disabled = !ctx.live() || sending;
     for (const b of padButtons) b.disabled = t ? !canMove() : !stage.ready();
@@ -426,9 +463,11 @@ export function createMoveTool(
   button('token-edit').addEventListener('click', () => {
     if (selected) edit(selected);
   });
+  button('token-hp').addEventListener('click', ignoreSecondPress);
   button('token-hp').addEventListener('click', () => {
     if (selected) ctx.openHitPoints([selected]);
   });
+  button('token-note').addEventListener('click', ignoreSecondPress);
   button('token-note').addEventListener('click', () => {
     if (selected) ctx.openNote({ kind: 'token', id: selected });
   });

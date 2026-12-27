@@ -2,6 +2,7 @@
 import type { Camera, Size } from '../../shared/camera.ts';
 import type { DmView, NotePlace, Square } from '../../shared/protocol.ts';
 import type { Ask } from './fit.ts';
+import type { IconName } from './panel-ui.ts';
 
 export type Tab = 'map' | 'tokens' | 'fight' | 'sound' | 'maps' | 'setup';
 export interface Stage {
@@ -10,6 +11,7 @@ export interface Stage {
   readonly overlay: SVGSVGElement;          // covers the viewport, CSS px, for the grid steps
   setGridMode(on: boolean): void;           // hides tokens, areas and tools
 }
+export interface MessageAction { text: string; icon: IconName; run(): void }
 export interface DmContext {
   send: Ask; view(): DmView | null; live(): boolean;
   onChange(run: () => void): void;          // new view, or live changed
@@ -19,5 +21,8 @@ export interface DmContext {
   showTab(tab: Tab): void;                  // closes the small screen that is open
   openHitPoints(tokenIds: readonly string[], halfIds?: readonly string[]): void;
   openNote(at: NotePlace): void;
+  editToken(tokenId: string): void;         // its details, in the Tokens tab
+  /** At the top, on every tab, for 10 s. Read out too, and never takes the focus. */
+  message(text: string, actions?: readonly MessageAction[]): void;
   stage: Stage;
 }

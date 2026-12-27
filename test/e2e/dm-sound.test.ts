@@ -76,10 +76,10 @@ async function checkLayout(page: Page, inside: Locator): Promise<void> {
   assert.equal(await inside.evaluate((host) => host.scrollWidth <= host.clientWidth), true, 'the panel scrolls sideways');
 }
 
-test('phone: five tabs, and the effects and the music row are in sight without scrolling', async (t) => {
+test('phone: six tabs, and the effects and the music row are in sight without scrolling', async (t) => {
   const nine = Array.from({ length: 9 }, (_, i) => sound(`e${i}`, `Effect number ${i}`, { group: 'effect', durationMs: SECOND, quick: i }));
   const { page, tab, fake, problems } = await dm(t, PHONE, [...LIBRARY().filter((s) => s.quick === null), ...nine]);
-  assert.deepEqual(await page.locator('#tabs button:visible').allInnerTexts(), ['Map', 'Tokens', 'Sound', 'Maps', 'Setup']);
+  assert.deepEqual(await page.locator('#tabs button:visible').allInnerTexts(), ['Map', 'Tokens', 'Initiative', 'Sound', 'Maps', 'Setup']);
   await tab.getByText('Battle', { exact: true }).waitFor({ state: 'attached' });
   fake.sound.music = { playId: 'p', soundId: 'battle', name: 'Battle', state: 'playing', why: null };
   fake.push();
@@ -106,7 +106,7 @@ test('phone: five tabs, and the effects and the music row are in sight without s
 
 test('quick effects: each tap plays, nothing moves, and an empty place is kept', async (t) => {
   const { page, tab, fake } = await dm(t);
-  assert.deepEqual(await page.locator('#tabs button:visible').allInnerTexts(), ['Tokens', 'Sound', 'Maps', 'Setup']);
+  assert.deepEqual(await page.locator('#tabs button:visible').allInnerTexts(), ['Tokens', 'Initiative', 'Sound', 'Maps', 'Setup']);
   const fireball = button(tab, 'Fireball, effect');
   const dragon = button(tab, 'The ancient red dragon roars at us, effect');
   const everything = (): Promise<string> => tab.evaluate((host) => JSON.stringify(
