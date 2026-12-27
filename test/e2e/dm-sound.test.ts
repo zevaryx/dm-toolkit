@@ -9,6 +9,7 @@ import type { BrowserContextOptions, Locator, Page } from 'playwright';
 import type { PlayProblem, PlayState, SoundInfo } from '../../src/shared/protocol.ts';
 import { fakeSound, MINUTE, SECOND, silent, sound } from './dm-sound-fake.ts';
 import type { SoundFake } from './dm-sound-fake.ts';
+import { fakeYouTube } from './helpers.ts';
 import { joinAsDm, openPage, startBrowser, startServer, tempDir, until } from './real-helpers.ts';
 
 const LAPTOP = { viewport: { width: 1440, height: 900 } };
@@ -39,6 +40,7 @@ async function dm(
   const browser = await startBrowser(t);
   let made: SoundFake | null = null;
   const { page, problems } = await openPage(browser, server.url, options, async (p) => {
+    await fakeYouTube(p);
     made = await fakeSound(p, sounds);
     await prepare?.(made, p);
   });
@@ -819,14 +821,36 @@ test('a video that starts leaves the old music in its row until it plays', async
   await heard(page, 'Storm at sea is playing.');
 });
 
-/** As the output does: it puts the frame into the place that the page gives it. */
-const addVideo = (page: Page): Promise<void> => page.evaluate(() => {
-  const frame = document.createElement('iframe');
-  frame.title = 'YouTube video';
-  document.getElementById('youtube')?.append(frame);
+/** YouTube plays here, and a real tap has allowed it. No video yet. */
+async function youtubeHere({ page, fake }: Dm): Promise<void> {
+  fake.sound.outputs = { sounds: { where: 'table', state: 'ready' }, youtube: { where: 'here', state: 'ready' } };
+  fake.sound.out = silent();
+  fake.push();
+  const banner = page.locator('#notice-sound');
+  await press(banner, 'Turn on sound');
+  await banner.waitFor({ state: 'hidden' });
+}
+/** As the server does. The page makes the frame, and the real player page on the next port answers. */
+async function startVideo({ page, fake }: Dm): Promise<Locator> {
+  const playId = 'v';
+  fake.sound.video = {
+    playId, soundId: 'storm', name: 'Storm at sea', state: 'starting', why: null, group: 'music', corner: 'bottom-right', area: null,
+  };
+  fake.sound.out = { ...silent(), video: { playId, videoId: 'M7lc1UVf-VE', group: 'music', volume: 100, loop: true, atMs: 0, corner: 'bottom-right' } };
+  fake.push();
+  await until(() => fake.sent('sound.status').at(-1)?.status.video?.state === 'playing', 'the video to play');
+  const frame = page.locator('#youtube iframe');
+  assert.equal(await frame.getAttribute('src'), `http://127.0.0.1:${Number(new URL(page.url()).port) + 1}/player`);
+  return frame;
+}
+/** Counts the loads of every frame, from before there is one. */
+const countLoads = async (_: SoundFake, page: Page): Promise<void> => void await page.addInitScript(() => {
   Object.assign(window, { loads: 0 });
-  frame.addEventListener('load', () => Object.assign(window, { loads: (window as unknown as { loads: number }).loads + 1 }));
+  document.addEventListener('load', (e) => {
+    if (e.target instanceof HTMLIFrameElement) Object.assign(window, { loads: (window as unknown as { loads: number }).loads + 1 });
+  }, true);
 });
+const loads = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { loads: number }).loads);
 /** Nothing of the page is in front of the video. */
 const covered = (page: Page): Promise<string[]> => page.evaluate(() => {
   const r = document.querySelector('#youtube iframe')!.getBoundingClientRect();
@@ -843,11 +867,14 @@ const apart = (a: { x: number; y: number; width: number; height: number }, b: ty
   a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5 || a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5;
 
 test('laptop: the video has its own corner on every tab, and is never taken out of the page', async (t) => {
-  const { page, tab, dialog } = await dm(t);
+  const d = await dm(t, LAPTOP, LIBRARY(), countLoads);
+  const { page, tab, fake, dialog, problems } = d;
+  await youtubeHere(d);
   assert.equal(await page.locator('#youtube').isVisible(), false);
   const full = await box(page.locator('#panel'));
-  await addVideo(page);
-  const frame = page.locator('#youtube iframe');
+  const frame = await startVideo(d);
+  await until(async () => await loads(page) === 1, 'the player page to load');
+  const element = await frame.elementHandle();
   await until(async () => (await box(page.locator('#panel'))).height === full.height - 200, 'a shorter panel');
   for (const name of ['Tokens', 'Maps', 'Setup', 'Sound']) {
     await tabTo(page, name);
@@ -873,16 +900,23 @@ test('laptop: the video has its own corner on every tab, and is never taken out 
   await press(tab, 'Delete');
   assert.equal(apart(await box(dialog), await box(frame)), true, 'the dialog is under the video');
   await dialog.getByRole('button', { name: 'Keep' }).click();
-  assert.equal(await page.evaluate(() => (window as unknown as { loads: number }).loads), 0, 'the frame has never loaded again');
+  assert.equal(await loads(page), 1, 'the frame has never loaded again');
+  assert.equal(await element?.evaluate((e) => e.isConnected), true, 'it is the same frame');
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await frame.evaluate((e) => e.remove());
+  fake.sound.video = null;
+  fake.sound.out = silent();
+  fake.push();
+  await frame.waitFor({ state: 'detached' });
   assert.equal((await box(page.locator('#panel'))).height, full.height);
+  assert.deepEqual(problems, []);
 });
 
 test('the video stays in place during the grid steps and table fit', async (t) => {
-  const { page, fake } = await dm(t);
-  await addVideo(page);
+  const d = await dm(t);
+  const { page, fake } = d;
+  await youtubeHere(d);
+  await startVideo(d);
   const place = await box(page.locator('#youtube iframe'));
   await tabTo(page, 'Maps');
   const maps = page.locator('#maps');
@@ -958,9 +992,11 @@ test('Setup says what stops the sound, and the load test turns the controls off'
 });
 
 test('Tab goes through the panel in the order of the design, then to the video', async (t) => {
-  const { page, tab } = await dm(t);
+  const d = await dm(t);
+  const { page, tab } = d;
   await seen(tab, 'Battle');
-  await addVideo(page);
+  await youtubeHere(d);
+  await startVideo(d);
   await button(tab, 'Stop all').focus();
   const names: string[] = [];
   for (let i = 0; i < 40; i += 1) {
@@ -972,7 +1008,7 @@ test('Tab goes through the panel in the order of the design, then to the video',
     if (name === 'video') break;
     await page.keyboard.press('Tab');
   }
-  const order = ['Stop all', 'Fireball, effect', 'Music volume down', 'Effects volume up', 'Plays on: Table computer', 'Add sound', 'Play Battle, music, 4 minutes', 'Edit Battle', 'video'];
+  const order = ['Stop all', 'Fireball, effect', 'Music volume down', 'Effects volume up', 'Sounds: Table computer. YouTube: This device.', 'Add sound', 'Play Battle, music, 4 minutes', 'Edit Battle', 'video'];
   assert.deepEqual(names.filter((n) => order.includes(n)), order);
 });
 
