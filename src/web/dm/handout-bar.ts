@@ -1,4 +1,85 @@
-/** Under the header while a handout is up. Not built yet: the host stays hidden. */
+/** Under the header while a handout is up, and showing and taking down from wherever it is asked. */
+import type { DmView } from '../../shared/protocol.ts';
 import type { DmContext } from './context.ts';
+import { announce, button, createSettle, setText } from './dom.ts';
+import { errorText, h, isWide, NOT_SENT, oneAtATime, pressButton } from './panel-ui.ts';
 
-export function createHandoutBar(host: HTMLElement, ctx: DmContext): void {}
+export const MISSING = 'Picture missing. Delete this and add it again.';
+
+/** Why nothing can be shown just now. Empty if it can. */
+export function showBlocked(view: DmView): string {
+  if (view.activity.kind === 'fit') return 'Finish table fit first.';
+  return view.activity.kind === 'test' ? 'Not available during the load test.' : '';
+}
+
+/** A button that has just turned into its opposite ignores the second press of a double tap. */
+const settle = createSettle();
+
+/** Puts it up, or takes it down if it is up. Resolves to what went wrong, or an empty string. */
+export async function showOrHide(ctx: DmContext, handoutId: string, up: boolean): Promise<string> {
+  if (!ctx.live() || settle.isSettling(handoutId)) return '';
+  const result = await ctx.send({ name: up ? 'handout.hide' : 'handout.show', handoutId });
+  if (result.ok) {
+    settle.answered(handoutId);
+    return '';
+  }
+  // Another one is up by now, and the screen says which.
+  if (up && result.error === 'stale') return '';
+  const view = ctx.view();
+  const blocked = view ? showBlocked(view) : '';
+  return errorText(result.error, {
+    stale: NOT_SENT, 'file-missing': MISSING, ...(blocked ? { busy: blocked } : {}),
+  });
+}
+
+export function createHandoutBar(host: HTMLElement, ctx: DmContext): void {
+  const words = h('p', { class: 'ho-bar-text' });
+  const problem = h('p', { class: 'ho-bar-error', role: 'alert' });
+  const upNow = () => ctx.view()?.handouts.up ?? null;
+  const again = pressButton('Try again', {}, oneAtATime(async () => {
+    const up = upNow();
+    if (up) setText(problem, await showOrHide(ctx, up.id, false));
+  }));
+  const takeDown = pressButton('Take down', {}, oneAtATime(async () => {
+    const up = upNow();
+    if (up) setText(problem, await showOrHide(ctx, up.id, true));
+  }));
+  host.append(words, h('div', { class: 'ho-bar-actions' }, again, takeDown), problem);
+
+  /** What was said last, so that each change is announced once. Undefined before the first view. */
+  let said: { id: string; name: string; text: string } | null | undefined;
+  ctx.onChange(() => {
+    const view = ctx.view();
+    if (!view) {
+      said = undefined;
+      return;
+    }
+    const { up } = view.handouts;
+    const hadFocus = host.contains(document.activeElement);
+    host.hidden = up === null || view.activity.kind === 'fit';
+    if (!up) {
+      if (said) announce(`"${said.name}" was taken down.`);
+      said = null;
+      setText(problem, '');
+    } else {
+      const failed = up.state === 'failed';
+      const text = up.state === 'waiting' ? `"${up.name}" will show when the table connects.`
+        : failed ? `"${up.name}" did not load at the table.` : `At the table: "${up.name}". It covers the map.`;
+      if (said !== undefined && said?.text !== text) announce(text);
+      if (said?.id !== up.id) setText(problem, '');
+      said = { id: up.id, name: up.name, text };
+      setText(words, text);
+      host.toggleAttribute('data-failed', failed);
+      if (hadFocus && !failed && document.activeElement === again) takeDown.focus();
+      again.hidden = !failed;
+      again.disabled = !ctx.live() || showBlocked(view) !== '';
+      takeDown.disabled = !ctx.live();
+      takeDown.setAttribute('aria-label', `Take ${up.name} down`);
+    }
+    if (hadFocus && host.hidden) {
+      // The pressed button is gone with the bar.
+      const tab = document.querySelector<HTMLElement>('#tabs [aria-current]');
+      (tab ?? button(isWide() ? 'tab-tokens' : 'tab-map')).focus();
+    }
+  });
+}
