@@ -14,7 +14,7 @@ import { addSound, readSettings, readSounds, setGroupVolume } from '../../src/se
 import type { Command, Result } from '../../src/shared/protocol.ts';
 import { decodeSet, encodeSet } from '../../src/shared/squares.ts';
 import { firstCampaign, SAMPLE_GRID } from './campaign-rig.ts';
-import { Client, fakePages, join6, openDm, tempDir, until } from './helpers.ts';
+import { atEnd, Client, fakePages, join6, openDm, tempDir, until } from './helpers.ts';
 
 const CHILD = fileURLToPath(new URL('./crash-child.ts', import.meta.url));
 const ROUNDS = 20;
@@ -24,7 +24,11 @@ const skip = process.platform === 'win32';
 function start(t: TestContext, ...args: string[]): ChildProcess {
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CHILD, ...args],
     { stdio: ['ignore', 'pipe', 'inherit'] });
-  t.after(() => child.kill('SIGKILL'));
+  atEnd(t, async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill('SIGKILL');
+    await once(child, 'exit');
+  });
   return child;
 }
 

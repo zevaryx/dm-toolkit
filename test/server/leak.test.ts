@@ -18,7 +18,7 @@ import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import { STARTER_TOKENS } from '../../src/shared/starters.ts';
 import { joinAsClient } from '../e2e/dm-client.ts';
 import type { Box, DmClient } from '../e2e/dm-client.ts';
-import { Client, CODE, fakePages, SCREEN, tempDir } from './helpers.ts';
+import { atEnd, Client, CODE, fakePages, SCREEN, tempDir } from './helpers.ts';
 import { paint, squareOf } from './pictures-helpers.ts';
 import type { Colour } from './pictures-helpers.ts';
 import { chunk, format, riff } from './sound-samples.ts';
@@ -307,15 +307,15 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
     port: 0, host: '127.0.0.1', joinCode: CODE, dataDir: join(root, 'data'), webDir, log: () => undefined,
     checkVideo: async () => 'ok',
   });
-  t.after(() => app.close());
+  atEnd(t, () => app.close());
   const url = `http://127.0.0.1:${app.port}`;
   const { word } = hidden;
   const dm = await joinAsClient(url, CODE);
-  t.after(() => dm.close());
+  atEnd(t, () => dm.close());
   if (hidden.busy) await dm.starterMap('temple', false);
   if (hidden.busy) {
     const phone = await joinAsClient(url, CODE);
-    t.after(() => phone.close());
+    atEnd(t, () => phone.close());
   }
 
   // ---- What both campaigns have

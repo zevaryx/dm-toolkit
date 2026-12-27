@@ -19,9 +19,36 @@ export const SCREEN: TableStatus = {
   screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready',
 };
 
+const cleanups = new WeakMap<TestContext, (() => unknown)[]>();
+
+/**
+ * Runs `job` after the test, last added first, so that an app is closed before its folder is deleted.
+ * `t.after` runs in the order of adding, and one that fails skips the rest: an app then stays open and the run hangs.
+ */
+export function atEnd(t: TestContext, job: () => unknown): void {
+  const known = cleanups.get(t);
+  if (known) {
+    known.push(job);
+    return;
+  }
+  const jobs = [job];
+  cleanups.set(t, jobs);
+  t.after(async () => {
+    const errors: unknown[] = [];
+    for (const next of jobs.reverse()) {
+      try {
+        await next();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length > 0) throw errors[0];
+  });
+}
+
 export async function tempDir(t: TestContext): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'dmtk-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  atEnd(t, () => rm(dir, { recursive: true, force: true }));
   return dir;
 }
 
@@ -54,7 +81,7 @@ export async function startApp(
     port: 0, host: '127.0.0.1', joinCode: CODE, dataDir, images: fakeImages(dataDir), ...pages,
     log: (line) => lines.push(line), ...extra,
   });
-  t.after(() => app.close());
+  atEnd(t, () => app.close());
   return { ...app, dir: root, dataDir, lines };
 }
 
