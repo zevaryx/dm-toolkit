@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanName, cleanTags, isClientId, isSavedName, parseClientMessage } from '../../src/shared/parse.ts';
+import { cleanName, cleanTags, cleanText, isClientId, isSavedName, parseClientMessage } from '../../src/shared/parse.ts';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import type { Command, CommandName } from '../../src/shared/protocol.ts';
 
@@ -21,7 +21,7 @@ const valid: { [K in CommandName]: Extract<Command, { name: K }> } = {
   'test.answer': { name: 'test.answer', smooth: false },
   'table.status': {
     name: 'table.status',
-    status: { screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready' },
+    status: { screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready', handout: null },
   },
   'test.running': { name: 'test.running' },
   'test.sample': {
@@ -39,7 +39,7 @@ const valid: { [K in CommandName]: Extract<Command, { name: K }> } = {
   'map.delete': { name: 'map.delete', mapId: 'm1' },
   'token.add': {
     name: 'token.add', mapId: 'm1', kind: 'monster', art: 'goblin', text: 'Goblin boss', label: '',
-    size: 'large', count: 20, near: { col: 3, row: 4 },
+    size: 'large', count: 20, near: { col: 3, row: 4 }, hp: 7,
   },
   'token.edit': { name: 'token.edit', tokenId: 't1', text: 'Kira', label: 'Kira', size: 'medium' },
   'token.shown': { name: 'token.shown', tokenId: 't1', shown: true },
@@ -88,6 +88,32 @@ const valid: { [K in CommandName]: Extract<Command, { name: K }> } = {
   },
   'campaign.edition': { name: 'campaign.edition', edition: '2014' },
   'campaign.moves': { name: 'campaign.moves', allowed: false },
+  'campaign.bloodied': { name: 'campaign.bloodied', shown: true },
+  'fight.make': {
+    name: 'fight.make', mapId: 'm1',
+    groups: [{ tokenIds: ['t1', 't2'], score: null, modifier: 2 }, { tokenIds: ['t3'], score: 15, modifier: null }],
+    lines: [{ text: 'Lair', score: 20 }],
+  },
+  'fight.add': {
+    name: 'fight.add', fightId: 'f1', groups: [{ tokenIds: ['t1'], score: null, modifier: null }], lines: [],
+  },
+  'fight.start': { name: 'fight.start', fightId: 'f1' },
+  'fight.next': { name: 'fight.next', seen: { round: 1, entryId: 'e1' } },
+  'fight.previous': { name: 'fight.previous', seen: { round: 2, entryId: 'e1' } },
+  'fight.score': { name: 'fight.score', entryId: 'e1', score: -20 },
+  'fight.move': { name: 'fight.move', entryId: 'e1', beforeId: 'e2' },
+  'fight.out': { name: 'fight.out', entryId: 'e1', out: true },
+  'fight.end': { name: 'fight.end', fightId: 'f1' },
+  'hp.change': {
+    name: 'hp.change', what: 'damage', amount: 28, targets: [{ id: 't1', half: true }, { id: 't2', half: false }],
+  },
+  'hp.undo': { name: 'hp.undo', changeId: 'c1' },
+  'handout.text': { name: 'handout.text', text: 'Old letter', body: 'Dear Kira,\n\tcome soon.' },
+  'handout.edit': { name: 'handout.edit', handoutId: 'h1', text: 'Letter', body: 'Come.', base: 'v1' },
+  'handout.turn': { name: 'handout.turn', handoutId: 'h1', turn: 270 },
+  'handout.show': { name: 'handout.show', handoutId: 'h1' },
+  'handout.hide': { name: 'handout.hide', handoutId: 'h1' },
+  'handout.delete': { name: 'handout.delete', handoutId: 'h1' },
   'backup.make': { name: 'backup.make' },
   'backup.restore': {
     name: 'backup.restore', backupId: '2026-05-03T19-40-12-345Z.made-by-you.db',
@@ -211,10 +237,11 @@ test('token.move takes an optional mapId and whole squares', () => {
 });
 
 test('every id field is checked', () => {
-  const fields = ['mapId', 'tokenId', 'gridId', 'changeId', 'soundId', 'playId'];
+  const fields = ['mapId', 'tokenId', 'gridId', 'changeId', 'soundId', 'playId', 'fightId', 'entryId', 'beforeId', 'handoutId'];
   for (const cmd of Object.values(valid)) {
     for (const field of Object.keys(cmd).filter((key) => fields.includes(key))) {
       for (const bad of ['', 'x'.repeat(65), 'a b', '../x', 7, null]) {
+        if (field === 'beforeId' && bad === null) continue; // to the end
         assert.equal(send({ ...cmd, [field]: bad }), null, `${cmd.name} ${field} ${String(bad)}`);
       }
     }
@@ -223,7 +250,7 @@ test('every id field is checked', () => {
 
 test('every field of a new command is required', () => {
   for (const cmd of Object.values(valid)) {
-    if (!/^(map|token|areas|table|measure|campaign|backup|sound)\./.test(cmd.name)) continue;
+    if (!/^(map|token|areas|table|measure|campaign|backup|sound|fight|hp|handout)\./.test(cmd.name)) continue;
     if (cmd.name === 'table.status') continue;
     for (const key of Object.keys(cmd).filter((k) => k !== 'name')) {
       const missing: unknown = Object.fromEntries(Object.entries(cmd).filter(([k]) => k !== key));
@@ -418,4 +445,120 @@ test('a sound status is checked all the way down', () => {
   ];
   for (const part of bad) assert.equal(send(report(part)), null, JSON.stringify(part));
   assert.equal(send({ name: 'sound.status', status: null }), null);
+});
+
+test('a text keeps its lines and tabs and loses what cannot be shown', () => {
+  assert.equal(cleanText('a\r\nb\tc\u0000  ', 9), 'a\nb\tc');
+  assert.equal(cleanText('a\rb\n\rc\u2028d\u2029e\u0085f', 99), 'a\nb\n\nc\nd\ne\nf');
+  assert.equal(cleanText('  \n a\ud83d\u0000\udc09\u007f\u001b b \n\t\r\n', 99), '  \n a b');
+  for (const nothing of ['', ' \n\t ', '\u0000']) assert.equal(cleanText(nothing, 5), '');
+  for (const bad of [null, undefined, 5, ['a'], {}]) assert.equal(cleanText(bad, 5), null, JSON.stringify(bad));
+  const dragon = '\u{1F409}';
+  assert.equal(cleanText(dragon.repeat(5), 5), dragon.repeat(5));
+  assert.equal(cleanText(dragon.repeat(6), 5), null);
+  assert.equal(cleanText(`abcde${' '.repeat(9)}`, 5), 'abcde', 'counted without what goes');
+  const once = cleanText('\r\u0000\n a \r', 9);
+  assert.equal(cleanText(once, 9), once);
+});
+
+test('a table status says which handout is up', () => {
+  const { status } = valid['table.status'];
+  const report = (handout: unknown): unknown => ({ name: 'table.status', status: { ...status, handout } });
+  for (const state of ['loading', 'shown', 'failed']) {
+    assert.deepEqual(cmdOf(report({ id: 'a1', state, name: 'x' })), report({ id: 'a1', state }));
+  }
+  for (const bad of [undefined, false, {}, 'a1', { id: 'a1' }, { id: '../x', state: 'shown' }, { id: 'a1', state: 'waiting' }]) {
+    assert.equal(send(report(bad)), null, JSON.stringify(bad));
+  }
+});
+
+test('new tokens may have hit points', () => {
+  for (const hp of [null, 1, 999]) assert.ok(send({ ...valid['token.add'], hp }), String(hp));
+  for (const hp of [0, 1000, 1.5, -1, '7']) assert.equal(send({ ...valid['token.add'], hp }), null, String(hp));
+});
+
+test('who is in a fight is checked all the way down', () => {
+  const ids = (n: number, from = 0): string[] => Array.from({ length: n }, (_, i) => `t${from + i}`);
+  const group = (part: object = {}): object => ({ tokenIds: ['t1'], score: 1, modifier: 0, ...part });
+  const line = { text: 'Lair', score: 20 };
+  for (const cmd of [valid['fight.make'], valid['fight.add']]) {
+    const good = [
+      { groups: [], lines: [] }, // for the server to answer
+      { groups: [group({ tokenIds: ids(150) }), group({ tokenIds: ids(50, 150) })], lines: [] },
+      { groups: [group({ score: -20, modifier: -10 }), group({ tokenIds: ['t2'], score: 99, modifier: 20 })] },
+      { lines: Array(200).fill(line) },
+      { lines: [{ text: 'x'.repeat(40), score: 0 }] },
+    ];
+    for (const part of good) assert.deepEqual(cmdOf({ ...cmd, ...part }), { ...cmd, ...part });
+    assert.deepEqual(
+      cmdOf({ ...cmd, groups: [group({ extra: 1 })], lines: [{ ...line, text: ' Lair ', extra: 1 }] }),
+      { ...cmd, groups: [group()], lines: [line] },
+    );
+    const bad = [
+      { groups: null }, { groups: {} }, { groups: [null] }, { groups: [group({ tokenIds: [] })] },
+      { groups: [group({ tokenIds: 't1' })] }, { groups: [group({ tokenIds: ['a b'] })] },
+      { groups: [group({ tokenIds: ['t1', 't1'] })] }, { groups: [group(), group()] },
+      { groups: [group({ tokenIds: ids(150) }), group({ tokenIds: ids(51, 150) })] },
+      ...[-21, 100, 1.5, '1', undefined].map((score) => ({ groups: [group({ score })] })),
+      ...[-11, 21, 0.5, '0', undefined].map((modifier) => ({ groups: [group({ modifier })] })),
+      { lines: null }, { lines: ['Lair'] }, { lines: Array(201).fill(line) },
+      ...['', ' ', 'x'.repeat(41), 'a\nb', 5].map((text) => ({ lines: [{ text, score: 1 }] })),
+      ...[-21, 100, 1.5, null, '1'].map((score) => ({ lines: [{ text: 'Lair', score }] })),
+    ];
+    for (const part of bad) assert.equal(send({ ...cmd, ...part }), null, JSON.stringify(part).slice(0, 200));
+  }
+});
+
+test('turns, numbers and places in a fight', () => {
+  for (const name of ['fight.next', 'fight.previous']) {
+    assert.deepEqual(cmdOf({ name, seen: { round: 3, entryId: 'e1', x: 1 } }), { name, seen: { round: 3, entryId: 'e1' } });
+    for (const seen of [null, {}, { round: 0, entryId: 'e1' }, { round: 1.5, entryId: 'e1' },
+      { round: '1', entryId: 'e1' }, { round: 1, entryId: null }]) {
+      assert.equal(send({ name, seen }), null, JSON.stringify(seen));
+    }
+  }
+  assert.ok(send({ ...valid['fight.score'], score: 99 }));
+  for (const score of [-21, 100, 0.5, null, '5']) assert.equal(send({ ...valid['fight.score'], score }), null, String(score));
+  assert.ok(send({ ...valid['fight.move'], beforeId: null }));
+  assert.equal(send({ ...valid['fight.out'], out: 1 }), null);
+  assert.equal(send({ ...valid['campaign.bloodied'], shown: 'yes' }), null);
+});
+
+test('a change of hit points: amounts, targets, and half for damage only', () => {
+  const change = valid['hp.change'];
+  const all = (n: number, half = false): object[] => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, half }));
+  for (const what of ['damage', 'heal', 'max', 'temp']) {
+    const cmd = { ...change, what, targets: all(200) };
+    for (const amount of [1, 999]) assert.ok(send({ ...cmd, amount }), `${what} ${amount}`);
+    assert.equal(send({ ...cmd, amount: 0 }) !== null, what === 'temp', `${what} 0`);
+    for (const amount of [-1, 1000, 1.5, '3', null]) assert.equal(send({ ...cmd, amount }), null, `${what} ${amount}`);
+    assert.equal(send({ ...cmd, amount: 1, targets: all(2, true) }) !== null, what === 'damage', `${what} half`);
+  }
+  assert.deepEqual(cmdOf({ ...change, targets: [{ id: 't1', half: true, x: 1 }] }), { ...change, targets: [{ id: 't1', half: true }] });
+  for (const part of [
+    { what: 'kill' }, { targets: [] }, { targets: all(201) }, { targets: null }, { targets: ['t1'] },
+    { targets: [...all(2), ...all(1)] }, { targets: [{ id: 't1' }] }, { targets: [{ id: 'a b', half: false }] },
+  ]) assert.equal(send({ ...change, ...part }), null, JSON.stringify(part).slice(0, 200));
+  const largest = Array.from({ length: 200 }, (_, i) => ({ id: String(i).padStart(22, 'x'), half: false }));
+  const raw = JSON.stringify({ t: 'cmd', id: 1e6, cmd: { ...change, targets: largest } });
+  assert.ok(parseClientMessage(raw) && raw.length < 16 * 1024, `${raw.length}`);
+});
+
+test('handouts: names, texts and turns', () => {
+  const add = valid['handout.text'];
+  const edit = valid['handout.edit'];
+  assert.deepEqual(cmdOf({ ...add, text: ' Map ', body: 'a\r\nb ' }), { ...add, text: 'Map', body: 'a\nb' });
+  assert.ok(send({ ...add, body: '' }), 'for the server to answer');
+  for (const cmd of [add, edit]) {
+    assert.ok(send({ ...cmd, text: 'x'.repeat(60), body: 'x'.repeat(600) }));
+    for (const part of [{ text: 'x'.repeat(61) }, { text: '' }, { text: 'a\nb' }, { body: 'x'.repeat(601) }, { body: 5 }]) {
+      assert.equal(send({ ...cmd, ...part }), null, JSON.stringify(part));
+    }
+  }
+  assert.equal(send({ ...add, body: null }), null);
+  const picture = { ...edit, body: null, base: null };
+  assert.deepEqual(cmdOf(picture), picture);
+  for (const part of [{ body: null }, { base: null }, { base: 'a b' }]) assert.equal(send({ ...edit, ...part }), null, JSON.stringify(part));
+  for (const turn of [0, 90, 180, 270]) assert.ok(send({ ...valid['handout.turn'], turn }), String(turn));
+  for (const turn of [45, 360, -90, '90', null]) assert.equal(send({ ...valid['handout.turn'], turn }), null, String(turn));
 });

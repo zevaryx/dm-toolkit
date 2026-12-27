@@ -425,6 +425,8 @@ button.token:hover:enabled { background: none; }
   #play { grid-template: "map tabs" auto "map panel" minmax(0, 1fr) / minmax(0, 1fr) 320px; }
   #tabs { border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); min-height: 60px; }
   #tabs #tab-map, #tabs svg { display: none; }
+  /* Each as wide as its word needs, so that all of them fit. */
+  #tabs button { flex: 1 1 auto; font-size: var(--t-small); }
   #panel { border-left: 1px solid var(--line); }
   #app[data-grid] #panel { display: none; }
   #grid-steps { grid-area: tabs / tabs / panel / panel; border-left: 1px solid var(--line); }

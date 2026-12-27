@@ -347,7 +347,7 @@ export function createStage(): MapStage {
 
   viewport.addEventListener('pointerdown', (e) => {
     const target = e.target instanceof Element ? e.target : null;
-    if (e.button !== 0 || !isReady || target?.closest('#zoom, #overlay *, #map-failed')) return;
+    if (e.button !== 0 || !isReady || target?.closest('#zoom, #map-note, #overlay *, #map-failed')) return;
     // The first finger, or the mouse: whatever is still known has gone without a word.
     if (e.isPrimary) for (const id of [...pointers.keys()]) release(id, null);
     if (pointers.size === 0) active = null;

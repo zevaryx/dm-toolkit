@@ -10,7 +10,7 @@ const at = (col: number, row: number): Square => ({ col, row });
 function add(r: CampaignRig, kind: TokenKind, o: Partial<Add> = {}): Promise<Result> {
   return r.dm({
     name: 'token.add', mapId: r.mapId(), kind, art: 'goblin', text: 'Goblin', label: '',
-    size: 'medium', count: 1, near: at(5, 5), ...o,
+    size: 'medium', count: 1, near: at(5, 5), hp: null, ...o,
   });
 }
 const tableMove = (r: CampaignRig, tokenId: string, to: Square): Promise<Result> =>

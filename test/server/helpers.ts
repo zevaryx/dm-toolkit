@@ -16,7 +16,7 @@ import { fakeImages } from './fake-images.ts';
 
 export const CODE = '918273';
 export const SCREEN: TableStatus = {
-  screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready',
+  screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready', handout: null,
 };
 
 const cleanups = new WeakMap<TestContext, (() => unknown)[]>();

@@ -426,6 +426,12 @@ export function createMoveTool(
   button('token-edit').addEventListener('click', () => {
     if (selected) edit(selected);
   });
+  button('token-hp').addEventListener('click', () => {
+    if (selected) ctx.openHitPoints([selected]);
+  });
+  button('token-note').addEventListener('click', () => {
+    if (selected) ctx.openNote({ kind: 'token', id: selected });
+  });
   byId('map-image', HTMLImageElement).addEventListener('load', () => (drawnZoom = 0));
 
   return {

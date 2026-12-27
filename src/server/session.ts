@@ -433,6 +433,13 @@ export function createSession(o: SessionOptions): Session {
         return OK;
       case 'campaign.edition': return save((sql) => maps.setEdition(sql, cmd.edition));
       case 'campaign.moves': return save((sql) => maps.setPlayersMove(sql, cmd.allowed));
+      case 'campaign.bloodied':
+      case 'fight.make': case 'fight.add': case 'fight.start': case 'fight.next': case 'fight.previous':
+      case 'fight.score': case 'fight.move': case 'fight.out': case 'fight.end':
+      case 'hp.change': case 'hp.undo':
+      case 'handout.text': case 'handout.edit': case 'handout.turn': case 'handout.show':
+      case 'handout.hide': case 'handout.delete':
+        return no('not-allowed'); // not built yet
       case 'backup.make': return makeBackup();
       case 'backup.restore': return restore(cmd.backupId);
     }

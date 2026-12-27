@@ -39,7 +39,7 @@ const testResult = (r: TestResult): TestResult => ({
 
 const status = (s: TableStatus): TableStatus => ({
   screen: { w: s.screen.w, h: s.screen.h, dpr: s.screen.dpr },
-  audioReady: s.audioReady, map: s.map,
+  audioReady: s.audioReady, map: s.map, handout: s.handout && { id: s.handout.id, state: s.handout.state },
 });
 
 function tableActivity(a: TableActivity): TableActivity {
@@ -88,6 +88,7 @@ export interface TableParts {
 const tableToken = (id: string, t: TokenRow): TableToken => ({
   id, kind: t.kind, label: t.label, art: t.art, size: t.size, conditions: [...t.conditions],
   col: t.at.col, row: t.at.row, movable: t.kind === 'player',
+  bloodied: false,
 });
 
 /** The measurement, if the table may see both ends. */
@@ -116,6 +117,7 @@ export function tableView(p: TableParts): TableView {
     fit: p.fit && fit(p.fit),
     activity: tableActivity(p.activity),
     sound: p.sound,
+    turn: null, handout: null,
   };
 }
 
@@ -128,12 +130,14 @@ const summary = ({ id, name, picture, play }: MapRow): MapSummary => ({
   widthPx: picture.widthPx, heightPx: picture.heightPx,
   size: play && { cols: play.grid.cols, rows: play.grid.rows },
   revealedCount: play ? countSquares(play.revealed) : 0,
+  note: null,
 });
 
 const dmToken = (t: TokenRow, map: MapRow): DmToken => ({
   id: t.id, kind: t.kind, name: t.name, label: t.label, art: t.art, size: t.size,
   conditions: [...t.conditions], col: t.at.col, row: t.at.row,
   shown: t.shown, inHiddenArea: inHiddenArea(t, map),
+  hp: null, lastHpChange: null, modifier: 0, note: null,
 });
 
 export interface DmParts {
@@ -167,7 +171,7 @@ export function dmView(p: DmParts): DmView {
       playersElsewhere: players.filter((t) => !placed.has(t.id)).map(({ id, name }) => ({ id, name })),
       lastAreaChange: lastAreaChange && { id: lastAreaChange.id, action: lastAreaChange.action },
     },
-    campaign: { edition: campaign.edition, playersMayMove: campaign.playersMayMove },
+    campaign: { edition: campaign.edition, playersMayMove: campaign.playersMayMove, showBloodied: false },
     tableView: {
       mapId: tableMap.id,
       centre: point(tableMap.play?.centre ?? { x: 0, y: 0 }), scale: tableMap.play?.scale ?? 1,
@@ -185,5 +189,6 @@ export function dmView(p: DmParts): DmView {
     activity: dmActivity(p.activity),
     lastTest: p.lastTest && testResult(p.lastTest),
     sound: p.sound,
+    fight: null, handouts: { list: '', up: null },
   };
 }

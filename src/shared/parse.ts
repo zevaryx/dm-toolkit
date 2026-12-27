@@ -1,7 +1,8 @@
-import { CONDITIONS, LIMITS, SCALES, SOUND_LIMITS, TOKEN_SIZES } from './protocol.ts';
+import { CONDITIONS, INFO_LIMITS, LIMITS, SCALES, SOUND_LIMITS, TOKEN_SIZES } from './protocol.ts';
 import type {
-  ClientMessage, Command, CommandName, CornerIndex, Grid, ItemStatus, PlayProblem, PlayState, Point,
-  ScreenCorner, SoundGroup, SoundStatus, Square, TableStatus, TestSample,
+  ClientMessage, CommandName, CommandOf, CornerIndex, FightGroup, FightLine, Grid, HandoutState, HpAction,
+  ItemStatus, PlayProblem, PlayState, Point, QuarterTurn, ScreenCorner, SoundGroup, SoundStatus, Square,
+  TableStatus, TestSample, Turn,
 } from './protocol.ts';
 import { STARTER_MAPS, STARTER_TOKENS } from './starters.ts';
 
@@ -14,6 +15,9 @@ const CORNERS: readonly ScreenCorner[] = ['top-left', 'top-right', 'bottom-right
 const PLAY_STATES: readonly PlayState[] = ['starting', 'playing', 'paused', 'waiting', 'blocked', 'failed'];
 const PLAY_PROBLEMS: readonly PlayProblem[] = ['cannot-play', 'missing', 'no-embed', 'gone',
   'no-internet', 'no-player', 'not-started', 'stuck', 'player-error'];
+const HP_ACTIONS: readonly HpAction[] = ['damage', 'heal', 'temp', 'max'];
+const QUARTER_TURNS: readonly QuarterTurn[] = [0, 90, 180, 270];
+const HANDOUT_STATES: readonly HandoutState[] = ['loading', 'shown', 'failed'];
 const MAX_NUDGE = 20;
 const LAST_SECOND = 119;
 const MIN_SCREEN = 200;
@@ -29,6 +33,10 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const BACKUP_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/;
 /** Control characters, and halves of a surrogate pair on their own. */
 const UNPRINTABLE = /[\p{Cc}\p{Cs}]/u;
+/** Every way to end a line. */
+const LINE_END = /\r\n|[\r\u0085\u2028\u2029]/g;
+/** What UNPRINTABLE has, but for line ends and tabs. */
+const UNPRINTABLE_IN_TEXT = /(?![\n\t])[\p{Cc}\p{Cs}]/gu;
 /** Zero-width characters and bidirectional controls, except where they build an emoji. */
 const INVISIBLE = new RegExp(
   '(?!' + [
@@ -43,7 +51,6 @@ const MAX_SET_LENGTH = 4 * Math.ceil(Math.ceil((LIMITS.squares * LIMITS.squares)
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 type Fields = Record<string, unknown>;
-type CommandOf<K extends CommandName> = Extract<Command, { name: K }>;
 
 function isFields(v: unknown): v is Fields {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -97,6 +104,16 @@ export function cleanName(v: unknown, max: number, min: 0 | 1 = 1): string | nul
   return isSavedName(name, max, min) ? name : null;
 }
 
+/**
+ * A text of several lines: line ends become \n, tabs stay, other control characters and lone
+ * surrogates go, and the end is trimmed. Null if it is not text or then has more than `max` code points.
+ */
+export function cleanText(v: unknown, max: number): string | null {
+  if (typeof v !== 'string') return null;
+  const text = v.replace(LINE_END, '\n').replace(UNPRINTABLE_IN_TEXT, '').trimEnd();
+  return [...text].length <= max ? text : null;
+}
+
 function parseSquare(v: unknown): Square | null {
   if (!isFields(v)) return null;
   const { col, row } = v;
@@ -118,15 +135,23 @@ function parseGrid(v: unknown): Grid | null {
   return { x0, y0, cellW, cellH, cols, rows };
 }
 
+function parseShownHandout(v: unknown): TableStatus['handout'] {
+  if (!isFields(v)) return null;
+  const { id, state } = v;
+  return isId(id) && oneOf(HANDOUT_STATES, state) ? { id, state } : null;
+}
+
 function parseStatus(v: unknown): TableStatus | null {
   if (!isFields(v) || !isFields(v.screen)) return null;
   const { w, h, dpr } = v.screen;
   const { audioReady, map } = v;
+  const handout = v.handout === null ? null : parseShownHandout(v.handout);
   if (!isIntIn(w, MIN_SCREEN, MAX_SCREEN) || !isIntIn(h, MIN_SCREEN, MAX_SCREEN)) return null;
   if (!isNumIn(dpr, MIN_DPR, MAX_DPR)) return null;
   if (typeof audioReady !== 'boolean') return null;
   if (map !== 'loading' && map !== 'ready' && map !== 'failed') return null;
-  return { screen: { w, h, dpr }, audioReady, map };
+  if (v.handout !== null && !handout) return null;
+  return { screen: { w, h, dpr }, audioReady, map, handout };
 }
 
 function parseSample(v: unknown): TestSample | null {
@@ -180,6 +205,64 @@ function parseSoundStatus(v: unknown): SoundStatus | null {
   const video = v.video === null ? null : parseVideoStatus(v.video);
   if (v.video !== null && !video) return null;
   return { ready, hasRoom, items: parsed, video };
+}
+
+const isScore = (v: unknown): v is number => isIntIn(v, INFO_LIMITS.minScore, INFO_LIMITS.maxScore);
+
+/**
+ * At most as many tokens as a fight has entries, none of them twice. Whether they and the lines fit
+ * together is for the server to answer, with 'limit', and that there are none with 'not-allowed'.
+ */
+function parseGroups(v: unknown): FightGroup[] | null {
+  if (!Array.isArray(v)) return null;
+  const known = new Set<string>();
+  const groups: FightGroup[] = [];
+  for (const item of v) {
+    if (!isFields(item)) return null;
+    const { tokenIds, score, modifier } = item;
+    if (!Array.isArray(tokenIds) || tokenIds.length === 0) return null;
+    if (score !== null && !isScore(score)) return null;
+    if (modifier !== null && !isIntIn(modifier, INFO_LIMITS.minModifier, INFO_LIMITS.maxModifier)) return null;
+    const ids: string[] = [];
+    for (const id of tokenIds) {
+      if (!isId(id) || known.has(id) || known.size === INFO_LIMITS.entries) return null;
+      known.add(id);
+      ids.push(id);
+    }
+    groups.push({ tokenIds: ids, score, modifier });
+  }
+  return groups;
+}
+
+function parseLines(v: unknown): FightLine[] | null {
+  if (!Array.isArray(v) || v.length > INFO_LIMITS.entries) return null;
+  const lines: FightLine[] = [];
+  for (const item of v) {
+    if (!isFields(item)) return null;
+    const text = cleanName(item.text, INFO_LIMITS.line);
+    if (text === null || !isScore(item.score)) return null;
+    lines.push({ text, score: item.score });
+  }
+  return lines;
+}
+
+/** Only a fight that has started has a turn, so the round is at least 1. */
+function parseTurn(v: unknown): Turn | null {
+  if (!isFields(v)) return null;
+  const { round, entryId } = v;
+  return isIntIn(round, 1, Number.MAX_SAFE_INTEGER) && isId(entryId) ? { round, entryId } : null;
+}
+
+function parseTargets(v: unknown, mayHalve: boolean): { id: string; half: boolean }[] | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > INFO_LIMITS.targets) return null;
+  const targets = new Map<string, { id: string; half: boolean }>();
+  for (const item of v) {
+    if (!isFields(item)) return null;
+    const { id, half } = item;
+    if (!isId(id) || targets.has(id) || !isBool(half) || (half && !mayHalve)) return null;
+    targets.set(id, { id, half });
+  }
+  return [...targets.values()];
 }
 
 /** One parser per command. Each builds a new object from named fields only. */
@@ -248,7 +331,7 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
   },
   'map.delete': ({ mapId }) => (isId(mapId) ? { name: 'map.delete', mapId } : null),
   'token.add': (c) => {
-    const { mapId, kind, art, size, count } = c;
+    const { mapId, kind, art, size, count, hp } = c;
     if (kind !== 'player' && kind !== 'monster') return null;
     const text = cleanName(c.text, kind === 'player' ? LIMITS.name : LIMITS.privateName);
     const label = cleanName(c.label, LIMITS.name, 0);
@@ -256,7 +339,8 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
     if (!isId(mapId) || text === null || label === null || !near) return null;
     if (typeof art !== 'string' || !STARTER_TOKENS.some((t) => t.id === art)) return null;
     if (!oneOf(TOKEN_SIZES, size) || !isIntIn(count, 1, LIMITS.addAtOnce)) return null;
-    return { name: 'token.add', mapId, kind, art, text, label, size, count, near };
+    if (hp !== null && !isIntIn(hp, 1, INFO_LIMITS.hp)) return null;
+    return { name: 'token.add', mapId, kind, art, text, label, size, count, near, hp };
   },
   'token.edit': (c) => {
     // The kind is not sent, so the server holds a player's name to the shorter limit.
@@ -315,6 +399,62 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
     edition === '2024' || edition === '2014' ? { name: 'campaign.edition', edition } : null,
   'campaign.moves': ({ allowed }) =>
     isBool(allowed) ? { name: 'campaign.moves', allowed } : null,
+  'campaign.bloodied': ({ shown }) =>
+    isBool(shown) ? { name: 'campaign.bloodied', shown } : null,
+  'fight.make': (c) => {
+    const { mapId } = c;
+    const groups = parseGroups(c.groups);
+    const lines = parseLines(c.lines);
+    return isId(mapId) && groups && lines ? { name: 'fight.make', mapId, groups, lines } : null;
+  },
+  'fight.add': (c) => {
+    const { fightId } = c;
+    const groups = parseGroups(c.groups);
+    const lines = parseLines(c.lines);
+    return isId(fightId) && groups && lines ? { name: 'fight.add', fightId, groups, lines } : null;
+  },
+  'fight.start': ({ fightId }) => (isId(fightId) ? { name: 'fight.start', fightId } : null),
+  'fight.next': (c) => {
+    const seen = parseTurn(c.seen);
+    return seen && { name: 'fight.next', seen };
+  },
+  'fight.previous': (c) => {
+    const seen = parseTurn(c.seen);
+    return seen && { name: 'fight.previous', seen };
+  },
+  'fight.score': ({ entryId, score }) =>
+    isId(entryId) && isScore(score) ? { name: 'fight.score', entryId, score } : null,
+  'fight.move': ({ entryId, beforeId }) =>
+    isId(entryId) && (beforeId === null || isId(beforeId)) ? { name: 'fight.move', entryId, beforeId } : null,
+  'fight.out': ({ entryId, out }) =>
+    isId(entryId) && isBool(out) ? { name: 'fight.out', entryId, out } : null,
+  'fight.end': ({ fightId }) => (isId(fightId) ? { name: 'fight.end', fightId } : null),
+  'hp.change': (c) => {
+    const { what, amount } = c;
+    if (!oneOf(HP_ACTIONS, what) || !isIntIn(amount, what === 'temp' ? 0 : 1, INFO_LIMITS.hp)) return null;
+    const targets = parseTargets(c.targets, what === 'damage');
+    return targets && { name: 'hp.change', what, amount, targets };
+  },
+  'hp.undo': ({ changeId }) => (isId(changeId) ? { name: 'hp.undo', changeId } : null),
+  'handout.text': (c) => {
+    // An empty body is for the server to answer, with 'bad-text'.
+    const text = cleanName(c.text, INFO_LIMITS.handoutName);
+    const body = cleanText(c.body, INFO_LIMITS.handoutText);
+    return text !== null && body !== null ? { name: 'handout.text', text, body } : null;
+  },
+  'handout.edit': (c) => {
+    const { handoutId, base } = c;
+    const text = cleanName(c.text, INFO_LIMITS.handoutName);
+    if (!isId(handoutId) || text === null) return null;
+    if (c.body === null && base === null) return { name: 'handout.edit', handoutId, text, body: null, base };
+    const body = cleanText(c.body, INFO_LIMITS.handoutText);
+    return body !== null && isId(base) ? { name: 'handout.edit', handoutId, text, body, base } : null;
+  },
+  'handout.turn': ({ handoutId, turn }) =>
+    isId(handoutId) && oneOf(QUARTER_TURNS, turn) ? { name: 'handout.turn', handoutId, turn } : null,
+  'handout.show': ({ handoutId }) => (isId(handoutId) ? { name: 'handout.show', handoutId } : null),
+  'handout.hide': ({ handoutId }) => (isId(handoutId) ? { name: 'handout.hide', handoutId } : null),
+  'handout.delete': ({ handoutId }) => (isId(handoutId) ? { name: 'handout.delete', handoutId } : null),
   'backup.make': () => ({ name: 'backup.make' }),
   'backup.restore': ({ backupId }) =>
     typeof backupId === 'string' && BACKUP_ID.test(backupId)

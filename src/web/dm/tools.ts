@@ -1,7 +1,7 @@
 /** Which tool is on, the action bar it shows, and the keys that work while the map has focus. */
 import type { Point, Square } from '../../shared/protocol.ts';
 import type { DmContext } from './context.ts';
-import { announce, byId, el } from './dom.ts';
+import { announce, el } from './dom.ts';
 import type { Gesture, MapStage } from './stage.ts';
 
 export const NOT_SENT = 'Not sent. Try again.';
@@ -106,7 +106,7 @@ export function createTools({ stage, ctx }: MapParts, tools: Record<ToolName, To
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || el('app').hidden || el('app').hasAttribute('data-grid')) return;
-    if (byId('confirm', HTMLDialogElement).open) return;
+    if (document.querySelector('dialog[open]')) return;
     // Esc in a panel belongs to the panel.
     if (e.defaultPrevented || (e.target instanceof Node && el('panel').contains(e.target))) return;
     if (stage.cancelDrag() || tools[name].clear()) return;

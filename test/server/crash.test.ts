@@ -64,7 +64,7 @@ async function round(t: TestContext, seed: number): Promise<number> {
   const gridId = dm.dm.open.play?.gridId ?? '';
   const near = { col: 0, row: 0 };
   const add = await dm.send({
-    name: 'token.add', mapId, kind: 'player', art: 'fighter', text: 'Kira', label: '', size: 'medium', count: 1, near,
+    name: 'token.add', mapId, kind: 'player', art: 'fighter', text: 'Kira', label: '', size: 'medium', count: 1, near, hp: null,
   });
   assert.ok(add.ok && add.id);
   const kira = add.id;
@@ -87,7 +87,7 @@ async function round(t: TestContext, seed: number): Promise<number> {
     send({ name: 'areas.set', gridId, action: 'hide', squares: encodeSet(one) });
     if (i % 5 === 0) {
       send({
-        name: 'token.add', mapId, kind: 'monster', art: 'rat', text: `G${i}`, label: '', size: 'tiny', count: 5, near,
+        name: 'token.add', mapId, kind: 'monster', art: 'rat', text: `G${i}`, label: '', size: 'tiny', count: 5, near, hp: null,
       }, i);
     }
     await new Promise((resolve) => setTimeout(resolve, 45)); // under the limit of messages a second

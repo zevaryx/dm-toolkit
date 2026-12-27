@@ -10,6 +10,7 @@ import {
   screenTitle, sizeName, textField, tidy, toggle, tokenArt, TOKEN_DELETED, uid,
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
+import { createSeveral } from './several.ts';
 
 const NO_NAME = 'Enter a name.';
 const FULL_MAP = `This map has ${LIMITS.tokensOnMap} tokens. Delete some first.`;
@@ -67,7 +68,7 @@ function tokenRow(token: DmToken, open: (id: string) => void): Row<DmToken> {
 }
 
 export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPanel {
-  type Screen = 'list' | 'add' | 'details';
+  type Screen = 'list' | 'add' | 'several' | 'details';
   let screen: Screen = 'list';
   const note = createNote(host);
 
@@ -82,6 +83,16 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   const addButton = pressButton('Add token', { icon: 'add', look: 'primary' }, () => {
     note.clear();
     show('add');
+  });
+  const severalButton = pressButton('Several tokens', {}, () => {
+    note.clear();
+    show('several');
+    several.shown();
+  });
+  severalButton.hidden = true; // until several.ts is built
+  const several = createSeveral(ctx, () => {
+    show('list');
+    severalButton.focus();
   });
   const noGrid = h('p', { class: 'pn-hint', id: uid() }, 'Grid not set. Set the grid of this map in Maps to add tokens.');
   const empty = h('p', { class: 'pn-empty' }, 'No tokens on this map. Add a player or a monster.');
@@ -127,7 +138,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   const players = group('Players');
   const monsters = group('Monsters');
   players.element.append(missing);
-  const listScreen = h('div', {}, h('div', { class: 'pn-title' }, listTitle), moves.element, addButton,
+  const listScreen = h('div', {}, h('div', { class: 'pn-title' }, listTitle), moves.element, addButton, severalButton,
     noGrid, empty, players.element, monsters.element);
 
   // ---- Adding
@@ -234,7 +245,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     const isPlayer = kind.value() === 'player';
     const result = await ctx.send({
       name: 'token.add', mapId: view.open.id, kind: kind.value(), art: art.value(), ...names,
-      size: newSize.value(), near: ctx.middleSquare(),
+      size: newSize.value(), near: ctx.middleSquare(), hp: null,
     });
     if (!result.ok) {
       setText(addError, errorText(result.error, {
@@ -304,6 +315,14 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
       ...boxes.map(({ condition, input }) => h('label', {}, input, h('span', {}, conditionName(condition))))),
     conditionHint);
 
+  const hitPoints = pressButton('Hit points', {}, () => {
+    if (token) ctx.openHitPoints([token.id]);
+  });
+  const tokenNote = pressButton('Note', { icon: 'note' }, () => {
+    if (token) ctx.openNote({ kind: 'token', id: token.id });
+  });
+  const info = h('div', { class: 'pn-info', hidden: true }, hitPoints, tokenNote); // until their screens are built
+
   const name = nameField();
   const privateName = privateField();
   const label = labelField();
@@ -330,7 +349,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   }));
   const detailsScreen = h('div', {}, details.element,
     h('div', { class: 'pn-identity' }, bigArt.element, h('div', {}, details.heading, about)),
-    detailsError, shown.element, unseen, conditionBox, editForm,
+    detailsError, shown.element, unseen, info, conditionBox, editForm,
     h('div', { class: 'pn-end' }, takeOff, remove));
 
   const edited = (): HTMLInputElement[] => [name.input, privateName.input, label.input];
@@ -466,6 +485,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     screen = next;
     listScreen.hidden = next !== 'list';
     addScreen.hidden = next !== 'add';
+    several.element.hidden = next !== 'several';
     detailsScreen.hidden = next !== 'details';
     if (next === 'add') title.heading.focus();
     update();
@@ -487,7 +507,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     if (screen === 'details') updateDetails(view);
   }
 
-  host.append(note.element, listScreen, addScreen, detailsScreen);
+  host.append(note.element, listScreen, addScreen, several.element, detailsScreen);
   clearAdd();
   show('list');
   ctx.onChange(update);

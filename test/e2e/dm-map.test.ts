@@ -32,7 +32,7 @@ async function openTable(t: TestContext, server: Server): Promise<Table> {
     if (message.t === 'view' && message.view.role === 'table') view = message.view;
   });
   await until(() => view !== null, 'the table view');
-  const status = { screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready' } as const;
+  const status = { screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready', handout: null } as const;
   socket.send(JSON.stringify({ t: 'cmd', id: 1, cmd: { name: 'table.status', status } }));
   return {
     view() {

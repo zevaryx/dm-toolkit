@@ -24,7 +24,7 @@ export const DM: Actor = { kind: 'screen', role: 'dm', connId: 'd1', clientId: '
 export const DM2: Actor = { kind: 'screen', role: 'dm', connId: 'd2', clientId: 'phone' };
 export const TABLE: Actor = { kind: 'screen', role: 'table', connId: 't1', clientId: 'pi' };
 export const FULL_HD: TableStatus = {
-  screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready',
+  screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready', handout: null,
 };
 export const SAMPLE_GRID: Grid = { x0: 0, y0: 0, cellW: 50, cellH: 50, cols: 40, rows: 22 };
 
@@ -131,7 +131,7 @@ export async function campaignRig(t: TestContext, dir?: string): Promise<Campaig
       const id = await ok(r.dm({
         name: 'token.add', mapId: r.mapId(), kind: o.kind ?? 'player', art: 'goblin',
         text: o.name ?? 'Kira', label: o.label ?? '', size: o.size ?? 'medium', count: 1,
-        near: o.near ?? { col: 5, row: 5 },
+        near: o.near ?? { col: 5, row: 5 }, hp: null,
       }));
       return r.token(id);
     },

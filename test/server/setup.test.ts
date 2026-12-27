@@ -6,7 +6,7 @@ import { defaultCorners } from '../../src/shared/fit.ts';
 import type { ErrorCode, Fit, FitDraft, Result, TableStatus } from '../../src/shared/protocol.ts';
 
 const VIDEO = 'https://youtu.be/M7lc1UVf-VE';
-const FULL_HD: TableStatus = { screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready' };
+const FULL_HD: TableStatus = { screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready', handout: null };
 
 const savedFit = (): Fit => ({
   screen: { w: 1920, h: 1080 },

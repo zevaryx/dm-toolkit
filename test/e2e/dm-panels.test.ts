@@ -652,7 +652,7 @@ test('players who do not fit the map are named', async (t) => {
   };
   const mapId = d.view().open.id;
   for (const [text, size] of [['Tom', 'medium'], ['Kira', 'gargantuan']] as const) {
-    await must({ name: 'token.add', mapId, kind: 'player', art: 'fighter', text, label: '', size, count: 1, near: { col: 5, row: 5 } });
+    await must({ name: 'token.add', mapId, kind: 'player', art: 'fighter', text, label: '', size, count: 1, near: { col: 5, row: 5 }, hp: null });
   }
   const small = await must({ name: 'map.starter', starterId: 'cave' });
   await until(() => d.view().maps.some((m) => m.id === small), 'the cave');

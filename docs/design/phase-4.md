@@ -256,7 +256,7 @@ export interface ShownHandout {
 prepare(file: string, signal?: AbortSignal, use?: 'map' | 'handout'): Promise<PreparedPicture>;   // default map
 has(pictureId: string): Promise<boolean>;
 
-// setup.ts: the best state of all tables for this address. Null without a table
+// setup.ts: `failed` if any table says so, else `loading` if any does, else `shown`. Null without a table
 handoutState(address: string): HandoutState | null;
 
 // session.ts gains. All throw Refused('busy') during a restore
@@ -311,11 +311,11 @@ Hit point vectors, as now/max/temp:
 | That entry's token | `TableView.turn` |
 |---|---|
 | Visible at the table | `{ tokenId }`, its public id. The page makes the words from the label |
-| A known player, in the dark or not on this map | `{ name }`. The same for both reasons |
+| A player that is `shown` and `known`, but in the dark or not on this map | `{ name }`. The same for both reasons. A player set to **Hidden from players** gives `null`, even if known |
 | Anything else, or no entry | `null` |
 
 **One place.** The session's `store.change` calls `keepTableTurn` after every transaction, inside it:
-1. Players visible at the table become `known`. `token.edit` clears it when the name changes.
+1. Players visible at the table become `known`, but only while at least one table is connected. `tableJoined` runs the same step before that table's first view. It writes only if a value changes, a failed save does not refuse the table, and it is skipped during a restore. `token.edit` clears `known` when the name changes.
 2. If the entry with the turn can be shown, `shown_id` becomes that entry. Otherwise it stays.
 
 So reveal, hide, move, table map, grid and restore need no code of their own, and none can be forgotten. The feed compares whole table views, so when nothing changed there is no message and no new `rev`.
@@ -335,7 +335,7 @@ So reveal, hide, move, table map, grid and restore need no code of their own, an
 | Fight ended, or its map deleted | The mark goes, if there was one |
 | Restart | The same as before |
 
-**Accepted, as the interface says:** a mark that goes and is not replaced means a hidden turn or the end of the fight. The two give the same bytes, and the leak test proves it. Also accepted: the order in which visible creatures act, and that a long wait may be a hidden turn. "Known" means the token could be seen at the table, even if the light did not reach it or no table was connected.
+**Accepted, as the interface says:** a mark that goes and is not replaced means a hidden turn or the end of the fight. The two give the same bytes, and the leak test proves it. Also accepted: the order in which visible creatures act, and that a long wait may be a hidden turn. "Known" means the token could be seen at the table, even if the light did not reach it.
 
 ### What a table client can learn
 
@@ -361,6 +361,7 @@ The request guard checks `Origin` only for POST. **Every write here is therefore
 - Strangers and unknown ids get the plain 404 on the DM's GET routes. No GET has a side effect.
 - **A version** is a new random 22-character id at every save. After a restore an old version still means exactly that text, which a counter would not. An empty note deletes the row, and its version is null.
 - **`list`** is a random id, new at every start, handout change and restore.
+- **Order of checks on a write:** `isDm()` before the body is read and before any lookup (401), and again right before the save, as uploads do.
 - `http.ts` exports its body reader with the size as a parameter. Join keeps 1 KB.
 - **`/handout/*` headers:** exactly `image/jpeg`, `nosniff`, `no-store`, `Cross-Origin-Resource-Policy: same-origin`, no ETag, no name. The page CSP needs no change.
 
@@ -418,7 +419,7 @@ export interface HandoutLayer {
 - **Text:** `textContent` only, `pre-wrap`, `dir="auto"`, twice, the upper one turned. One size for both.
 - **Loading.** `fetch`, a `blob:` address, `img.decode()`, then the layer changes in one step. Until then, and if it fails, the table keeps what it showed before, the last handout too. **Take down removes everything at once.** A new turn, text or box for the same address needs no loading.
 - **Load order.** The board keeps at most 5 tile requests instead of 6, so one of the browser's 6 connections is free for the handout.
-- **State:** `loading`; `shown` once the layer is visible; `failed` after a 404 (no retry for that address) or a network error (again every 3 s). It goes out with `table.status` at once. The server ignores states for other addresses.
+- **State:** `loading`; `shown` once the layer is visible; `failed` after a 404 (no retry for that address) or a network error (again every 3 s). It goes out with `table.status` at once. The server drops states for other addresses and stores nothing of them. Any device on the network can send a state, so it decides only what the DM reads. It calls `changed('soon')` only if the combined state changes, at most once per 250 ms in total, with the last state always delivered, and it never runs `updateTable`.
 - **Held tokens:** a handout that appears ends the hold with no message, and nothing can be picked up while it is up.
 
 ## 11. DM page
@@ -492,6 +493,8 @@ B, C1 and C2 need only the first commit to start, and A's server for their end-t
 | Hit points | Every change on hidden tokens; on a visible one without crossing half; crossing it with the setting off |
 | Notes, handouts | Marker words; handouts added, edited, turned and deleted without being shown |
 | A shown handout | Same pixels, other name and EXIF text. Its address afterwards, the DM's ids and random ids all give the tile 404 |
+| More tables | A second table that connects and one that reconnects during a hidden turn: their first view equals the connected table's, `rev` included |
+| Not known | A known player set to hidden while marked; a rename in the dark; a player placed in the light with no table connected, then moved into the dark |
 | Restart | A separate test: stop and start during a hidden turn. The views before and after are equal but for ids |
 
 By hand: a Pi 4 with a handout over a large map, photos from an iPhone and an Android phone, reading a text from both long sides.

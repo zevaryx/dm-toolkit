@@ -76,7 +76,8 @@ const no = (error: ErrorCode): Result => ({ ok: false, error });
 
 function sameStatus(a: TableStatus, b: TableStatus): boolean {
   return a.screen.w === b.screen.w && a.screen.h === b.screen.h && a.screen.dpr === b.screen.dpr &&
-    a.audioReady === b.audioReady && a.map === b.map;
+    a.audioReady === b.audioReady && a.map === b.map &&
+    a.handout?.id === b.handout?.id && a.handout?.state === b.handout?.state;
 }
 
 /** True while the corners are where the app put them for this size. */

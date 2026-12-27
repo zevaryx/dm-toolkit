@@ -6,9 +6,10 @@ import { STARTER_MAPS } from '../../shared/starters.ts';
 import type { DmContext } from './context.ts';
 import { announce, ask, setText } from './dom.ts';
 import { createGridSteps } from './grid-steps.ts';
+import { createHandouts } from './handouts.ts';
 import {
-  createNote, errorLine, errorText, h, icon, isOnScreen, isWide, keyedList, LOCKED, oneAtATime, onWidth,
-  pressButton, screenTitle, textField, tidy, uid,
+  choice, createNote, errorLine, errorText, h, icon, isOnScreen, isWide, keyedList, LOCKED, oneAtATime,
+  onWidth, pressButton, screenTitle, textField, tidy, uid,
 } from './panel-ui.ts';
 import type { IconName, Row } from './panel-ui.ts';
 import { showAtTable } from './table-tool.ts';
@@ -158,9 +159,11 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
       title.focus();
       say(`"${map.name}" deleted.`);
     }));
+    const mapNote = pressButton('Note', { icon: 'note' }, () => ctx.openNote({ kind: 'map', id }));
+    mapNote.hidden = true; // until note-sheet.ts is built
     const deleteWhy = h('p', { class: 'pn-hint', id: uid() }, AT_TABLE);
     const gridWhy = h('p', { class: 'pn-hint', id: uid() }, `Grid is off. ${LOCKED}`);
-    const actions = h('div', { class: 'pn-actions' }, rename, setGrid, remove);
+    const actions = h('div', { class: 'pn-actions' }, rename, setGrid, mapNote, remove);
     const extra = h('div', { class: 'pn-extra', id: uid(), hidden: true }, actions, form, gridWhy, deleteWhy);
     more.setAttribute('aria-expanded', 'false');
     more.setAttribute('aria-controls', extra.id);
@@ -198,7 +201,8 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
         deleteWhy.hidden = !isAtTable;
         gridWhy.hidden = !gridLocked;
         for (const [button, words] of [
-          [open, 'Open'], [showButton, 'Show at table'], [more, 'More'], [rename, 'Rename'], [setGrid, 'Grid'], [remove, 'Delete'],
+          [open, 'Open'], [showButton, 'Show at table'], [more, 'More'], [rename, 'Rename'], [setGrid, 'Grid'],
+          [mapNote, 'Note'], [remove, 'Delete'],
         ] as const) button.setAttribute('aria-label', `${words}: ${now.name}`);
       },
     };
@@ -379,6 +383,21 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     }
   }
 
+  // ---- Handouts
+
+  const handouts = createHandouts(ctx);
+  const what = choice<'maps' | 'handouts'>('Maps or handouts',
+    [{ value: 'maps', text: 'Maps' }, { value: 'handouts', text: 'Handouts' }], 'pn-segments', (value) => {
+      quiet();
+      mapScreens.hidden = value !== 'maps';
+      handouts.element.hidden = value !== 'handouts';
+      host.scrollTop = 0;
+      if (value === 'handouts') handouts.shown();
+    });
+  what.element.hidden = true; // until handouts.ts is built
+  handouts.element.hidden = true;
+  const mapScreens = h('div', {}, note.element, problem, listScreen, addScreen);
+
   // ---- What the server says
 
   let screen: 'list' | 'add' = 'list';
@@ -402,7 +421,7 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     arrive();
   }
 
-  host.append(note.element, problem, listScreen, addScreen);
+  host.append(what.element, mapScreens, handouts.element);
   updateAdd();
   show('list');
   onWidth(update);

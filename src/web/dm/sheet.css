@@ -1,0 +1,19 @@
+/* Small screens (sheet.ts): a dialog from the bottom on a phone, the place of the panel's content on a laptop. */
+#panel:has(> #sheet:not([hidden])) > :not(#sheet) { display: none; }
+#panel > #sheet { padding: 0; overflow: hidden; }
+.sheet { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.sheet .sheet-head {
+  display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.sheet .sheet-head h2 { min-width: 0; }
+.sheet .sheet-head .pn-button { flex: none; }
+.sheet .sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px; }
+
+#sheet-dialog {
+  position: fixed; inset: auto 0 0; width: 100%; max-width: none; max-height: calc(100vh - 24px); margin: 0; padding: 0; overflow: hidden;
+  border-width: 1px 0 0; border-radius: var(--r3) var(--r3) 0 0;
+}
+@supports (height: 1dvh) { #sheet-dialog { max-height: calc(100dvh - 24px); } }
+#sheet-dialog[open] { display: flex; flex-direction: column; }
+#sheet-dialog .sheet { flex: 0 1 auto; height: auto; padding-bottom: env(safe-area-inset-bottom); }

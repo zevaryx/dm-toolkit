@@ -7,20 +7,26 @@ import { createAreas } from './areas.ts';
 import { createCampaignPanel } from './campaign-panel.ts';
 import type { DmContext, Tab } from './context.ts';
 import { announce, button, el, setText, setUpDialog } from './dom.ts';
+import { createFightPanel } from './fight-panel.ts';
 import { createFit } from './fit.ts';
 import type { Ask } from './fit.ts';
+import { createHandoutBar } from './handout-bar.ts';
+import { createHpSheet } from './hp-sheet.ts';
 import { createJoin, readSession } from './join.ts';
 import { createMoveTool } from './map.ts';
 import { createMapsPanel } from './maps-panel.ts';
 import { createMeasure } from './measure.ts';
+import { createNoteSheet } from './note-sheet.ts';
 import { isWide, onWidth, STORAGE_FAILED, WIDE } from './panel-ui.ts';
 import { createSetup } from './setup.ts';
+import { closeSheet } from './sheet.ts';
 import { createSoundPanel } from './sound-panel.ts';
 import { createStage } from './stage.ts';
 import { createTableTool, showAtTable } from './table-tool.ts';
 import { createTokensPanel } from './tokens-panel.ts';
 import { createTools, UNLOCK_FIRST } from './tools.ts';
 import type { Tools } from './tools.ts';
+import { createTurnStrip } from './turn-strip.ts';
 
 /** A drop shorter than this is not shown, so waking a phone looks seamless. */
 const QUIET_MS = 1000;
@@ -28,7 +34,7 @@ const QUIET_MS = 1000;
 const OFFLINE_MS = 5000;
 const SAVED_MS = 5000;
 const NOTICE_MS = 10_000;
-const TABS: readonly Tab[] = ['map', 'tokens', 'sound', 'maps', 'setup'];
+const TABS: readonly Tab[] = ['map', 'tokens', 'fight', 'sound', 'maps', 'setup'];
 
 type Link = 'live' | 'quiet' | 'reconnecting' | 'offline';
 
@@ -75,8 +81,12 @@ const ctx: DmContext = {
     return stage.nearestSquare({ x: w / 2, y: h / 2 });
   },
   showTab,
+  openHitPoints: (tokenIds, halfIds = []) => hpSheet.open(tokenIds, halfIds),
+  openNote: (at) => noteSheet.open(at),
   stage,
 };
+const hpSheet = createHpSheet(ctx);
+const noteSheet = createNoteSheet(ctx);
 const parts = { ctx, stage };
 const isOn = (name: ReturnType<Tools['current']>) => (): boolean => tools?.current() === name;
 let tools: Tools | null = null;
@@ -89,7 +99,13 @@ tools = createTools(parts, {
   move: moveTool, measure, areas: createAreas(parts, isOn('areas')), table: createTableTool(parts, isOn('table'), notify),
 });
 tools.render();
+createHandoutBar(el('handout-bar'), ctx);
+createTurnStrip(el('turn-strip'), ctx);
+button('map-note').addEventListener('click', () => {
+  if (view) ctx.openNote({ kind: 'map', id: view.open.id });
+});
 const tokensPanel = createTokensPanel(el('tokens'), ctx);
+createFightPanel(el('fight'), ctx);
 /** The page's one player. It stays outside the tabs, so that a video is never taken out of the page. */
 const output = createOutput({
   videoHost: el('youtube'),
@@ -118,6 +134,10 @@ const join = createJoin(start);
 let shownTab: Tab = 'map';
 let panelTab: Exclude<Tab, 'map'> = 'tokens';
 function showTab(tab: Tab): void {
+  closeSheet();
+  placeTab(tab);
+}
+function placeTab(tab: Tab): void {
   const hadSound = !el('sound').hidden && el('app').dataset['tab'] !== 'map';
   shownTab = tab;
   if (tab !== 'map') panelTab = tab;
@@ -132,7 +152,7 @@ function showTab(tab: Tab): void {
   if (hasSound && !hadSound) soundPanel.shown();
   if (!hasSound && hadSound) soundPanel.left();
 }
-onWidth(() => showTab(shownTab));
+onWidth(() => placeTab(shownTab));
 
 /** A message on every tab that goes by itself. */
 function notify(text: string): void {
@@ -319,6 +339,7 @@ function start(): void {
 
 function signedOut(state: 'none' | 'expired'): void {
   window.clearTimeout(linkTimer);
+  closeSheet();
   const old = connection;
   connection = null;
   old?.close();

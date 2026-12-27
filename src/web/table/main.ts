@@ -271,7 +271,7 @@ function sendStatus(settled = false): void {
   window.clearTimeout(resizeTimer);
   settling = '';
   if (!sendable || (!urgent && !resized)) return;
-  sentStatus = { screen, audioReady: output.ready(), map: picture.state() };
+  sentStatus = { screen, audioReady: output.ready(), map: picture.state(), handout: null };
   send({ name: 'table.status', status: sentStatus });
 }
 

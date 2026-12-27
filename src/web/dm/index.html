@@ -34,6 +34,7 @@
     <button id="try-now" type="button" hidden>Try now</button>
     <p id="table-locked" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></svg> Table locked</p>
   </header>
+  <div id="handout-bar" hidden></div>
 
   <p id="notice-storage" class="notice warn page-notice" role="alert" hidden></p>
   <p id="notice-saved" class="notice page-notice" hidden>Table fit saved.</p>
@@ -55,6 +56,7 @@
         <button type="button" data-tool="areas" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4zM4 12h16M12 4v16"/><path d="M12.5 19.5l7-7M12.5 15.5l3-3M16.5 19.5l3-3" stroke-width="1.5"/></svg> Areas</button>
         <button type="button" data-tool="table" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18v12H3zM12 9.5v5M9.5 12h5"/></svg> Table</button>
       </div>
+      <div id="turn-strip" role="group" aria-label="Turn" hidden></div>
       <div id="notices">
         <p id="notice-offline" class="notice warn" hidden>Not connected. Trying again.</p>
         <p id="notice-table" class="notice warn" hidden></p>
@@ -73,6 +75,7 @@
         <span id="drag-label" class="map-label" aria-hidden="true" hidden></span>
         <div id="dim" hidden></div>
         <svg id="overlay"></svg>
+        <button id="map-note" type="button" class="icon" aria-label="Map note" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM15 3v4h4M8.5 12h7M8.5 16h5"/></svg></button>
         <div id="zoom" role="group" aria-label="Zoom">
           <button id="zoom-in" type="button" class="icon" aria-label="Zoom in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
           <button id="zoom-out" type="button" class="icon" aria-label="Zoom out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
@@ -90,6 +93,8 @@
             <div class="tool-head"><h2>Move</h2><p id="move-label" class="pad-label"></p></div>
             <div class="tool-text"><p id="move-text"></p></div>
             <div id="move-buttons" class="tool-buttons" hidden>
+              <button id="token-hp" type="button" hidden>Hit points</button>
+              <button id="token-note" type="button" hidden>Note</button>
               <button id="token-shown" type="button"></button>
               <button id="token-edit" type="button">Edit</button>
             </div>
@@ -140,6 +145,7 @@
     <nav id="tabs" aria-label="Views">
       <button id="tab-map" type="button" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/></svg> Map</button>
       <button id="tab-tokens" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 3.5-7 8-7s8 2 8 7"/></svg> Tokens</button>
+      <button id="tab-fight" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l12 12M4 4h3.5L18 14.5M20 4L8 16M20 4h-3.5L6 14.5M4.5 14.5l5 5M19.5 14.5l-5 5M7 17l-3 3M17 17l3 3"/></svg> Initiative</button>
       <button id="tab-sound" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg> Sound</button>
       <button id="tab-maps" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h14v14H7zM17 7V3H3v14h4"/></svg> Maps</button>
       <button id="tab-setup" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg> Setup</button>
@@ -148,6 +154,7 @@
     <section id="grid-steps" aria-label="Grid" hidden></section>
     <div id="panel">
       <section id="tokens" aria-label="Tokens" hidden></section>
+      <section id="fight" aria-label="Initiative" hidden></section>
       <section id="sound" aria-label="Sound" hidden></section>
       <section id="maps" aria-label="Maps" hidden></section>
       <section id="setup" aria-labelledby="setup-heading" hidden>
@@ -202,6 +209,7 @@
       <button id="sign-out" type="button">Sign out this device</button>
       <p id="signout-error" class="error" role="alert"></p>
       </section>
+      <section id="sheet" aria-labelledby="sheet-title" hidden></section>
     </div>
   </div>
 
@@ -278,6 +286,7 @@
 </div>
 
 <p id="live" class="sr" aria-live="polite"></p>
+<dialog id="sheet-dialog" aria-labelledby="sheet-title"></dialog>
 <dialog id="confirm" aria-labelledby="confirm-text">
   <p id="confirm-text"></p>
   <div class="row actions">
