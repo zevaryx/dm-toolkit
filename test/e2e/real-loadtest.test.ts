@@ -102,14 +102,11 @@ async function videoFailure(t: TestContext, youtube: 'unreachable' | 'never-read
   });
   const dm = await startDmClient(t, server.url);
   await dm.waitFor((v) => v.table?.audioReady === true, 'a table with sound');
-  await table.page.evaluate(() => void ((window as unknown as { old: boolean }).old = true));
   const from = performance.now();
   await dm.must({ name: 'test.start', url: 'https://youtu.be/M7lc1UVf-VE' });
   await until(() => dm.view().lastTest !== null, 'the result', 30_000);
   assert.deepEqual(dm.view().lastTest?.reasons, ['video-not-loaded']);
   t.diagnostic(`${youtube}: result after ${(performance.now() - from).toFixed(0)} ms`);
-  await until(async () => table.page.evaluate(() => !(window as unknown as { old?: boolean }).old).catch(() => false),
-    'the table to reload');
   await recovered(dm, table.page);
 }
 

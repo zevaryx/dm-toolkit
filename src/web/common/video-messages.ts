@@ -1,7 +1,7 @@
 /** What a page and the framed YouTube player say to each other. Both sides check what they get. */
 
 export type ToPlayer =
-  | { t: 'load'; videoId: string; atSec: number; loop: boolean }   // the same video while paused: goes on
+  | { t: 'load'; videoId: string; atSec: number; loop: boolean }   // the same video: goes on, with this `loop`
   | { t: 'volume'; to: number; ms: number };                       // 0..100, stepped inside the frame
 export type FromPlayer =
   | { t: 'ready' } | { t: 'no-script' } | { t: 'blocked' } | { t: 'error'; code: number }

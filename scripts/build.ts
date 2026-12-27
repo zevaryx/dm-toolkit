@@ -1,4 +1,4 @@
-/** Bundles the two pages into dist/web and writes the build hash. */
+/** Bundles the three pages into dist/web and writes the build hash. */
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
-const PAGES = ['dm', 'table'] as const;
+const PAGES = ['dm', 'table', 'player'] as const;
 const SOURCES = ['index.html', 'main.ts', 'style.css'] as const;
 
 async function bundle(entry: string, buildId: string): Promise<Uint8Array> {
@@ -32,7 +32,7 @@ async function styles(folder: string): Promise<Buffer> {
   return Buffer.from(parts.join('\n'));
 }
 
-/** Builds `<root>/src/web/{dm,table}` into `<root>/dist/web` and returns the build hash. */
+/** Builds `<root>/src/web/{dm,table,player}` into `<root>/dist/web` and returns the build hash. */
 export async function buildWeb(root: string): Promise<string> {
   const source = (page: string, file: string): string => join(root, 'src', 'web', page, file);
   const missing = PAGES.flatMap((page) => SOURCES.map((file) => source(page, file))).filter(

@@ -10,14 +10,17 @@ interface FakeSocket {
   close(code: number): void;
 }
 
-function setup(options: { build?: string; random?: number; storageFails?: boolean } = {}) {
-  let now = 1_000_000;
+function setup(
+  options: { build?: string; random?: number; storageFails?: boolean; stored?: Map<string, string>; now?: number } = {},
+) {
+  let now = options.now ?? 1_000_000;
   let wake = (): void => {};
   let timers: { at: number; run: () => void }[] = [];
   const sockets: FakeSocket[] = [];
-  const stored = new Map<string, string>();
+  const stored = options.stored ?? new Map<string, string>();
   const statuses: ConnStatus[] = [];
   const views: TableView[] = [];
+  const lates: number[] = [];
   const log = { reloads: 0, unsubscribed: false };
 
   const env: ConnectionEnv = {
@@ -30,6 +33,7 @@ function setup(options: { build?: string; random?: number; storageFails?: boolea
       };
     },
     now: () => now,
+    steadyNow: () => now,
     after(ms, run) {
       const timer = { at: now + ms, run };
       timers.push(timer);
@@ -73,11 +77,11 @@ function setup(options: { build?: string; random?: number; storageFails?: boolea
   const welcome = (build = 'b1'): void => say({ t: 'welcome', role: 'table', build });
 
   const connection = connect(
-    { role: 'table', onView: (v) => views.push(v), onStatus: (s) => statuses.push(s) },
+    { role: 'table', onView: (v, lateMs) => { views.push(v); lates.push(lateMs); }, onStatus: (s) => statuses.push(s) },
     env,
   );
   return {
-    connection, sockets, statuses, views, log, stored, tick, latest, say, welcome,
+    connection, sockets, statuses, views, lates, log, stored, tick, latest, say, welcome,
     wake: () => wake(),
     /** Moves the clock without running timers, as a sleeping phone does. */
     sleep: (ms: number) => { now += ms; },
@@ -87,7 +91,7 @@ function setup(options: { build?: string; random?: number; storageFails?: boolea
   };
 }
 
-const view = (rev: number, role = 'table'): unknown => ({ t: 'view', view: { role, rev } });
+const view = (rev: number, role = 'table', now = 0): unknown => ({ t: 'view', view: { role, rev }, now });
 const cmd: Command = { name: 'test.running' };
 const lost = { ok: false, error: 'lost' };
 
@@ -107,7 +111,7 @@ test('ignores a lower rev, another role and junk; welcome resets rev', () => {
   t.say(view(5));
   t.say(view(4));
   t.say(view(6, 'dm'));
-  for (const junk of ['{', '1', 'null', '{"t":"view"}', new ArrayBuffer(1)]) t.latest().message(junk);
+  for (const junk of ['{', '1', 'null', '{"t":"view"}', '{"t":"beat"}', '{"t":"view","view":{"role":"table","rev":7}}', new ArrayBuffer(1)]) t.latest().message(junk);
   assert.deepEqual(t.views.map((v) => v.rev), [5]);
   t.latest().close(1006);
   t.tick(250);
@@ -160,7 +164,7 @@ test('the waits start again only after a connection has lasted 5 s', () => {
     t.tick(500);
     t.welcome();
     t.tick(Math.min(lasted, 3000));
-    t.say({ t: 'beat' });
+    t.say({ t: 'beat', now: 0 });
     t.tick(lasted - Math.min(lasted, 3000));
     t.latest().close(1006);
     const count = t.sockets.length;
@@ -198,7 +202,7 @@ test('5 s of silence drops the socket; beats keep it', async () => {
   t.welcome();
   for (let i = 0; i < 5; i += 1) {
     t.tick(2000);
-    t.say({ t: 'beat' });
+    t.say({ t: 'beat', now: 0 });
   }
   const heard = t.now();
   const reply = t.connection.request(cmd);
@@ -318,4 +322,60 @@ test('close stops everything', async () => {
   assert.equal(t.latest().closed, true);
   assert.equal(t.log.unsubscribed, true);
   assert.deepEqual(t.states(), ['connecting', 'connected']);
+});
+
+test('lateness and server time come from the fastest recent message, and start again on welcome', () => {
+  const t = setup({ now: 0 });
+  t.welcome();
+  const at = (client: number, server: number, rev: number): void => {
+    t.sleep(client - t.now());
+    t.say(view(rev, 'table', server));
+  };
+  at(1000, 500, 1);
+  at(3100, 2500, 2);
+  at(9000, 6000, 3);
+  assert.deepEqual(t.lates, [0, 100, 2500]);
+  t.sleep(1000);
+  assert.equal(t.connection.serverNow(), 9500);
+
+  // The server's own clock started again.
+  t.latest().close(1006);
+  t.tick(250);
+  t.welcome();
+  at(11_000, 100, 0);
+  assert.equal(t.lates.at(-1), 0);
+  assert.equal(t.connection.serverNow(), 100);
+});
+
+test('beats count for the clock, and only the last 30 messages do', () => {
+  const t = setup({ now: 0 });
+  t.welcome();
+  t.say({ t: 'beat', now: 0 });
+  t.sleep(300);
+  for (let i = 0; i < 28; i += 1) t.say({ t: 'beat', now: 0 });
+  t.say(view(1));
+  assert.deepEqual(t.lates, [300]);
+  t.say(view(2));
+  assert.deepEqual(t.lates, [300, 0]);
+});
+
+test('the client id survives a reload, and works without storage', () => {
+  const first = setup();
+  const again = setup({ stored: first.stored });
+  assert.equal(again.latest().url, first.latest().url);
+  assert.notEqual(setup().latest().url, first.latest().url);
+  assert.match(setup({ storageFails: true }).latest().url, /client=[0-9a-f]{32}$/);
+});
+
+test('a table whose id was taken by a duplicated tab goes on with a new one', () => {
+  const t = setup();
+  t.welcome();
+  const { url } = t.latest();
+  t.latest().close(4409);
+  t.connection.retryNow();
+  assert.notEqual(t.latest().url, url);
+  assert.equal(setup({ stored: t.stored }).latest().url, t.latest().url);
+  t.latest().close(1006);
+  t.tick(250);
+  assert.equal(t.latest().url, t.sockets[1]?.url);
 });
