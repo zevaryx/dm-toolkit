@@ -32,7 +32,7 @@ export async function fakePages(root: string): Promise<{ webDir: string; assetsD
   await mkdir(webDir, { recursive: true });
   await mkdir(join(assetsDir, 'maps'), { recursive: true });
   await mkdir(join(assetsDir, 'tokens'), { recursive: true });
-  for (const page of ['dm', 'table']) {
+  for (const page of ['dm', 'table', 'player']) {
     for (const type of ['html', 'js', 'css']) await writeFile(join(webDir, `${page}.${type}`), `${page} ${type}`);
   }
   await writeFile(join(webDir, 'build.txt'), 'build-1\n');

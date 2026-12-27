@@ -1,0 +1,483 @@
+/** The sound desk on a real database, with a clock the test moves. */
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { mock, test } from 'node:test';
+import type { TestContext } from 'node:test';
+import type { Actor } from '../../src/server/campaign.ts';
+import { Refused } from '../../src/server/campaign.ts';
+import type { Db } from '../../src/server/db.ts';
+import type { Urgency } from '../../src/server/setup.ts';
+import { createSoundDesk } from '../../src/server/sound-desk.ts';
+import type { SoundDesk, VideoCheck } from '../../src/server/sound-desk.ts';
+import { createSoundFiles } from '../../src/server/sound-files.ts';
+import { STARTER_SOUNDS } from '../../src/server/starter-sounds.ts';
+import { silentOut } from '../../src/server/views.ts';
+import type { DmSound, ItemStatus, Result, SoundCommand, SoundGroup, SoundInfo, SoundOut } from '../../src/shared/protocol.ts';
+import { firstCampaign } from './campaign-rig.ts';
+import { tempDir } from './helpers.ts';
+
+const DM: Actor = { kind: 'screen', role: 'dm', connId: 'd1', clientId: 'laptop' };
+const PHONE: Actor = { kind: 'screen', role: 'dm', connId: 'd2', clientId: 'phone' };
+const TABLE: Actor = { kind: 'screen', role: 'table', connId: 't1', clientId: 'pi' };
+const TABLE2: Actor = { kind: 'screen', role: 'table', connId: 't2', clientId: 'guest' };
+const LINK = 'https://youtu.be/M7lc1UVf-VE';
+
+interface Rig {
+  desk: SoundDesk; db: Db; heard: Urgency[]; busy: boolean; verdict: VideoCheck;
+  run(cmd: SoundCommand, actor?: Actor): Promise<Result>;
+  ok(cmd: SoundCommand, actor?: Actor): Promise<Result>;
+  fails(cmd: SoundCommand, error: string, actor?: Actor): Promise<void>;
+  /** Adds a sound whose file exists. */
+  add(name: string, group: SoundGroup, durationMs?: number): Promise<string>;
+  addVideo(name: string, group?: 'music' | 'ambience'): Promise<string>;
+  play(soundId: string): Promise<Result>;
+  dm(actor?: Actor): DmSound; out(actor?: Actor): SoundOut;
+  ready(actor: Actor, ready?: boolean): void;
+  /** The table, or another output, tells of these plays. */
+  says(state: ItemStatus['state'], o?: { why?: ItemStatus['why']; ended?: boolean; atMs?: number; actor?: Actor }): Promise<void>;
+  info(id: string): SoundInfo;
+}
+
+async function rig(t: TestContext): Promise<Rig> {
+  const root = await tempDir(t);
+  const dataDir = join(root, 'data');
+  const db = await firstCampaign(dataDir);
+  const files = createSoundFiles(dataDir, join(root, 'assets'));
+  await mkdir(join(dataDir, 'sounds'), { recursive: true });
+  await mkdir(join(root, 'assets', 'sounds'), { recursive: true });
+  await files.look();
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  let count = 0;
+  const r: Rig = {
+    db, heard: [], busy: false, verdict: 'ok',
+    desk: createSoundDesk({
+      db, files, now: () => Date.now(), checkVideo: async () => r.verdict, isBusy: () => r.busy,
+      videoArea: () => null,
+    }),
+    async run(cmd, actor = DM) {
+      try {
+        return await r.desk.run(actor, cmd);
+      } catch (error) {
+        assert.ok(error instanceof Refused, String(error));
+        return { ok: false, error: error.code };
+      }
+    },
+    async ok(cmd, actor) {
+      const result = await r.run(cmd, actor);
+      assert.ok(result.ok, JSON.stringify([cmd, result]));
+      return result;
+    },
+    async fails(cmd, error, actor) {
+      assert.deepEqual(await r.run(cmd, actor), { ok: false, error }, JSON.stringify(cmd));
+    },
+    async add(name, group, durationMs = 10_000) {
+      count += 1;
+      const fileId = String(count).padStart(22, 'f');
+      await writeFile(join(dataDir, 'sounds', fileId), 'x');
+      await files.look();
+      return r.desk.add({ name, group, tags: [], source: { kind: 'file', fileId, format: 'mp3', durationMs } });
+    },
+    async addVideo(text, group = 'music') {
+      const result = await r.ok({ name: 'sound.youtube', url: LINK, text, group, tags: [] });
+      return result.ok ? result.id ?? '' : '';
+    },
+    play: (soundId) => r.run({ name: 'sound.play', soundId, at: Date.now() }),
+    dm: (actor = DM) => r.desk.dmPart(actor),
+    out: (actor = TABLE) => r.desk.outFor(actor),
+    ready: (actor, ready = true) =>
+      void r.desk.run(actor, { name: 'sound.status', status: { ready, items: [], video: null } }),
+    async says(state, { why = null, ended = false, atMs = 0, actor = TABLE } = {}) {
+      const { music, ambience, video } = r.dm();
+      const items = [music, ...ambience].filter((x) => x !== null).map(({ playId }) => ({ playId, state, why }));
+      await r.ok({
+        name: 'sound.status',
+        status: { ready: true, items, video: video && { playId: video.playId, state, why, ended, atMs } },
+      }, actor);
+    },
+    info: (id) => r.desk.library().sounds.find((s) => s.id === id) ?? assert.fail('no such sound'),
+  };
+  r.desk.onChange((urgency) => r.heard.push(urgency));
+  t.after(() => {
+    r.desk.close();
+    mock.timers.reset();
+    db.close();
+  });
+  for (const actor of [DM, PHONE, TABLE]) r.desk.joined(actor);
+  r.ready(TABLE);
+  return r;
+}
+
+// ---- Playing
+
+test('music: one piece at a time, its position, and its end', async (t) => {
+  const r = await rig(t);
+  const [battle, calm] = [await r.add('Battle', 'music'), await r.add('Calm', 'music')];
+  await r.play(battle);
+  const [first] = [r.out().music];
+  assert.ok(first);
+  assert.match(first.url, /^\/sound\/[A-Za-z0-9_-]{22}$/);
+  assert.deepEqual([first.volume, first.loop, first.durationMs, first.atMs], [100, true, 10_000, 0]);
+  await r.says('playing');
+  mock.timers.tick(35_000);
+  assert.equal(r.out().music?.atMs, 5000, 'modulo the length');
+  await r.play(battle);
+  assert.equal(r.out().music?.playId, first.playId, 'already playing: no change');
+
+  await Promise.all([r.play(calm), r.play(battle), r.play(calm)]);
+  assert.equal(r.dm().music?.name, 'Calm', 'the last one stays');
+  await r.ok({ name: 'sound.loop', soundId: calm, loop: false });
+  assert.equal(r.out().music?.loop, false);
+  mock.timers.tick(9999);
+  assert.ok(r.dm().music);
+  mock.timers.tick(1);
+  assert.equal(r.dm().music, null, 'without loop it leaves after its length');
+  assert.equal(r.heard.at(-1), 'soon');
+});
+
+test('the position counts from when the output really began, once', async (t) => {
+  const r = await rig(t);
+  const song = await r.add('Song', 'music');
+  await r.ok({ name: 'sound.loop', soundId: song, loop: false });
+  await r.play(song);
+  mock.timers.tick(4000); // a slow download
+  await r.says('playing');
+  assert.equal(r.out().music?.atMs, 0);
+  mock.timers.tick(3000);
+  await r.says('waiting');
+  await r.says('playing');
+  assert.equal(r.out().music?.atMs, 3000);
+  mock.timers.tick(7000);
+  assert.equal(r.dm().music, null);
+});
+
+test('six ambience sounds, a video among them', async (t) => {
+  const r = await rig(t);
+  const ids: string[] = [];
+  for (let i = 0; i < 7; i += 1) ids.push(await r.add(`Rain ${i}`, 'ambience'));
+  const [storm, sea] = [await r.addVideo('Storm', 'ambience'), await r.addVideo('Sea', 'ambience')];
+  await r.play(storm);
+  for (const id of ids.slice(0, 5)) assert.deepEqual(await r.play(id), { ok: true });
+  assert.deepEqual(await r.play(ids[5] ?? ''), { ok: false, error: 'ambience-full' });
+  assert.deepEqual(await r.play(ids[0] ?? ''), { ok: true }, 'plays already');
+  assert.deepEqual(await r.play(sea), { ok: true }, 'takes the place of the other video');
+  assert.equal(r.dm().video?.name, 'Sea');
+  assert.equal(r.out().ambience.length, 5);
+  assert.ok(r.out().ambience.every((item) => item.loop));
+  await r.ok({ name: 'sound.stop', playId: r.dm().ambience[2]?.playId ?? '' });
+  assert.deepEqual(r.dm().ambience.map((x) => x.name), ['Rain 0', 'Rain 1', 'Rain 3', 'Rain 4']);
+  await r.ok({ name: 'sound.stop', playId: 'unknown' });
+});
+
+test('effects: late ones, the 13th, and how long they stay', async (t) => {
+  const r = await rig(t);
+  const [bang, long] = [await r.add('Bang', 'effect', 500), await r.add('Long', 'effect', 60_000)];
+  await r.fails({ name: 'sound.play', soundId: bang, at: Date.now() - 2001 }, 'late');
+  await r.ok({ name: 'sound.play', soundId: bang, at: Date.now() - 1900 });
+  assert.equal(r.out().effects[0]?.ageMs, 1900);
+  await r.ok({ name: 'sound.stopEffects' });
+  await r.ok({ name: 'sound.play', soundId: bang, at: Date.now() + 9999 });
+  assert.equal(r.out().effects[0]?.ageMs, 0, 'a clock that is ahead');
+  mock.timers.tick(500);
+  assert.deepEqual([r.dm().effects, r.out().effects.length], [[], 1], 'an output that is late plays it out');
+  mock.timers.tick(2500);
+  assert.equal(r.out().effects.length, 0);
+
+  for (let i = 0; i < 12; i += 1) await r.play(long);
+  const before = r.out().effects.map((e) => e.playId);
+  await r.play(long);
+  const after = r.out().effects.map((e) => e.playId);
+  assert.equal(after.length, 12);
+  assert.deepEqual(after.slice(0, 11), before.slice(1));
+  assert.deepEqual(r.dm().effects, [long]);
+  await r.ok({ name: 'sound.stopEffects' });
+  assert.deepEqual([r.dm().effects, r.out().effects], [[], []]);
+});
+
+test('Stop all and Bring back', async (t) => {
+  const r = await rig(t);
+  const [song, rain, gone, bang] = [
+    await r.add('Song', 'music'), await r.add('Rain', 'ambience'), await r.add('Gone', 'ambience'), await r.add('Bang', 'effect'),
+  ];
+  await r.fails({ name: 'sound.back' }, 'stale');
+  await r.ok({ name: 'sound.stopAll' });
+  assert.equal(r.dm().stopped, false, 'nothing played');
+  for (const id of [song, rain, gone, bang]) await r.play(id);
+  await r.says('playing');
+  mock.timers.tick(13_000);
+  const { playId } = r.out().music ?? {};
+  await r.ok({ name: 'sound.stopAll' });
+  await r.ok({ name: 'sound.stopAll' }); // a double tap
+  assert.deepEqual(r.out(), { ...silentOut() });
+  assert.deepEqual([r.dm().stopped, r.dm().canBringBack], [true, true]);
+  await r.ok({ name: 'sound.delete', soundId: gone });
+  mock.timers.tick(60_000);
+  r.ready(TABLE, false);
+  await r.fails({ name: 'sound.back' }, 'no-output');
+  r.ready(TABLE);
+  await r.ok({ name: 'sound.back' });
+  assert.equal(r.out().music?.atMs, 3000);
+  assert.notEqual(r.out().music?.playId, playId);
+  assert.deepEqual([r.dm().ambience.map((x) => x.name), r.dm().effects], [['Rain'], []]);
+  assert.deepEqual([r.dm().stopped, r.dm().canBringBack], [false, false]);
+  await r.ok({ name: 'sound.stopAll' });
+  await r.play(bang);
+  assert.deepEqual([r.dm().stopped, r.dm().canBringBack], [false, false], 'any play clears it');
+});
+
+// ---- Video
+
+test('a video as music takes over once it really plays, and never if it fails', async (t) => {
+  const r = await rig(t);
+  const [song, other, video] = [await r.add('Song', 'music'), await r.add('Other', 'music'), await r.addVideo('Clip')];
+  await r.play(song);
+  await r.play(video);
+  assert.deepEqual([r.dm().music?.name, r.dm().video?.name], ['Song', 'Clip']);
+  await r.says('failed', { why: 'no-internet' });
+  assert.deepEqual([r.dm().video?.why, r.out().music !== null], ['no-internet', true]);
+
+  const { playId } = r.out().video ?? {};
+  await r.ok({ name: 'sound.again' });
+  assert.notEqual(r.out().video?.playId, playId, 'a new try');
+  await r.says('playing', { atMs: 2000 });
+  assert.equal(r.dm().music, null);
+  mock.timers.tick(3000);
+  assert.equal(r.out().video?.atMs, 5000);
+  await r.says('paused', { atMs: 6000 });
+  mock.timers.tick(3000);
+  assert.equal(r.out().video?.atMs, 6000);
+  await r.ok({ name: 'sound.again' });
+  assert.equal(r.out().video?.atMs, 6000, 'Continue goes on from there');
+
+  await r.play(other);
+  assert.deepEqual([r.dm().music?.name, r.dm().video], ['Other', null]);
+  await r.play(video);
+  await r.says('playing', { ended: true });
+  assert.equal(r.dm().video, null);
+  await r.fails({ name: 'sound.again' }, 'unknown-sound');
+});
+
+test('adding a video: the link, the check and the library', async (t) => {
+  const r = await rig(t);
+  const add = { name: 'sound.youtube', url: LINK, text: 'Clip', group: 'music', tags: ['x'] } satisfies SoundCommand;
+  await r.fails({ ...add, url: 'https://example.com/watch?v=M7lc1UVf-VE' }, 'bad-link');
+  r.verdict = 'no-embed';
+  await r.fails(add, 'video-no-embed');
+  r.verdict = 'gone';
+  await r.fails(add, 'video-gone');
+  r.verdict = 'unknown';
+  const result = await r.ok(add);
+  assert.ok(result.ok && result.unchecked === true && result.id);
+  assert.deepEqual(r.info(result.id), {
+    id: result.id, name: 'Clip', group: 'music', tags: ['x'], durationMs: null, videoId: 'M7lc1UVf-VE',
+    volume: 100, loop: true, quick: null, missing: false,
+  });
+  await r.fails({ name: 'sound.edit', soundId: result.id, text: 'Clip', group: 'effect', tags: [] }, 'not-allowed');
+  r.verdict = 'ok';
+  const waiting = r.run(add);
+  r.busy = true; // a restore or a load test began during the check
+  assert.deepEqual(await waiting, { ok: false, error: 'busy' });
+});
+
+// ---- The library
+
+test('editing, quick effects and deleting', async (t) => {
+  const r = await rig(t);
+  const { quick } = r.dm();
+  for (const { id } of quick) await r.ok({ name: 'sound.quick', soundId: id, on: false });
+  const ids: string[] = [];
+  for (let i = 0; i < 10; i += 1) ids.push(await r.add(`E${i}`, 'effect'));
+  for (const id of ids.slice(0, 9)) await r.ok({ name: 'sound.quick', soundId: id, on: true });
+  await r.fails({ name: 'sound.quick', soundId: ids[9] ?? '', on: true }, 'quick-full');
+  await r.ok({ name: 'sound.quick', soundId: ids[3] ?? '', on: false });
+  await r.ok({ name: 'sound.quick', soundId: ids[9] ?? '', on: true });
+  assert.deepEqual(r.dm().quick.map((q) => q.name), ['E0', 'E1', 'E2', 'E9', 'E4', 'E5', 'E6', 'E7', 'E8']);
+
+  const [first = '', second = ''] = ids;
+  const before = r.desk.library().library;
+  await r.play(first);
+  await r.ok({ name: 'sound.edit', soundId: first, text: 'Bang', group: 'effect', tags: ['a', 'b'] });
+  assert.deepEqual([r.dm().effects.length, r.info(first).quick, r.info(first).tags], [1, 0, ['a', 'b']]);
+  await r.ok({ name: 'sound.edit', soundId: first, text: 'Bang', group: 'music', tags: [] });
+  assert.deepEqual([r.dm().effects, r.info(first).quick], [[], null], 'another group stops it');
+  assert.notEqual(r.desk.library().library, before);
+  const long = await r.add('Long', 'music', 60_501);
+  await r.fails({ name: 'sound.edit', soundId: long, text: 'Long', group: 'effect', tags: [] }, 'too-long');
+  await r.fails({ name: 'sound.loop', soundId: second, loop: false }, 'not-allowed');
+  await r.fails({ name: 'sound.quick', soundId: long, on: true }, 'not-allowed');
+
+  await r.play(long);
+  const address = r.out().music?.url.slice('/sound/'.length) ?? '';
+  assert.ok(r.desk.byAddress(address));
+  await r.ok({ name: 'sound.own', soundId: long, volume: 30 });
+  assert.equal(r.out().music?.volume, 30);
+  await r.ok({ name: 'sound.delete', soundId: long });
+  assert.deepEqual([r.dm().music, r.desk.byAddress(address), r.desk.byId(long)], [null, null, null]);
+  for (const cmd of ['sound.delete', 'sound.play'] as const) {
+    await r.fails({ name: cmd, soundId: long, at: Date.now() }, 'unknown-sound');
+  }
+});
+
+test('starter sounds are added once, and can be put back', async (t) => {
+  const r = await rig(t);
+  assert.equal(r.desk.library().sounds.length, STARTER_SOUNDS.length);
+  assert.equal(r.dm().startersMissing, 0);
+  assert.deepEqual(await r.run({ name: 'sound.starters' }), { ok: true, count: 0 });
+  for (const { id } of r.desk.library().sounds) await r.ok({ name: 'sound.delete', soundId: id });
+  assert.equal(r.dm().startersMissing, STARTER_SOUNDS.length);
+  r.desk.reload();
+  assert.equal(r.desk.library().sounds.length, 0, 'deleted ones do not come back by themselves');
+  const room = STARTER_SOUNDS.length - 1;
+  r.db.change((sql) => {
+    const insert = sql.prepare(`INSERT INTO sound (id, created_at, name, kind, source, ref) VALUES (?, '', 'x', 'music', 'youtube', 'M7lc1UVf-VE')`);
+    for (let i = 0; i < 500 - room; i += 1) insert.run(String(i).padStart(22, '0'));
+  });
+  assert.deepEqual(await r.run({ name: 'sound.starters' }), room > 0 ? { ok: true, count: room } : { ok: false, error: 'limit' });
+  await r.fails({ name: 'sound.starters' }, 'limit');
+  await r.fails({ name: 'sound.youtube', url: LINK, text: 'x', group: 'music', tags: [] }, 'limit');
+});
+
+test('a sound whose file is missing cannot be played', async (t) => {
+  const r = await rig(t);
+  const id = r.desk.add({
+    name: 'Lost', group: 'effect', tags: [], source: { kind: 'file', fileId: 'x'.repeat(22), format: 'wav', durationMs: 5 },
+  });
+  assert.equal(r.info(id).missing, true);
+  assert.deepEqual(await r.play(id), { ok: false, error: 'file-missing' });
+});
+
+// ---- Outputs
+
+test('nothing starts while the output is away or blocked, and what plays goes on', async (t) => {
+  const r = await rig(t);
+  const [song, other] = [await r.add('Song', 'music'), await r.add('Other', 'music')];
+  await r.play(song);
+  const { playId } = r.out().music ?? {};
+  assert.ok(playId);
+  r.ready(TABLE, false);
+  assert.deepEqual([r.dm().outputs.sounds, r.dm().music?.state], [{ where: 'table', state: 'blocked' }, 'blocked']);
+  assert.deepEqual(await r.play(other), { ok: false, error: 'no-output' });
+  r.desk.left('t1');
+  assert.deepEqual([r.dm().outputs.sounds.state, r.dm().music?.state], ['away', 'waiting']);
+  assert.deepEqual(await r.play(other), { ok: false, error: 'no-output' });
+  r.desk.joined({ ...TABLE, connId: 't9' });
+  r.ready({ ...TABLE, connId: 't9' });
+  assert.equal(r.out({ ...TABLE, connId: 't9' }).music?.playId, playId, 'nothing restarts');
+});
+
+test('a DM device takes over the sounds: the table falls silent and learns nothing more', async (t) => {
+  const r = await rig(t);
+  const [song, bang] = [await r.add('Song', 'music'), await r.add('Bang', 'effect')];
+  await r.ok({ name: 'sound.quick', soundId: bang, on: true });
+  await r.ok({ name: 'sound.volume', group: 'music', volume: 10 });
+  await r.play(song);
+  await r.says('playing');
+  mock.timers.tick(4000);
+  assert.deepEqual(r.out().warm, [], 'never at a table');
+  const { playId } = r.out().music ?? {};
+  for (const part of ['sounds', 'youtube'] as const) await r.ok({ name: 'sound.output', part, to: 'here' }, PHONE);
+  assert.deepEqual([r.dm(PHONE).outputs.sounds, r.dm().outputs.sounds],
+    [{ where: 'here', state: 'ready' }, { where: 'other', state: 'ready' }]);
+  const { out } = r.dm(PHONE);
+  assert.deepEqual([out?.music?.playId, out?.music?.atMs, out?.warm.length, r.dm().out],
+    [playId, 4000, r.dm().quick.filter((q) => !q.missing).length, null]);
+
+  const silent = JSON.stringify(r.out());
+  assert.deepEqual(JSON.parse(silent), { ...silentOut(), volumes: { music: 10, ambience: 40, effect: 60 } },
+    'the volumes stay as they were, so that the fade out does not get louder');
+  await r.play(bang);
+  await r.ok({ name: 'sound.volume', group: 'music', volume: 90 });
+  await r.ok({ name: 'sound.stopAll' });
+  assert.equal(JSON.stringify(r.out()), silent);
+  assert.equal(r.dm().volumes.music, 90);
+
+  r.desk.left('d2');
+  assert.deepEqual(r.dm().outputs.sounds, { where: 'other', state: 'away' }, 'it stays chosen');
+  r.desk.joined({ ...PHONE, connId: 'd7' });
+  assert.deepEqual(r.dm({ ...PHONE, connId: 'd7' }).outputs.sounds, { where: 'here', state: 'blocked' }, 'after a reload');
+  await r.ok({ name: 'sound.output', part: 'sounds', to: 'table' });
+  assert.equal(r.out().volumes.music, 90);
+});
+
+test('the first table plays; another takes over after 60 s, or when the DM says so', async (t) => {
+  const r = await rig(t);
+  const song = await r.add('Song', 'music');
+  r.desk.joined(TABLE2);
+  r.ready(TABLE2);
+  await r.play(song);
+  assert.ok(r.out(TABLE).music);
+  assert.deepEqual(r.out(TABLE2), silentOut());
+  r.desk.left('t1');
+  mock.timers.tick(59_000);
+  assert.equal(r.out(TABLE2).music, null);
+  r.desk.joined({ ...TABLE, connId: 't5' });
+  mock.timers.tick(5000);
+  assert.ok(r.out({ ...TABLE, connId: 't5' }).music, 'it kept its place');
+  r.desk.left('t5');
+  mock.timers.tick(60_000);
+  assert.ok(r.out(TABLE2).music);
+
+  r.desk.left('t2');
+  r.desk.joined({ ...TABLE, connId: 't6' });
+  assert.equal(r.out({ ...TABLE, connId: 't6' }).music, null);
+  await r.ok({ name: 'sound.output', part: 'sounds', to: 'table' });
+  assert.ok(r.out({ ...TABLE, connId: 't6' }).music);
+  r.desk.left('t6');
+  mock.timers.tick(60_000);
+  r.desk.joined({ ...TABLE2, connId: 't7' });
+  assert.ok(r.out({ ...TABLE2, connId: 't7' }).music, 'nobody waits for the place any more');
+  assert.ok(!JSON.stringify(r.dm()).includes('guest'), 'a DM page never hears a client id of a table');
+});
+
+// ---- Reports
+
+test('reports count only from the output, for its own part, and only when something changed', async (t) => {
+  const r = await rig(t);
+  const [song, video] = [await r.add('Song', 'music'), await r.addVideo('Storm', 'ambience')];
+  await r.ok({ name: 'sound.output', part: 'youtube', to: 'here' });
+  await r.play(song);
+  await r.play(video);
+  r.heard.length = 0;
+  r.desk.joined(TABLE2);
+  await r.says('failed', { actor: TABLE2 });
+  await r.says('failed', { actor: PHONE });
+  assert.deepEqual([r.dm().music?.state, r.dm().video?.state, r.heard], ['starting', 'starting', []]);
+  await r.says('playing');
+  assert.deepEqual([r.dm().music?.state, r.dm().video?.state, r.heard], ['playing', 'starting', ['soon']]);
+  await r.says('playing', { atMs: 1000 });
+  assert.equal(r.heard.length, 1, 'the same again');
+  await r.says('paused', { actor: DM });
+  assert.deepEqual([r.dm().music?.state, r.dm().video?.state, r.heard.length], ['playing', 'paused', 2]);
+  await r.ok({
+    name: 'sound.status', status: { ready: true, items: [{ playId: 'no', state: 'failed', why: null }], video: null },
+  }, TABLE);
+  assert.equal(r.heard.length, 2);
+});
+
+test('only reports are taken while a load test or a restore runs', async (t) => {
+  const r = await rig(t);
+  const [song, video] = [await r.add('Song', 'music'), await r.addVideo('Clip')];
+  await r.play(song);
+  await r.play(video);
+  r.desk.interrupt('fit');
+  assert.deepEqual([r.dm().video, r.dm().music?.name], [null, 'Song'], 'fit ends only the video');
+  await r.ok({ name: 'sound.stopAll' });
+  await r.ok({ name: 'sound.back' });
+  await r.ok({ name: 'sound.stopAll' });
+  r.desk.interrupt('test');
+  assert.deepEqual([r.dm().canBringBack, r.dm().stopped], [false, false]);
+  r.busy = true;
+  await r.fails({ name: 'sound.play', soundId: song, at: Date.now() }, 'busy');
+  await r.fails({ name: 'sound.stopAll' }, 'busy');
+  await r.ok({ name: 'sound.status', status: { ready: false, items: [], video: null } }, TABLE);
+  assert.equal(r.dm().outputs.sounds.state, 'blocked');
+});
+
+test('addresses die with a restore', async (t) => {
+  const r = await rig(t);
+  await r.play(await r.add('Song', 'music'));
+  const address = r.out().music?.url.slice('/sound/'.length) ?? '';
+  assert.ok(r.desk.byAddress(address));
+  r.desk.reload();
+  assert.deepEqual([r.desk.byAddress(address), r.dm().music], [null, null]);
+});

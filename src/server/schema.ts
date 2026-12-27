@@ -36,7 +36,30 @@ CREATE INDEX placement_map ON placement(map_id);
 `);
 }
 
-export const MIGRATIONS: readonly Migration[] = [version1];
+function version2(sql: DatabaseSync): void {
+  sql.exec(`
+CREATE TABLE sound (
+  id TEXT PRIMARY KEY, created_at TEXT NOT NULL, name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('music','ambience','effect')),
+  tags TEXT NOT NULL DEFAULT '[]',
+  source TEXT NOT NULL CHECK (source IN ('file','starter','youtube')),
+  ref TEXT NOT NULL,                     -- file id, starter id or video id
+  format TEXT CHECK (format IN ('mp3','m4a','ogg','wav')), duration_ms INTEGER,
+  volume INTEGER NOT NULL DEFAULT 100 CHECK (volume BETWEEN 10 AND 100),
+  loop INTEGER NOT NULL DEFAULT 1, quick INTEGER UNIQUE CHECK (quick BETWEEN 0 AND 8),
+  CHECK ((source = 'youtube') = (format IS NULL) AND (source = 'youtube') = (duration_ms IS NULL)),
+  CHECK (source <> 'youtube' OR kind <> 'effect'), CHECK (quick IS NULL OR kind = 'effect')
+) STRICT;
+CREATE TABLE sound_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  music INTEGER NOT NULL DEFAULT 50, ambience INTEGER NOT NULL DEFAULT 40, effects INTEGER NOT NULL DEFAULT 60,
+  corner TEXT NOT NULL DEFAULT 'bottom-right', starters_added INTEGER NOT NULL DEFAULT 0
+) STRICT;
+INSERT INTO sound_settings (id) VALUES (1);
+`);
+}
+
+export const MIGRATIONS: readonly Migration[] = [version1, version2];
 
 export function versionOf(sql: DatabaseSync): number {
   const value = sql.prepare('PRAGMA user_version').get()?.user_version;
@@ -61,8 +84,14 @@ export function migrate(sql: DatabaseSync, migrations: readonly Migration[]): vo
   }
 }
 
+function hasTable(sql: DatabaseSync, name: string): boolean {
+  return sql.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) !== undefined;
+}
+
+/** False for a database from before there were sounds. */
+export const hasSounds = (sql: DatabaseSync): boolean => hasTable(sql, 'sound');
+
 /** False for a database that was never filled, such as after a crash during the first start. */
 export function hasCampaign(sql: DatabaseSync): boolean {
-  const table = sql.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'campaign'").get();
-  return table !== undefined && sql.prepare('SELECT 1 FROM campaign').get() !== undefined;
+  return hasTable(sql, 'campaign') && sql.prepare('SELECT 1 FROM campaign').get() !== undefined;
 }

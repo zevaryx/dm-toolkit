@@ -57,7 +57,7 @@ export interface TestServer { port: number; cookie: string; origin: string; line
 
 /** `cookie` is that of a signed-in DM. */
 export async function startServer(
-  t: TestContext, o: Pick<HttpOptions, 'pictures'> & Partial<HttpOptions>, options: ServerOptions = SERVER_TIMEOUTS,
+  t: TestContext, o: Pick<HttpOptions, 'routes'> & Partial<HttpOptions>, options: ServerOptions = SERVER_TIMEOUTS,
 ): Promise<TestServer> {
   const auth = o.auth ?? createAuth(CODE, null);
   const lines: string[] = [];

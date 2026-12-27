@@ -1,41 +1,32 @@
-/** Uploads, the DM's pictures, the table's tiles and the token pictures. */
+/** Uploading maps, the DM's pictures, the table's tiles and the token pictures. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { mkdir, open, readFile, rm } from 'node:fs/promises';
-import type { FileHandle } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanName } from '../shared/parse.ts';
 import { LIMITS } from '../shared/protocol.ts';
 import { STARTER_TOKENS } from '../shared/starters.ts';
 import { Refused } from './campaign.ts';
-import { SaveFailed } from './db.ts';
-import { answer, answerJson, answerText, giveBodyTime, sendFile, splitUrl, staticFile } from './http.ts';
-import type { StaticFile } from './http.ts';
-import { HEAD_BYTES, ImageFailure, hasRoomFor, isPictureId, looksLikePicture, newPictureId } from './images.ts';
+import { answer, answerText, sendFile, splitUrl, staticFile } from './http.ts';
+import type { Routes, StaticFile } from './http.ts';
+import { HEAD_BYTES, ImageFailure, isPictureId, looksLikePicture } from './images.ts';
 import type { Images, PreparedPicture } from './images.ts';
 import { callerOf } from './network.ts';
 import type { Tiles } from './tiles.ts';
+import { UploadRefused } from './upload-http.ts';
+import type { UploadKind, Uploads } from './upload-http.ts';
 
-export interface PictureRoutes {
-  /** False if the path is not one of its own. */
-  handle(req: IncomingMessage, res: ServerResponse, isDm: () => boolean): Promise<boolean>;
-}
 export interface PictureRoutesOptions {
-  dataDir: string; images: Images; tiles: Tiles;
+  images: Images; tiles: Tiles; uploads: Uploads;
   /** From loadArt, by request path. */
   art: ReadonlyMap<string, StaticFile>;
   /** Commits the new map. Throws SaveFailed, or Refused('limit'). */
   addMap(picture: PreparedPicture, name: string): { mapId: string };
   /** False at the map limit. Asked before an upload is read; addMap still decides. */
   canAddMap(): boolean;
-  /** Lets a restore know of the upload; the result ends it. Null while a restore runs. */
-  beginUpload(): (() => void) | null;
   /** True if a map in the live database uses this picture. Others are not served. */
   isLivePicture(pictureId: string): boolean;
 }
 
-const UPLOAD_TIME_MS = 10 * 60_000;
-const SILENCE_MS = 30_000;
-const MAX_UPLOADS = 2;
 /** More than the 2 encodes that run at once, so clients that share a tile do not leave one idle. */
 const MAX_TILE_REQUESTS = 4;
 const MAX_WAITING_PER_CLIENT = 8;
@@ -55,63 +46,17 @@ export async function loadArt(dir: string): Promise<Map<string, StaticFile>> {
   return new Map(files);
 }
 
-/** Refuses an upload. The status and body are fixed by the design. */
-class UploadRefused extends Error {
-  readonly status: number;
-  readonly body: { error: string; widthPx?: number; heightPx?: number };
-  constructor(status: number, error: string, size: { w: number; h: number } | null = null) {
-    super(error);
-    this.status = status;
-    this.body = size ? { error, widthPx: size.w, heightPx: size.h } : { error };
-  }
-}
-
 /** Null if the failure is not one a client can be told about. */
 function toRefusal(error: unknown): UploadRefused | null {
-  if (error instanceof UploadRefused) return error;
-  if (error instanceof SaveFailed) return new UploadRefused(507, 'save-failed');
-  if (error instanceof Refused) return new UploadRefused(error.code === 'busy' ? 503 : 409, error.code);
   if (!(error instanceof ImageFailure)) return null;
   switch (error.code) {
     case 'not-a-picture': return new UploadRefused(415, error.code);
     case 'damaged': return new UploadRefused(422, error.code);
-    case 'too-many-pixels': return new UploadRefused(422, error.code, error.size);
+    case 'too-many-pixels':
+      return new UploadRefused(422, error.code, error.size ? { widthPx: error.size.w, heightPx: error.size.h } : {});
     case 'save-failed': return new UploadRefused(507, error.code);
     case 'cancelled': return null;
   }
-}
-
-/** A disk error on our side, not a broken connection. */
-async function onDisk<T>(work: Promise<T>): Promise<T> {
-  try {
-    return await work;
-  } catch {
-    throw new UploadRefused(507, 'save-failed');
-  }
-}
-
-/** Streams the body into `file`. Stops at the size limit, and at the first bytes of another type. */
-async function receive(req: IncomingMessage, file: FileHandle): Promise<void> {
-  const silence = setTimeout(() => req.destroy(new Error('The upload stopped.')), SILENCE_MS);
-  let head = Buffer.alloc(0);
-  let size = 0;
-  try {
-    // Without destroyOnReturn: false, a refusal could not be answered.
-    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-      if (!Buffer.isBuffer(chunk)) throw new Error('Expected bytes.');
-      silence.refresh();
-      size += chunk.length;
-      if (size > LIMITS.uploadBytes) throw new UploadRefused(413, 'too-large');
-      if (head.length < HEAD_BYTES) {
-        head = Buffer.concat([head, chunk.subarray(0, HEAD_BYTES)]);
-        if (head.length >= HEAD_BYTES && !looksLikePicture(head)) throw new UploadRefused(415, 'not-a-picture');
-      }
-      await onDisk(file.writeFile(chunk));
-    }
-  } finally {
-    clearTimeout(silence);
-  }
-  if (!looksLikePicture(head)) throw new UploadRefused(415, 'not-a-picture');
 }
 
 /** Lets a few requests run at once, one client after the other. */
@@ -164,86 +109,32 @@ function createTurns(maxRunning: number, maxWaiting: number): {
   };
 }
 
-export function createPictureRoutes(o: PictureRoutesOptions): PictureRoutes {
+export function createPictureRoutes(o: PictureRoutesOptions): Routes {
   const turns = createTurns(MAX_TILE_REQUESTS, MAX_WAITING_PER_CLIENT);
-  let uploads = 0;
 
-  /** Everything that can be refused before a file is made. */
-  async function checkUpload(req: IncomingMessage, isDm: () => boolean): Promise<string> {
-    if (!isDm()) throw new UploadRefused(401, 'signed-out');
-    const name = cleanName(new URLSearchParams(splitUrl(req).query).get('name'), LIMITS.mapName);
-    if (name === null) throw new UploadRefused(400, 'bad-name');
-    if (!o.canAddMap()) throw new UploadRefused(409, 'limit');
-    const declared = req.headers['content-length'];
-    const bytes = declared === undefined ? LIMITS.uploadBytes : Number(declared);
-    if (bytes > LIMITS.uploadBytes) throw new UploadRefused(413, 'too-large');
-    if (!(await onDisk(hasRoomFor(o.dataDir, bytes)))) throw new UploadRefused(507, 'save-failed');
-    return name;
-  }
-
-  async function removeQuietly(picture: PreparedPicture): Promise<void> {
-    // Best effort: the refusal matters more, and the sweep at the next start removes the rest.
-    await o.images.remove(picture.pictureId).catch(() => undefined);
-  }
-
-  /** Runs without `await` from the last sign-in check to the commit. */
-  function commit(picture: PreparedPicture, name: string, signal: AbortSignal, isDm: () => boolean): string {
-    if (signal.aborted) throw new ImageFailure('cancelled');
-    if (!isDm()) throw new UploadRefused(401, 'signed-out');
-    return o.addMap(picture, name).mapId;
-  }
-
-  async function takeUpload(
-    req: IncomingMessage, name: string, signal: AbortSignal, isDm: () => boolean,
-  ): Promise<string> {
-    const tmpDir = join(o.dataDir, 'tmp');
-    const path = join(tmpDir, `${newPictureId()}.upload`);
-    try {
-      await onDisk(mkdir(tmpDir, { recursive: true, mode: 0o700 }));
-      const file = await onDisk(open(path, 'wx', 0o600));
-      try {
-        await receive(req, file);
-      } finally {
-        await file.close();
-      }
+  const upload: UploadKind<string> = {
+    maxBytes: LIMITS.uploadBytes, headBytes: HEAD_BYTES, wrongType: 'not-a-picture',
+    isRightType: looksLikePicture, toRefusal,
+    check(query) {
+      const name = cleanName(query.get('name'), LIMITS.mapName);
+      if (name === null) throw new UploadRefused(400, 'bad-name');
+      if (!o.canAddMap()) throw new UploadRefused(409, 'limit');
+      return name;
+    },
+    async keep(path, name, signal, mayCommit) {
       const picture = await o.images.prepare(path, signal);
       try {
-        return commit(picture, name, signal, isDm);
+        mayCommit();
+        return { mapId: o.addMap(picture, name).mapId };
       } catch (error) {
         // After any other error, SaveFailed too, the map may exist or come back. The sweep decides.
-        if (error instanceof Refused || error instanceof UploadRefused || signal.aborted) await removeQuietly(picture);
+        if (error instanceof Refused || error instanceof UploadRefused || signal.aborted) {
+          await o.images.remove(picture.pictureId).catch(() => undefined); // the refusal matters more
+        }
         throw error;
       }
-    } finally {
-      await rm(path, { force: true });
-    }
-  }
-
-  async function upload(req: IncomingMessage, res: ServerResponse, isDm: () => boolean): Promise<void> {
-    const gone = new AbortController();
-    res.once('close', () => gone.abort());
-    let end: (() => void) | null = null;
-    try {
-      const name = await checkUpload(req, isDm);
-      if (uploads >= MAX_UPLOADS) throw new UploadRefused(503, 'busy');
-      end = o.beginUpload();
-      if (!end) throw new UploadRefused(503, 'busy');
-      uploads += 1;
-      giveBodyTime(req, UPLOAD_TIME_MS);
-      const mapId = await takeUpload(req, name, gone.signal, isDm);
-      answerJson(req, res, 200, { mapId });
-    } catch (error) {
-      if (gone.signal.aborted) return; // nobody is left to answer
-      const refusal = toRefusal(error);
-      if (!refusal) throw error;
-      answerJson(req, res, refusal.status, refusal.body, { close: true });
-    } finally {
-      if (end) {
-        uploads -= 1;
-        end();
-      }
-    }
-  }
+    },
+  };
 
   async function sendTile(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const client = callerOf(req.socket)?.address;
@@ -293,7 +184,7 @@ export function createPictureRoutes(o: PictureRoutesOptions): PictureRoutes {
       if (!allowed) {
         answerText(req, res, 405, 'Method not allowed');
       } else if (isUpload) {
-        await upload(req, res, isDm);
+        await o.uploads.take(req, res, isDm, upload);
       } else if (path.startsWith('/tiles/')) {
         await sendTile(req, res, path);
       } else if (path.startsWith('/pictures/')) {

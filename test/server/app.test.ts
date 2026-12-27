@@ -15,7 +15,6 @@ import type { AppOptions } from '../../src/server/app.ts';
 import { createAuth } from '../../src/server/auth.ts';
 import { createHttp, staticFile } from '../../src/server/http.ts';
 import type { HttpOptions } from '../../src/server/http.ts';
-import type { PictureRoutes } from '../../src/server/pictures-http.ts';
 import { createSockets } from '../../src/server/sockets.ts';
 import type { Command } from '../../src/shared/protocol.ts';
 import { campaignRig } from './campaign-rig.ts';
@@ -50,6 +49,8 @@ test('serves only the fixed list, with safe headers', async (t) => {
   const csp = String(page.headers['content-security-policy']);
   assert.match(csp, /default-src 'none'; script-src 'self';/);
   assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /media-src 'self' blob:;/);
+  assert.ok(csp.includes(`frame-src http://127.0.0.1:${port + 1};`), csp);
   assert.doesNotMatch(csp, /youtube/);
   assert.equal(page.headers['x-content-type-options'], 'nosniff');
   assert.equal(page.headers['referrer-policy'], 'strict-origin-when-cross-origin');
@@ -57,8 +58,7 @@ test('serves only the fixed list, with safe headers', async (t) => {
 
   const table = await http(port, 'GET', '/table?x=1');
   assert.equal(table.body, 'table html');
-  assert.match(String(table.headers['content-security-policy']),
-    /script-src 'self' https:\/\/www\.youtube\.com;.*frame-src https:\/\/www\.youtube\.com/);
+  assert.equal(table.headers['content-security-policy'], csp, 'YouTube runs in neither page');
   const script = await http(port, 'GET', '/web/dm.js');
   const again = await http(port, 'GET', '/web/dm.js', { headers: { 'if-none-match': String(script.headers.etag) } });
   assert.equal(again.status, 304);
@@ -322,19 +322,15 @@ test('a reconnect with the same id replaces the old socket at once', async (t) =
   assert.equal(back.closeCode, null);
 });
 
-test('a video test is refused while the table browser is signed in as DM', async (t) => {
+test('a video test may run while the table browser is signed in as DM, because YouTube has its own origin', async (t) => {
   const { port } = await startApp(t);
   const cookie = await join6(port);
   const dm = await openDm(port, cookie);
   const table = await openTable(port, { cookie });
   const start = { name: 'test.start', url: 'https://youtu.be/M7lc1UVf-VE' };
-  assert.deepEqual(await dm.send(start), { ok: false, error: 'table-signed-in' });
-  table.ws.close();
-  await until(() => dm.dm.tableCount === 0, 'no table');
-  const clean = await openTable(port);
   assert.deepEqual(await dm.send(start), { ok: true });
-  assert.deepEqual(await clean.send({ name: 'test.running' }), { ok: true });
-  clean.ws.terminate();
+  assert.deepEqual(await table.send({ name: 'test.running' }), { ok: true });
+  table.ws.terminate();
   await until(() => dm.dm.lastTest?.reasons[0] === 'table-disconnected', 'the end of the test');
 });
 
@@ -497,8 +493,8 @@ test('with HTTPS, plain HTTP serves no DM functions to other computers', async (
   const log = (): void => undefined;
   const { session } = await campaignRig(t);
   const sockets = createSockets({ session, auth, build: 'b', tlsOn: true, log });
-  const options: HttpOptions & { pictures: PictureRoutes } = {
-    pictures: { handle: () => Promise.resolve(false) },
+  const options: HttpOptions = {
+    routes: [],
     files: new Map([['/', staticFile('text/html', Buffer.from('dm'))], ['/table', staticFile('text/html', Buffer.from('table'))]]),
     auth, saveDevices: () => Promise.resolve(), closeDevice: log, tlsPort: () => 3443, log,
   };

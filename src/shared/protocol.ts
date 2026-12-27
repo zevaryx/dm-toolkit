@@ -292,7 +292,7 @@ export type ErrorCode =
   | 'not-allowed' | 'unknown-token' | 'off-map'
   | 'no-table' | 'two-tables' | 'busy' | 'wrong-step'
   | 'bad-size' | 'corners-cross' | 'out-of-reach' | 'bad-link'
-  | 'sound-locked' | 'table-signed-in' | 'save-failed'
+  | 'sound-locked' | 'save-failed'
   | 'cannot-move' // the table's only refusal of a move
   | 'moves-off' | 'table-locked' | 'stale'
   | 'unknown-map' | 'at-table' | 'no-grid' | 'bad-grid' | 'bad-name' | 'limit'

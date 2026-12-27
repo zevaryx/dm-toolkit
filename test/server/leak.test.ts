@@ -1,7 +1,7 @@
 /**
- * The leak test (docs/design/phase-2.md, section 13). One script of commands runs on two real servers
- * whose campaigns differ only in what is hidden: pixels, tokens, names, other maps, and everything the
- * DM does in private. Everything a table client receives is recorded, and the two records must be equal
+ * The leak test (docs/design/phase-2.md and phase-3.md, section 13). One script of commands runs on two real servers
+ * whose campaigns differ only in what is hidden: pixels, tokens, names, other maps, titles in sound
+ * files, and everything the DM does in private. Everything a table client receives is recorded, and the two records must be equal
  * byte for byte, in play, table fit and load test modes.
  */
 import assert from 'node:assert/strict';
@@ -12,7 +12,8 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createApp } from '../../src/server/app.ts';
-import type { Command, CommandName, DmToken, Grid, TableView } from '../../src/shared/protocol.ts';
+import { serverNow } from '../../src/server/sockets.ts';
+import type { Command, CommandName, DmToken, Grid, SoundGroup, SoundOut, TableView } from '../../src/shared/protocol.ts';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import { STARTER_TOKENS } from '../../src/shared/starters.ts';
 import { joinAsClient } from '../e2e/dm-client.ts';
@@ -20,6 +21,7 @@ import type { Box, DmClient } from '../e2e/dm-client.ts';
 import { Client, CODE, fakePages, SCREEN, tempDir } from './helpers.ts';
 import { paint, squareOf } from './pictures-helpers.ts';
 import type { Colour } from './pictures-helpers.ts';
+import { chunk, format, riff } from './sound-samples.ts';
 
 const NOW = Date.UTC(2026, 4, 3, 19, 40, 12);
 /** The server allows 5 table moves a second from one address. */
@@ -79,14 +81,21 @@ interface Table {
   /** Asks and expects exactly this answer. It is not in the record: the paths differ. */
   sameAnswer(path: string, expected: string): Promise<void>;
   deadTiles: string[];
+  /** The plays it was told of. The DM page knows them too. */
+  playIds: Set<string>;
+  close(): void;
 }
 
-async function openTable(port: number): Promise<Table> {
+const itemsOf = (sound: SoundOut): { playId: string; url: string }[] =>
+  [...(sound.music ? [sound.music] : []), ...sound.ambience, ...sound.effects];
+
+async function openTable(port: number, clientId: string): Promise<Table> {
   const record: string[] = [];
   const raw: string[] = [];
   const names = new Map<string, string>();
   const asked: string[] = [];
-  const client = new Client(port, 'table', { client: 'projector' });
+  const playIds = new Set<string>();
+  const client = new Client(port, 'table', { client: clientId });
   client.ws.on('upgrade', (res) => record.push(`upgrade ${headersOf(res.rawHeaders)}`));
   let read = 0;
 
@@ -112,10 +121,23 @@ async function openTable(port: number): Promise<Table> {
       return; // sent by the clock, in no fixed number
     }
     if (message.t === 'view') {
-      const { map, tokens } = message.view as TableView;
+      const { map, tokens, sound } = message.view as TableView;
       assert.ok(tokens.every((t, i) => i === 0 || (tokens[i - 1]?.id ?? '') < t.id), 'tokens come in order of public id');
       tokens.sort((a, b) => a.row - b.row || a.col - b.col || (a.label < b.label ? -1 : 1));
       for (const id of [map.key, ...map.tiles, ...tokens.map((t) => t.id)]) if (id) name(id);
+      for (const item of itemsOf(sound)) {
+        playIds.add(item.playId);
+        name(item.playId);
+        name(item.url.slice('/sound/'.length));
+        // Positions come from the same clock as `now`.
+        const timed: { playId: string; atMs?: unknown; ageMs?: unknown } = item;
+        for (const key of ['atMs', 'ageMs'] as const) {
+          if (!(key in timed)) continue;
+          assert.ok(Number.isSafeInteger(timed[key]));
+          timed[key] = '<now>';
+        }
+      }
+      assert.deepEqual(sound.warm, []);
     }
     record.push(`message ${normal(JSON.stringify(message))}`);
   }
@@ -135,7 +157,8 @@ async function openTable(port: number): Promise<Table> {
   }
 
   const table: Table = {
-    record, raw, deadTiles: [],
+    record, raw, deadTiles: [], playIds,
+    close: () => client.ws.close(),
     view: () => client.table,
     async settle(step) {
       record.push(`step ${step}`);
@@ -147,7 +170,12 @@ async function openTable(port: number): Promise<Table> {
         asked.push(id);
         await table.get(`/tiles/${id}`);
       }
-      for (const id of asked) {
+      for (const { url } of itemsOf(client.table.sound)) {
+        if (asked.includes(url)) continue;
+        asked.push(url);
+        await table.get(url);
+      }
+      for (const id of asked.filter((path) => !path.startsWith('/sound/'))) {
         if (now.includes(id) || table.deadTiles.includes(id)) continue;
         table.deadTiles.push(id);
         await table.get(`/tiles/${id}`);
@@ -225,11 +253,59 @@ async function inPrivate(dm: DmClient, { word, seed, busy: isBusy }: Secrets, ro
   await dm.must({ name: 'backup.make' });
 }
 
+/** A second of sound. The titles have the same length in both campaigns, and must not be told apart. */
+async function addSound(
+  url: string, dm: DmClient, word: string, name: string, group: SoundGroup, level: number,
+): Promise<string> {
+  const title = Buffer.from(`INFOINAM ${word} title`.padEnd(40));
+  const file = riff(chunk('LIST', title), format(), chunk('data', Buffer.alloc(8000 * 20, level)), chunk('id3 ', title));
+  const query = new URLSearchParams({ name: `${word} ${name}`, group, tags: `${word},${name}` });
+  const reply = await fetch(`${url}/api/sounds?${query}`, {
+    method: 'POST', headers: { origin: url, cookie: dm.cookie }, body: new Uint8Array(file),
+  });
+  assert.equal(reply.status, 200);
+  const { soundId } = await reply.json();
+  return soundId;
+}
+
+const play = (soundId: string): Command => ({ name: 'sound.play', soundId, at: serverNow() });
+
+/** Changes to the library, and sound that only a DM device hears. */
+async function soundInPrivate(url: string, dm: DmClient, { word, seed, busy: isBusy }: Secrets, round: number): Promise<void> {
+  if (!isBusy) return;
+  const bang = await addSound(url, dm, word, `bang ${round}`, 'effect', seed % 256);
+  const song = await addSound(url, dm, word, `song ${round}`, 'music', (seed + round) % 256);
+  await dm.must({ name: 'sound.quick', soundId: bang, on: true });
+  await dm.must({ name: 'sound.edit', soundId: song, text: `${word} tune ${round}`, group: 'ambience', tags: [word] });
+  await dm.must({ name: 'sound.own', soundId: song, volume: 40 });
+  await dm.must({ name: 'sound.corner', corner: 'top-left' });
+  await dm.must({ name: 'sound.youtube', url: 'https://youtu.be/M7lc1UVf-VE', text: `${word} clip`, group: 'ambience', tags: [word] });
+  const { sounds } = await (await fetch(`${url}/api/sounds`, { headers: { cookie: dm.cookie } })).json();
+  const clip = sounds.findLast((x: { videoId: string | null }) => x.videoId !== null).id;
+  await dm.must({ name: 'sound.output', part: 'youtube', to: 'here' });
+  await dm.must(play(clip));
+  if (dm.view().sound.music === null) {
+    await dm.must({ name: 'sound.output', part: 'sounds', to: 'here' });
+    for (const id of [song, bang]) await dm.must(play(id));
+    await dm.must({ name: 'sound.volume', group: 'ambience', volume: 90 });
+    await dm.must({ name: 'sound.stopAll' });
+    await dm.must({ name: 'sound.back' });
+    await dm.must({ name: 'sound.stopAll' });
+    await dm.must({ name: 'sound.volume', group: 'ambience', volume: 40 });
+    await dm.must({ name: 'sound.output', part: 'sounds', to: 'table' });
+  } else {
+    await dm.must({ name: 'sound.stop', playId: dm.view().sound.video?.playId ?? '' });
+  }
+  await dm.must({ name: 'sound.output', part: 'youtube', to: 'table' });
+  if (round % 2 === 0) await dm.must({ name: 'sound.delete', soundId: bang });
+}
+
 async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => void): Promise<Table> {
   const root = await tempDir(t);
   const { webDir } = await fakePages(root);
   const app = await createApp({
     port: 0, host: '127.0.0.1', joinCode: CODE, dataDir: join(root, 'data'), webDir, log: () => undefined,
+    checkVideo: async () => 'ok',
   });
   t.after(() => app.close());
   const url = `http://127.0.0.1:${app.port}`;
@@ -256,11 +332,41 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await dm.must({ name: 'map.grid', mapId: road, grid: ROAD, drawLines: false });
   await dm.must({ name: 'map.open', mapId: cave });
 
-  const table = await openTable(app.port);
+  const table = await openTable(app.port, 'projector');
+  await table.send({ name: 'sound.status', status: { ready: true, items: [], video: null } });
   await table.settle('the sample map');
   for (const path of ['/table', '/web/table.js', '/web/table.css', '/api/session', ...STARTER_TOKENS.map((a) => `/art/${a.id}.svg`)]) {
     await table.get(path);
   }
+
+  // ---- Sound
+  const guest = await openTable(app.port, 'guest'); // a second table, which hears nothing
+  await soundInPrivate(url, dm, hidden, 1);
+  await table.settle('private sound');
+  const battle = await addSound(url, dm, word, 'battle', 'music', 7);
+  const thunder = await addSound(url, dm, word, 'thunder', 'effect', 8);
+  await guest.settle('before any sound');
+  const guestHeard = guest.record.length;
+  await dm.must(play(battle));
+  await table.settle('music');
+  await soundInPrivate(url, dm, hidden, 2);
+  await table.settle('private sound beside the music');
+  await dm.must(play(thunder));
+  await dm.must({ name: 'sound.volume', group: 'music', volume: 80 });
+  await table.settle('an effect, and louder');
+  await table.send({
+    name: 'sound.status',
+    status: { ready: true, items: [{ playId: table.view().sound.music?.playId ?? '', state: 'playing', why: null }], video: null },
+  });
+  await dm.must({ name: 'sound.stopAll' });
+  await soundInPrivate(url, dm, hidden, 3);
+  await table.settle('silence');
+  await guest.settle('after all sound');
+  // Only the step and the answer to its own status.
+  assert.deepEqual(guest.record.slice(guestHeard).map((entry) => entry.slice(0, 20)), ['step after all sound', 'message {"t":"result'],
+    'another table hears nothing of the sound');
+  guest.close();
+  await dm.waitFor((view) => view.tableCount === 1, 'one table');
 
   // ---- Play
   await dm.must({ name: 'table.show', mapId: cave });
@@ -317,6 +423,7 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await table.settle('fit');
   setTime(NOW + 60_000);
   await inPrivate(dm, hidden, 5);
+  await soundInPrivate(url, dm, hidden, 4);
   await table.send({ name: 'fit.nudge', corner: 1, dx: -3, dy: 4 });
   await dm.areas('hide', [9, 6, 2, 4]);
   await table.settle('a hide during fit');
@@ -354,7 +461,10 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   const gone = await table.get(`/tiles/${dead}`);
   assert.match(gone, /^404 /);
   const { maps } = dm.view();
+  const { sounds } = await (await fetch(`${url}/api/sounds`, { headers: { cookie: dm.cookie } })).json();
+  const soundIds: string[] = sounds.map((x: { id: string }) => x.id);
   const paths = [
+    ...soundIds.flatMap((id) => [`/sound/${id}`, `/api/sounds/${id}/file`]), `/sound/${'A'.repeat(22)}`, '/sound/', '/api/sounds',
     ...table.deadTiles.map((id) => `/tiles/${id}`),
     ...maps.flatMap((m) => [m.pictureUrl, m.thumbUrl, m.pictureUrl.replace('picture.jpg', 'original')]),
     ...maps.flatMap((m) => [`/tiles/${m.id}`, `/pictures/${m.id}/picture.jpg`]),
@@ -370,8 +480,12 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   // Ids that the DM page got: of tokens, maps, pictures, grids and changes. None is the table's business.
   const known = new Set(JSON.stringify(dm.messages).match(/(?<=["/])[A-Za-z0-9_-]{22}(?=["/])/g));
   assert.ok(known.size > 20);
+  for (const id of soundIds) known.add(id);
+  for (const id of table.playIds) known.delete(id);
   const received = table.raw.join('\n');
   for (const id of known) assert.ok(!received.includes(id), `the private id ${id} reached the table`);
+  table.record.push(...guest.record);
+  table.raw.push(...guest.raw);
   return table;
 }
 
@@ -402,6 +516,7 @@ test('a table client receives the same bytes whatever is hidden, in play, fit an
   const count = (start: string): number => a.record.filter((entry) => entry.startsWith(start)).length;
   assert.ok(count('message {"t":"view"') >= 18, `${count('message {"t":"view"')} views`);
   assert.ok(count('GET /tiles/') >= 30, `${count('GET /tiles/')} tiles`);
+  assert.equal(count('GET /sound/'), 2, 'the sounds that played at the table');
   for (const mode of ['"kind":"play"', '"kind":"fit"', '"kind":"test"']) assert.ok(a.record.some((entry) => entry.includes(mode)), mode);
 
   assert.equal(firstDifference(a.record, b.record), '');

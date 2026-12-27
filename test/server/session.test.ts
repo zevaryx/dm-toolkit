@@ -3,7 +3,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
-import type { Command, Grid } from '../../src/shared/protocol.ts';
+import type { Command, Grid, TableView } from '../../src/shared/protocol.ts';
 import { SaveFailed, StorageLost } from '../../src/server/db.ts';
 import { ImageFailure } from '../../src/server/images.ts';
 import { DM, DM2, FULL_HD, SAMPLE_GRID, TABLE, box, campaignRig, fails, ok } from './campaign-rig.ts';
@@ -641,4 +641,73 @@ test('a table that is told nothing new still answers, and unknown connections ar
   const stranger = { ...DM, connId: 'gone' };
   await fails(r.session.handle(stranger, { name: 'map.open', mapId: r.mapId() }), 'stale');
   await ok(r.session.handle(TABLE, { name: 'table.status', status: FULL_HD }));
+});
+
+// ---- Sound
+
+const HEARS: Command = { name: 'sound.status', status: { ready: true, items: [], video: null } };
+async function addVideo(r: CampaignRig): Promise<string> {
+  return ok(r.dm({ name: 'sound.youtube', url: 'https://youtu.be/M7lc1UVf-VE', text: 'Clip', group: 'music', tags: [] }));
+}
+
+test('fit ends the video and the load test all sound, before the table hears of them', async (t) => {
+  const r = await campaignRig(t);
+  await ok(r.table(HEARS));
+  const video = await addVideo(r);
+  const play = async (): Promise<string> => ok(r.dm({ name: 'sound.play', soundId: video, at: performance.now() }));
+  const heard: [string, boolean][] = [];
+  r.session.onChange(() => heard.push([r.tableView().activity.kind, r.tableView().sound.video !== null]));
+
+  await play();
+  assert.equal(r.view().sound.video?.area?.length, 4);
+  await ok(r.dm({ name: 'fit.open' }));
+  assert.ok(!heard.some(([kind, hasVideo]) => kind === 'fit' && hasVideo));
+  await ok(r.dm({ name: 'fit.cancel' }));
+  await play();
+  await ok(r.dm({ name: 'test.start', url: null }));
+  assert.ok(!heard.some(([kind, hasVideo]) => kind === 'test' && hasVideo));
+  assert.equal(r.view().sound.canBringBack, false);
+  await fails(r.dm({ name: 'sound.play', soundId: video, at: performance.now() }), 'busy');
+  await fails(r.dm({ name: 'sound.volume', group: 'music', volume: 10 }), 'busy');
+  await ok(r.table(HEARS));
+  await ok(r.dm({ name: 'test.stop' }));
+  await play();
+});
+
+test('only the table that plays gets a new view when sound changes, and its number never falls', async (t) => {
+  const r = await campaignRig(t);
+  const guest = { ...TABLE, connId: 't2', clientId: 'guest' };
+  const viewOf = (actor: typeof TABLE): TableView => {
+    const view = r.session.viewFor(actor);
+    assert.ok(view.role === 'table');
+    return view;
+  };
+  await ok(r.table(HEARS));
+  r.session.tableJoined(guest.connId, guest.clientId);
+  const video = await addVideo(r);
+  const [first, other] = [r.tableView().rev, JSON.stringify(viewOf(guest))];
+  await ok(r.dm({ name: 'sound.play', soundId: video, at: performance.now() }));
+  const { rev } = r.tableView();
+  assert.ok(rev > first);
+  assert.equal(JSON.stringify(viewOf(guest)), other);
+  await ok(r.dm({ name: 'campaign.moves', allowed: false }));
+  assert.ok(r.tableView().rev > rev && viewOf(guest).rev > rev);
+
+  const before = viewOf(guest).rev;
+  r.session.tableLeft(TABLE.connId);
+  await ok(r.dm({ name: 'sound.output', part: 'sounds', to: 'table' }));
+  assert.ok(viewOf(guest).sound.video, 'it takes over');
+  assert.ok(viewOf(guest).rev > before);
+});
+
+test('a full disk is told for sounds too, and nothing half done stays', async (t) => {
+  const r = await campaignRig(t);
+  const before = r.view().sound;
+  r.db.sql.exec('PRAGMA query_only = ON');
+  await fails(r.dm({ name: 'sound.volume', group: 'music', volume: 10 }), 'save-failed');
+  assert.equal(r.view().storageFailed, true);
+  r.db.sql.exec('PRAGMA query_only = OFF');
+  assert.deepEqual(r.view().sound, before);
+  await ok(r.dm({ name: 'sound.volume', group: 'music', volume: 10 }));
+  assert.deepEqual([r.view().sound.volumes.music, r.view().storageFailed], [10, false]);
 });

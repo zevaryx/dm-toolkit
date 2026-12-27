@@ -61,21 +61,11 @@ function dmActivity(a: DmActivity): DmActivity {
   }
 }
 
-// ---- Sound, until the sound desk fills it in
-
+/** For a device that makes no sound. The same whatever plays elsewhere. */
 export function silentOut(): SoundOut {
   return {
     volumes: { music: 50, ambience: 40, effect: 60 },
     music: null, ambience: [], effects: [], video: null, warm: [],
-  };
-}
-
-export function silentDmSound(): DmSound {
-  return {
-    library: '', quick: [], volumes: silentOut().volumes, music: null, ambience: [], video: null,
-    effects: [], stopped: false, canBringBack: false, startersMissing: 0,
-    outputs: { sounds: { where: 'table', state: 'away' }, youtube: { where: 'table', state: 'away' } },
-    out: null,
   };
 }
 
@@ -91,6 +81,8 @@ export interface TableParts {
   /** On the map at the table, or null. */
   measure: Measure | null;
   playersMayMove: boolean; fit: Fit | null; activity: TableActivity;
+  /** From the sound desk, which builds it from named fields. */
+  sound: SoundOut;
 }
 
 const tableToken = (id: string, t: TokenRow): TableToken => ({
@@ -123,7 +115,7 @@ export function tableView(p: TableParts): TableView {
     playersMayMove: p.playersMayMove,
     fit: p.fit && fit(p.fit),
     activity: tableActivity(p.activity),
-    sound: silentOut(),
+    sound: p.sound,
   };
 }
 
@@ -153,6 +145,8 @@ export interface DmParts {
   joinCode: string; tableUrl: string; otherDmCount: number; tableCount: number;
   table: TableStatus | null; fitState: DmView['fitState'];
   activity: DmActivity; lastTest: TestResult | null;
+  /** From the sound desk, which builds it from named fields. */
+  sound: DmSound;
 }
 
 export function dmView(p: DmParts): DmView {
@@ -190,6 +184,6 @@ export function dmView(p: DmParts): DmView {
     fitState: p.fitState,
     activity: dmActivity(p.activity),
     lastTest: p.lastTest && testResult(p.lastTest),
-    sound: silentDmSound(),
+    sound: p.sound,
   };
 }

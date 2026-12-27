@@ -71,5 +71,6 @@ test('allowed Host names', () => {
   for (const host of [
     '', 'evil.test', 'localhost.evil.test', '192.168.1.20.evil.test', '999.1.1.1', '[::1]:3000',
     'localhost:', 'localhost:123456', 'user@localhost', 'localhost/x', 'dm-laptop.local.evil.test',
+    'localhost:65536', 'localhost:99999',
   ]) assert.ok(!isAllowedHost(host, 'DM-Laptop'), host);
 });

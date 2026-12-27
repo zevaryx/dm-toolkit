@@ -12,19 +12,25 @@ import { createCampaign } from './campaign-maps.ts';
 import { openDb } from './db.ts';
 import type { Db } from './db.ts';
 import { createHttp, SERVER_TIMEOUTS, staticFile } from './http.ts';
-import type { HttpOptions, StaticFile } from './http.ts';
+import type { StaticFile } from './http.ts';
 import { createImages } from './images.ts';
 import type { Images } from './images.ts';
 import { createConnectionLimit, lanAddresses } from './network.ts';
 import { createPictureRoutes, loadArt } from './pictures-http.ts';
-import type { PictureRoutes } from './pictures-http.ts';
+import { createPlayerHttp } from './player-http.ts';
 import { createSession } from './session.ts';
 import { createSetup } from './setup.ts';
 import type { SetupState } from './setup.ts';
-import { createSockets } from './sockets.ts';
+import { createSockets, serverNow } from './sockets.ts';
+import type { VideoCheck } from './sound-desk.ts';
+import { createSoundFiles } from './sound-files.ts';
+import type { SoundFiles } from './sound-files.ts';
+import { createSoundRoutes } from './sounds-http.ts';
 import { messageOf, openStore } from './store.ts';
 import type { StateFile } from './store.ts';
 import { createTiles } from './tiles.ts';
+import { createUploads } from './upload-http.ts';
+import { createVideoChecker } from './video-check.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ANY_ADDRESS = '0.0.0.0';
@@ -33,20 +39,26 @@ const RECEIVE_TIMEOUT_MS = 10_000;
 const MAX_CONNECTIONS_PER_ADDRESS = 50;
 const MAX_CONNECTIONS = 1000;
 const CLOSE_WAIT_MS = 500;
+/** How often port 0 may give a port whose neighbour is taken. */
+const PORT_TRIES = 20;
 
 const SAMPLE_MAP = { id: 'sample', name: 'Sample map', cols: 40, rows: 22 };
 /** The only token of phase 1, where it started, and the picture it gets now. */
 const OLD_TOKEN = { id: 'token-1', at: { col: 19, row: 10 }, art: 'fighter' };
 
 export interface AppOptions {
-  port: number; dataDir: string; host?: string; // tests use port 0 and 127.0.0.1
+  /** The page around YouTube's player gets the next port. Tests use port 0 and 127.0.0.1. */
+  port: number; dataDir: string; host?: string;
+  /** Uses the next port too. */
   tls?: { cert: Buffer; key: Buffer; port: number };
   joinCode?: string; // tests only
   /** Built pages. Default: dist/web. */
   webDir?: string;
-  /** Holds maps/<id>.png and tokens/<id>.svg. Default: assets. */
+  /** Holds maps/<id>.png, tokens/<id>.svg and sounds/<id>.<format>. Default: assets. */
   assetsDir?: string;
   images?: Images; // tests only
+  /** Tests only. Default: asks YouTube. */
+  checkVideo?(videoId: string): Promise<VideoCheck>;
   log(line: string): void;
   /** The campaign is not open any more, so the app must stop. Default: throws. */
   onFatal?(error: Error): void;
@@ -67,18 +79,22 @@ async function readOr(path: string, advice: string): Promise<Buffer> {
   }
 }
 
+/** The files of the app and those of the page around YouTube's player, by request path. */
 async function loadFiles(
   webDir: string,
-): Promise<{ files: Map<string, StaticFile>; build: string }> {
+): Promise<{ files: Map<string, StaticFile>; playerFiles: Map<string, StaticFile>; build: string }> {
   const advice = 'The pages are not built. Start the app with npm start, which builds them.';
   const load = (name: string): Promise<Buffer> => readOr(join(webDir, name), advice);
-  const files = new Map<string, StaticFile>();
-  for (const [page, path] of [['dm', '/'], ['table', '/table']] as const) {
+  const app = new Map<string, StaticFile>();
+  const playerFiles = new Map<string, StaticFile>();
+  for (const [page, path, files] of [
+    ['dm', '/', app], ['table', '/table', app], ['player', '/player', playerFiles],
+  ] as const) {
     files.set(path, staticFile('text/html; charset=utf-8', await load(`${page}.html`)));
     files.set(`/web/${page}.js`, staticFile('text/javascript; charset=utf-8', await load(`${page}.js`)));
     files.set(`/web/${page}.css`, staticFile('text/css; charset=utf-8', await load(`${page}.css`)));
   }
-  return { files, build: (await load('build.txt')).toString('utf8').trim() };
+  return { files: app, playerFiles, build: (await load('build.txt')).toString('utf8').trim() };
 }
 
 /**
@@ -103,7 +119,7 @@ async function fillCampaign(
   }));
 }
 
-async function openCampaign(db: Db, isNew: boolean, images: Images, mapFile: string,
+async function openCampaign(db: Db, isNew: boolean, images: Images, sounds: SoundFiles, mapFile: string,
   saved: StateFile | null, log: (line: string) => void): Promise<void> {
   if (isNew) {
     await readOr(mapFile, 'The sample map is missing. Download the app again.');
@@ -111,8 +127,10 @@ async function openCampaign(db: Db, isNew: boolean, images: Images, mapFile: str
   }
   const inUse = db.filesInUse();
   if (inUse) {
-    await images.sweep(inUse).catch((error: unknown) => log(messageOf(error))); // tried again next time
-  } else log('Old pictures were not cleaned up, because a backup or an older copy of the data could not be read.');
+    const report = (error: unknown): void => log(messageOf(error)); // tried again next time
+    await images.sweep(inUse).catch(report);
+    await sounds.sweep(inUse.soundIds).catch(report);
+  } else log('Old pictures and sounds were not cleaned up, because a backup or an older copy of the data could not be read.');
 }
 
 function listen(server: Server, port: number, host: string): Promise<number> {
@@ -121,10 +139,30 @@ function listen(server: Server, port: number, host: string): Promise<number> {
     server.listen(port, host, () => {
       server.off('error', reject);
       // After this, an error here is a failed accept (too many open files). It must not stop the app.
-      server.on('error', () => undefined);
+      if (server.listenerCount('error') === 0) server.on('error', () => undefined);
       resolve(portOf(server.address()));
     });
   });
+}
+
+function stopListening(server: Server): Promise<void> {
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+  });
+}
+
+/** Listens on `port` and, with the other server, on the port after it. Returns the first. */
+async function listenOnPair(first: Server, second: Server, port: number, host: string): Promise<number> {
+  for (let tries = 1; ; tries += 1) {
+    const found = await listen(first, port, host);
+    try {
+      await listen(second, found + 1, host);
+      return found;
+    } catch (error) {
+      if (port !== 0 || tries === PORT_TRIES) throw error;
+      await stopListening(first);
+    }
+  }
 }
 
 function portOf(address: AddressInfo | string | null): number {
@@ -134,14 +172,14 @@ function portOf(address: AddressInfo | string | null): number {
 
 export async function createApp(o: AppOptions): Promise<App> {
   const assetsDir = o.assetsDir ?? join(ROOT, 'assets');
-  const { files, build } = await loadFiles(o.webDir ?? join(ROOT, 'dist', 'web'));
+  const pages = await loadFiles(o.webDir ?? join(ROOT, 'dist', 'web'));
   const art = await loadArt(join(assetsDir, 'tokens'));
   // Before anything else in the data folder: this makes sure that no other copy of the app uses the data.
   const { db, isNew } = await openDb({ dataDir: o.dataDir, log: o.log });
   let images: Images | null = null;
   try {
     images = o.images ?? createImages(o.dataDir);
-    return await startApp(o, { db, isNew, images, assetsDir, art, files, build });
+    return await startApp(o, { db, isNew, images, assetsDir, art, ...pages });
   } catch (error) {
     await images?.close();
     db.close();
@@ -151,7 +189,8 @@ export async function createApp(o: AppOptions): Promise<App> {
 
 interface Parts {
   db: Db; isNew: boolean; images: Images; assetsDir: string;
-  art: Map<string, StaticFile>; files: Map<string, StaticFile>; build: string;
+  art: Map<string, StaticFile>; files: Map<string, StaticFile>;
+  playerFiles: Map<string, StaticFile>; build: string;
 }
 
 async function startApp(o: AppOptions, parts: Parts): Promise<App> {
@@ -160,7 +199,9 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   const starterFile = (id: string): string => join(assetsDir, 'maps', `${id}.png`);
   const store = await openStore(o.dataDir, o.log);
   const saved = await store.loadState();
-  await openCampaign(db, parts.isNew, images, starterFile(SAMPLE_MAP.id), saved, o.log);
+  const soundFiles = createSoundFiles(o.dataDir, assetsDir);
+  await openCampaign(db, parts.isNew, images, soundFiles, starterFile(SAMPLE_MAP.id), saved, o.log);
+  await soundFiles.look();
   const joinCode = o.joinCode ?? newJoinCode();
   const auth = createAuth(joinCode, await store.loadDevices());
 
@@ -177,17 +218,22 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
     saveNow: (fit, commit) => store.saveStateNow(() => toFile(fit), commit),
   });
   const tiles = createTiles(images);
+  const videos = createVideoChecker();
   const session = createSession({
-    db, images, tiles, setup, joinCode, starterFile, log: o.log,
+    db, images, tiles, soundFiles, setup, joinCode, now: serverNow, checkVideo: o.checkVideo ?? videos.check,
+    starterFile, log: o.log,
     tableUrl: () => `http://${tableHost}:${port}/table`,
     onStorageLost: o.onFatal ?? ((error) => {
       throw error;
     }),
   });
+  const uploads = createUploads({ dataDir: o.dataDir, beginUpload: session.beginUpload });
   const pictures = createPictureRoutes({
-    dataDir: o.dataDir, images, tiles, art: parts.art,
-    addMap: session.addMap, canAddMap: session.canAddMap,
-    beginUpload: session.beginUpload, isLivePicture: session.isLivePicture,
+    images, tiles, uploads, art: parts.art,
+    addMap: session.addMap, canAddMap: session.canAddMap, isLivePicture: session.isLivePicture,
+  });
+  const soundRoutes = createSoundRoutes({
+    uploads, files: soundFiles, sounds: session.sounds, addSound: session.addSound,
   });
 
   const connections = createConnectionLimit(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
@@ -204,14 +250,15 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   }
 
   const servers = createServers();
+  const playerServers = createServers();
   const sockets = createSockets({ session, auth, build, tlsOn: o.tls !== undefined, log: o.log });
-  const httpOptions: HttpOptions & { pictures: PictureRoutes } = {
-    files, auth, pictures, log: o.log,
+  const http = createHttp({
+    files, auth, routes: [pictures, soundRoutes], log: o.log,
     saveDevices: () => store.saveDevices(() => auth.toFile()),
     closeDevice: sockets.closeDevice,
     tlsPort: () => tlsPort,
-  };
-  const http = createHttp(httpOptions);
+  });
+  const player = createPlayerHttp({ files: parts.playerFiles, log: o.log });
   servers.forEach((server, i) => {
     const secure = i === 1;
     server.on('connection', connections.admit);
@@ -219,14 +266,16 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) =>
       sockets.upgrade(req, socket, head, secure));
   });
+  playerServers.forEach((server, i) => {
+    server.on('connection', connections.admit); // one count for both
+    server.on('request', (req: IncomingMessage, res: ServerResponse) => player.handle(req, res, i === 1));
+    server.on('upgrade', player.upgrade);
+  });
 
   async function shutDown(): Promise<void> {
     sockets.close();
     await session.close();
-    const closed = servers.filter((s) => s.listening).map((server) =>
-      new Promise<void>((resolve) => {
-        server.close(() => resolve());
-      }));
+    const closed = [...servers, ...playerServers].filter((s) => s.listening).map(stopListening);
     const impatient = setTimeout(connections.destroyAll, CLOSE_WAIT_MS);
     await Promise.all(closed);
     clearTimeout(impatient);
@@ -235,14 +284,16 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   async function close(): Promise<void> {
     sockets.close();
     await images.close(); // ends a job that a command or an upload is waiting for
+    videos.close();
     await shutDown();
     db.close(); // last, once no request can still add a map
   }
 
   const [plain, secure] = servers;
+  const [plainPlayer, securePlayer] = playerServers;
   try {
-    if (plain) port = await listen(plain, o.port, host);
-    if (secure && o.tls) tlsPort = await listen(secure, o.tls.port, host);
+    if (plain && plainPlayer) port = await listenOnPair(plain, plainPlayer, o.port, host);
+    if (secure && securePlayer && o.tls) tlsPort = await listenOnPair(secure, securePlayer, o.tls.port, host);
   } catch (error) {
     await shutDown();
     throw error;

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { readState } from '../../src/server/campaign.ts';
 import type { CampaignState } from '../../src/server/campaign.ts';
 import { openDb } from '../../src/server/db.ts';
+import { addSound, readSettings, readSounds, setGroupVolume } from '../../src/server/sound-library.ts';
 import type { Command, Result } from '../../src/shared/protocol.ts';
 import { decodeSet, encodeSet } from '../../src/shared/squares.ts';
 import { firstCampaign, SAMPLE_GRID } from './campaign-rig.ts';
@@ -160,6 +161,13 @@ test('a kill between any steps of a restore leaves the old or the restored campa
   const db = await firstCampaign(dataDir, { col: 1, row: 1 });
   await db.backup('made-by-you');
   db.change((sql) => sql.exec("UPDATE campaign SET edition = '2014'; UPDATE placement SET col = 9"));
+  // The library belongs to the app, so whatever step the restore reaches, this is the one that stays.
+  db.change((sql) => {
+    addSound(sql, {
+      name: 'Rain', group: 'music', tags: [], source: { kind: 'file', fileId: 'f'.repeat(22), format: 'mp3', durationMs: 5 },
+    });
+    setGroupVolume(sql, 'music', 90);
+  });
   db.close();
   await Promise.all(['restore', 'offline'].flatMap((mode) =>
     (['copied', 'checked', 'backed-up', 'closed', 'replaced'] as const).map(async (step) => {
@@ -173,6 +181,10 @@ test('a kill between any steps of a restore leaves the old or the restored campa
       const expected = step === 'replaced' ? ['2024', 1] : ['2014', 9];
       assert.deepEqual([state.campaign.edition, col], expected, `${mode}, after ${step}`);
       assert.deepEqual(state.maps[0]?.play?.grid, SAMPLE_GRID);
+      const { db: after } = await openDb({ dataDir: join(root, 'data'), log: () => undefined });
+      const library = [readSounds(after.sql).map((x) => x.name), readSettings(after.sql).volumes.music];
+      after.close();
+      assert.deepEqual(library, [['Rain'], 90], `${mode}, after ${step}`);
       const left = await readdir(join(root, 'data'));
       assert.ok(!left.some((name) => name.startsWith('campaign.db.new')), left.join(' '));
     })));

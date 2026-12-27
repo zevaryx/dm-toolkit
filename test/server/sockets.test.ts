@@ -10,7 +10,8 @@ import type { Db } from '../../src/server/db.ts';
 import { createSession } from '../../src/server/session.ts';
 import type { Session } from '../../src/server/session.ts';
 import { createSetup } from '../../src/server/setup.ts';
-import { createSockets } from '../../src/server/sockets.ts';
+import { createSockets, serverNow } from '../../src/server/sockets.ts';
+import { createSoundFiles } from '../../src/server/sound-files.ts';
 import type { Sockets } from '../../src/server/sockets.ts';
 import { TIMING } from '../../src/shared/protocol.ts';
 import { createTiles } from '../../src/server/tiles.ts';
@@ -37,7 +38,8 @@ async function rig(t: TestContext): Promise<Rig> {
   const db = await firstCampaign(dataDir, { col: 1, row: 1 });
   const images = fakeImages(dataDir);
   const session = createSession({
-    db, images, tiles: createTiles(images), joinCode: CODE, tableUrl: () => '', starterFile: (id) => id,
+    db, images, soundFiles: createSoundFiles(dataDir, dataDir), checkVideo: async () => 'ok', now: serverNow,
+    tiles: createTiles(images), joinCode: CODE, tableUrl: () => '', starterFile: (id) => id,
     log: () => undefined, onStorageLost: () => undefined,
     setup: createSetup({
       state: { fit: null, lastTest: null }, saveSoon: () => undefined, saveNow: () => Promise.resolve(),

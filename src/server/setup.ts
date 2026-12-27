@@ -5,9 +5,9 @@ import {
 import { summarise } from '../shared/loadtest.ts';
 import type {
   Command, CornerIndex, Corners, DmActivity, DmView, ErrorCode, Fit, FitDraft, Point, Result, Screen,
-  TableActivity, TableStatus, TestPhase, TestReason, TestResult, TestSample,
+  ScreenCorner, TableActivity, TableStatus, TestPhase, TestReason, TestResult, TestSample,
 } from '../shared/protocol.ts';
-import { litArea } from '../shared/table-view.ts';
+import { litArea, videoArea } from '../shared/table-view.ts';
 import { parseYouTubeId } from '../shared/youtube.ts';
 
 const TEST_START_MS = 20_000;
@@ -36,13 +36,16 @@ export interface Setup {
   /** True while fit or the load test is open. */
   readonly isOpen: boolean;
   run(connId: string, cmd: SetupCommand): Result | Promise<Result>;
-  /** `isSignedIn` tells whether the table's browser holds a valid DM credential. */
-  tableJoined(connId: string, isSignedIn?: () => boolean): void;
+  tableJoined(connId: string): void;
   tableLeft(connId: string): void;
   tableActivity(): TableActivity;
   /** The parts of the DM's view that come from here. `lit` is in inches from the table centre. */
   dmPart(): Pick<DmView, 'tableCount' | 'table' | 'fitState' | 'activity' | 'lastTest'> & { lit: Corners | null };
+  /** Where the video lies at the table. Null unless one table has told its screen. */
+  videoArea(corner: ScreenCorner): Corners | null;
   onChange(listener: (urgency: Urgency) => void): void;
+  /** Called when fit or the load test has opened, before the views of it are sent. */
+  onOpen(listener: (kind: 'fit' | 'test') => void): void;
   /** Clears timers. */
   close(): void;
 }
@@ -58,8 +61,8 @@ export interface SetupOptions {
   saveNow(fit: Fit, commit: () => void): Promise<void>;
 }
 
-interface Table { isSignedIn(): boolean; status: TableStatus | null }
-interface ReadyTable { connId: string; isSignedIn(): boolean; status: TableStatus }
+interface Table { status: TableStatus | null }
+interface ReadyTable { connId: string; status: TableStatus }
 interface FitActivity { kind: 'fit'; draft: FitDraft; saving: boolean }
 interface TestActivity {
   kind: 'test'; phase: TestPhase; videoId: string | null; tableId: string;
@@ -97,17 +100,23 @@ export function createSetup(o: SetupOptions): Setup {
   const { state } = o;
   const tables = new Map<string, Table>();
   const listeners: ((urgency: Urgency) => void)[] = [];
+  const openListeners: ((kind: 'fit' | 'test') => void)[] = [];
   let activity: Activity = { kind: 'play' };
 
   function changed(urgency: Urgency = 'now'): void {
     for (const listener of listeners) listener(urgency);
   }
 
+  function opened(kind: 'fit' | 'test'): void {
+    for (const listener of openListeners) listener(kind);
+    changed();
+  }
+
   /** The one table to work with. A table that has not described its screen yet is not ready. */
   function readyTable(): ReadyTable | 'no-table' | 'two-tables' {
     if (tables.size > 1) return 'two-tables';
-    for (const [connId, { isSignedIn, status }] of tables) {
-      if (status) return { connId, isSignedIn, status };
+    for (const [connId, { status }] of tables) {
+      if (status) return { connId, status };
     }
     return 'no-table';
   }
@@ -132,7 +141,7 @@ export function createSetup(o: SetupOptions): Setup {
           widthIn: DEFAULT_WIDTH_IN, heightIn: DEFAULT_HEIGHT_IN, selected: 0,
         };
     activity = { kind: 'fit', draft, saving: false };
-    changed();
+    opened('fit');
     return OK;
   }
 
@@ -244,7 +253,6 @@ export function createSetup(o: SetupOptions): Setup {
     const table = readyTable();
     if (typeof table === 'string') return no(table);
     if (!table.status.audioReady) return no('sound-locked');
-    if (videoId !== null && table.isSignedIn()) return no('table-signed-in');
     if (activity.kind !== 'play') return no('busy');
     const test: TestActivity = {
       kind: 'test', phase: 'starting', videoId, tableId: table.connId,
@@ -255,7 +263,7 @@ export function createSetup(o: SetupOptions): Setup {
       endTest(test, unfinished(test, videoId === null ? 'no-sound' : 'video-not-loaded'));
       changed();
     });
-    changed();
+    opened('test');
     return OK;
   }
 
@@ -419,8 +427,8 @@ export function createSetup(o: SetupOptions): Setup {
       return activity.kind !== 'play';
     },
     run,
-    tableJoined(connId, isSignedIn = () => false) {
-      tables.set(connId, { isSignedIn, status: null });
+    tableJoined(connId) {
+      tables.set(connId, { status: null });
       // Samples are refused while two tables are open, which would look like a slow display.
       if (tables.size > 1 && activity.kind === 'test' && activity.phase !== 'asking') {
         endTest(activity, unfinished(activity, 'second-table'));
@@ -453,8 +461,17 @@ export function createSetup(o: SetupOptions): Setup {
         lit: drawn && litArea(drawn),
       };
     },
+    videoArea(corner) {
+      const [only] = tables.values();
+      const screen = tables.size === 1 ? only?.status?.screen : null;
+      const drawn = screen && drawnFit(screen);
+      return drawn ? videoArea(drawn, screen.dpr, corner) : null;
+    },
     onChange(listener) {
       listeners.push(listener);
+    },
+    onOpen(listener) {
+      openListeners.push(listener);
     },
     close() {
       if (activity.kind === 'test' && activity.timer) clearTimeout(activity.timer);

@@ -11,6 +11,7 @@ const LOCK_MS = 60_000;
 const TRIES_PER_ADDRESS = 5;
 /** Locks joining for everyone when more than this many wrong tries come in one window. */
 const TRIES_IN_TOTAL = 30;
+const MAX_COOKIES = 10;
 const CODE = /^[0-9]{6}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -64,12 +65,15 @@ export function clearedCookie(secure: boolean): string {
   return setCookie(secure, '', 0);
 }
 
-function readCookie(header: string | undefined, name: string): string | null {
+/** Another port of this host can set cookies with the same name, so there may be several. */
+function readCookies(header: string | undefined, name: string): string[] {
+  const values: string[] = [];
   for (const part of header?.split(';') ?? []) {
     const at = part.indexOf('=');
-    if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim();
+    if (at > 0 && part.slice(0, at).trim() === name) values.push(part.slice(at + 1).trim());
+    if (values.length === MAX_COOKIES) break;
   }
-  return null;
+  return values;
 }
 
 const hashOf = (token: string): string => createHash('sha256').update(token).digest('hex');
@@ -143,11 +147,14 @@ export function createAuth(joinCode: string, saved: DevicesFile | null): Auth {
       return lock() ?? { ok: false, error: 'wrong-code' };
     },
     check(cookies, secure) {
-      const token = readCookie(cookies, cookieName(secure));
-      if (token === null) return { reason: 'none' };
-      const found = TOKEN.test(token) ? byHash.get(hashOf(token)) : undefined;
-      if (!found || found.secure !== secure || found.expiresAt <= Date.now()) return { reason: 'expired' };
-      return { id: found.id };
+      const tokens = readCookies(cookies, cookieName(secure));
+      if (tokens.length === 0) return { reason: 'none' };
+      const now = Date.now();
+      for (const token of tokens) {
+        const found = TOKEN.test(token) ? byHash.get(hashOf(token)) : undefined;
+        if (found && found.secure === secure && found.expiresAt > now) return { id: found.id };
+      }
+      return { reason: 'expired' };
     },
     isActive(id) {
       const now = Date.now();

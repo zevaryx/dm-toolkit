@@ -109,19 +109,19 @@ test('an update makes a backup first; a failing one changes nothing', async (t) 
   };
   await assert.rejects(open(dataDir, [...MIGRATIONS, failing]), /could not be updated\. It was left as it was/);
   const same = await open(dataDir);
-  assert.deepEqual([versionOf(same.sql), editionOf(same.sql)], [1, '2014']);
+  assert.deepEqual([versionOf(same.sql), editionOf(same.sql)], [MIGRATIONS.length, '2014']);
   assert.throws(() => same.sql.prepare('SELECT extra FROM campaign'));
   assert.equal(same.backups()[0]?.reason, 'before-update');
   same.close();
 
   const lines: string[] = [];
   const { db, isNew } = await openDb({ dataDir, log: (line) => lines.push(line), migrations: [...MIGRATIONS, addColumn] });
-  assert.deepEqual([isNew, versionOf(db.sql), editionOf(db.sql)], [false, 2, '2014']);
+  assert.deepEqual([isNew, versionOf(db.sql), editionOf(db.sql)], [false, MIGRATIONS.length + 1, '2014']);
   const backups = db.backups();
   assert.equal(backups.length, 2);
   assert.deepEqual(lines, [`Updating saved data. Backup made: data/backups/${backups[0]?.id}`]);
   await db.restore(backups[0]?.id ?? '');
-  assert.equal(versionOf(db.sql), 2, 'an old backup is updated when it is restored');
+  assert.equal(versionOf(db.sql), MIGRATIONS.length + 1, 'an old backup is updated when it is restored');
   db.close();
   await assert.rejects(open(dataDir), /made by a newer version of the app\. Update the app/);
 });
@@ -133,7 +133,7 @@ test('without a backup nothing is updated', async (t) => {
   await assert.rejects(open(dataDir, [...MIGRATIONS, addColumn]),
     /^Error: Could not make a backup, so nothing was updated\. Free some disk space and start again\.$/);
   const db = await open(dataDir);
-  assert.equal(versionOf(db.sql), 1);
+  assert.equal(versionOf(db.sql), MIGRATIONS.length);
   db.close();
 });
 
@@ -165,6 +165,7 @@ test('pictures of the live data and of every backup are in use', async (t) => {
   db.change((sql) => sql.exec("UPDATE map SET picture_id = 'new-picture', grid_id = 'new-grid'"));
   assert.deepEqual(db.filesInUse(), {
     pictureIds: new Set(['new-picture', old?.picture_id]), gridIds: new Set(['new-grid', old?.grid_id]),
+    soundIds: new Set(),
   });
   const bad = join(dataDir, 'backups', 'renamed by hand.db');
   await writeFile(bad, 'broken');

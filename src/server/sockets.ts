@@ -40,7 +40,7 @@ const MAX_CONNECT_LINES_PER_MINUTE = 30;
 const GOING_AWAY = 1001;
 const INTERNAL_ERROR = 1011;
 /** Server time for clients. Unlike the wall clock it never jumps. */
-const serverNow = (): number => Math.round(performance.now());
+export const serverNow = (): number => Math.round(performance.now());
 
 interface Conn {
   id: string; ws: WebSocket; role: Role; clientId: string; address: string;
@@ -280,9 +280,8 @@ export function createSockets(o: SocketsOptions): Sockets {
     // After the guard, so a hostile website cannot use up a phone's allowance.
     if (!caller.own && !countUpgrade(caller.address)) return refuse(socket, '429 Too Many Requests');
 
-    const device = auth.check(req.headers.cookie, secure);
-    const deviceId = 'id' in device ? device.id : null;
-    const credentialId = role === 'dm' ? deviceId : null;
+    const device = role === 'dm' ? auth.check(req.headers.cookie, secure) : null;
+    const credentialId = device && 'id' in device ? device.id : null;
     if (role === 'dm' && (credentialId === null || !mayActAsDm(caller, secure, o.tlsOn))) {
       // Accepted first, because a browser cannot read the reason for a refused upgrade.
       wss.dm.handleUpgrade(req, socket, head, (ws) => {
@@ -315,7 +314,7 @@ export function createSockets(o: SocketsOptions): Sockets {
       listen(conn);
       send(conn, { t: 'welcome', role, build: o.build });
       if (role === 'dm') session.dmJoined(conn.id, clientId);
-      else session.tableJoined(conn.id, () => deviceId !== null && auth.isActive(deviceId));
+      else session.tableJoined(conn.id, clientId);
       sendView(conn); // the other screens hear of it a moment later
       if (!old) logConnected(role);
     });
