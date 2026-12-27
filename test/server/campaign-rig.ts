@@ -99,7 +99,7 @@ export async function campaignRig(t: TestContext, dir?: string): Promise<Campaig
   });
   session.onChange((urgency) => heard.push(urgency));
   session.dmJoined(DM.connId, DM.clientId);
-  session.tableJoined(TABLE.connId, TABLE.clientId);
+  session.tableJoined(TABLE.connId, TABLE.clientId, '192.168.1.30');
   await session.handle(TABLE, { name: 'table.status', status: FULL_HD });
   t.after(async () => {
     await session.close();

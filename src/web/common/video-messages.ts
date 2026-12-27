@@ -7,6 +7,8 @@ export type FromPlayer =
   | { t: 'ready' } | { t: 'no-script' } | { t: 'blocked' } | { t: 'error'; code: number }
   | { t: 'state'; state: 'playing' | 'paused' | 'buffering' | 'ended' | 'looped'; atSec: number };
 
+/** The server closes the connection of a page that reports a later place. */
+const MAX_SECONDS = 1e9;
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
 type Fields = Record<string, unknown>;
@@ -49,7 +51,7 @@ export function parseFromPlayer(v: unknown): FromPlayer | null {
       const { state, atSec } = v;
       if (state !== 'playing' && state !== 'paused' && state !== 'buffering' && state !== 'ended' &&
         state !== 'looped') return null;
-      return isAmount(atSec) ? { t: 'state', state, atSec } : null;
+      return isAmount(atSec) && atSec <= MAX_SECONDS ? { t: 'state', state, atSec } : null;
     }
     default: return null;
   }

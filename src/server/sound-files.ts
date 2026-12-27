@@ -20,7 +20,7 @@ export interface OpenSound { file: FileHandle; size: number; type: string }
 export interface SoundFiles {
   /** Checks, cleans and moves a finished upload. Rejects with SoundRefused or SaveFailed, leaving nothing. */
   keep(tmpFile: string, signal: AbortSignal): Promise<{ fileId: string; format: SoundFormat; durationMs: number }>;
-  /** The caller closes the file. Null if it is missing, or for a video. */
+  /** The caller closes the file. Null if it is missing or empty, or for a video. Rejects if it cannot be opened now. */
   open(source: SoundSource): Promise<OpenSound | null>;
   /** As of the last `look` or failed `open`. False for a video. */
   isMissing(source: SoundSource): boolean;
@@ -33,6 +33,10 @@ export interface SoundFiles {
   /** Rejects after doing what it can if some files could not be removed. */
   sweep(inUse: ReadonlySet<string>): Promise<void>;
 }
+
+/** Windows refuses to open a folder. */
+const isGone = (error: unknown): boolean =>
+  error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'EISDIR');
 
 async function write(file: FileHandle, patches: readonly Patch[]): Promise<void> {
   const zeros = Buffer.alloc(PIECE);
@@ -117,8 +121,10 @@ export function createSoundFiles(dataDir: string, assetsDir: string): SoundFiles
         const info = await file.stat();
         if (info.isFile() && info.size > 0) return { file, size: info.size, type: TYPES[source.format] };
         await file.close();
-      } catch {
-        await file?.close(); // whatever the reason, it cannot be played
+      } catch (error) {
+        await file?.close();
+        // Too many open files, for example, says nothing about this one.
+        if (!isGone(error)) throw error;
       }
       if (present[source.kind].delete(name)) for (const listener of listeners) listener();
       return null;

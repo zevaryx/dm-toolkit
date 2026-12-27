@@ -49,6 +49,7 @@ function start(activity: TestActivity, deps: LoadTestDeps): Run {
 
   let stopped = false;
   let announced = false;
+  let hasFailed = false;
   let startedAt: number | null = null;
   let bucket = 0;
   let frames = 0;
@@ -86,7 +87,9 @@ function start(activity: TestActivity, deps: LoadTestDeps): Run {
       return;
     }
     if (message.t !== 'state') {
-      if (!announced) deps.send({ name: 'test.failed', reason: 'video-not-loaded' });
+      if (announced || hasFailed) return;
+      hasFailed = true;
+      deps.send({ name: 'test.failed', reason: 'video-not-loaded' });
       return;
     }
     const now = performance.now();

@@ -314,7 +314,7 @@ export function createSockets(o: SocketsOptions): Sockets {
       listen(conn);
       send(conn, { t: 'welcome', role, build: o.build });
       if (role === 'dm') session.dmJoined(conn.id, clientId);
-      else session.tableJoined(conn.id, clientId);
+      else session.tableJoined(conn.id, clientId, address);
       sendView(conn); // the other screens hear of it a moment later
       if (!old) logConnected(role);
     });

@@ -3,9 +3,11 @@ import { once } from 'node:events';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import type { ClientRequest } from 'node:http';
+import { connect } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { TestContext } from 'node:test';
 import { createAuth } from '../../src/server/auth.ts';
 import { Refused } from '../../src/server/campaign.ts';
@@ -36,6 +38,23 @@ interface Rig extends TestServer {
   upload(body: Buffer | string, query?: string, headers?: Record<string, string>): Promise<Reply>;
 }
 
+/** Keeps in `open` what was opened and not closed again. */
+const watched = (files: SoundFiles, open: Set<OpenSound>): SoundFiles => ({
+  ...files,
+  async open(source) {
+    const sound = await files.open(source);
+    if (!sound) return null;
+    open.add(sound);
+    const { file } = sound;
+    const close = file.close.bind(file);
+    file.close = () => {
+      open.delete(sound);
+      return close();
+    };
+    return sound;
+  },
+});
+
 /** Serves one sound of `size` bytes under ADDRESS and SOUND. */
 async function start(
   t: TestContext, o: Partial<SoundRoutesOptions> & { size?: number; beginUpload?: () => (() => void) | null; from?: string } = {},
@@ -48,23 +67,10 @@ async function start(
   const open = new Set<OpenSound>();
   const added: NewSound[] = [];
   const source: SoundSource = { kind: 'file', fileId, format: 'ogg', durationMs: 5 };
+  const lines: string[] = [];
   const routes = createSoundRoutes({
     uploads: createUploads({ dataDir, beginUpload: o.beginUpload ?? (() => () => undefined) }),
-    files: {
-      ...files,
-      async open(s) {
-        const sound = await files.open(s);
-        if (!sound) return null;
-        open.add(sound);
-        const { file } = sound;
-        const close = file.close.bind(file);
-        file.close = () => {
-          open.delete(sound);
-          return close();
-        };
-        return sound;
-      },
-    },
+    files: watched(files, open),
     sounds: {
       library: () => ({ library: 'v1', sounds: [INFO] }),
       byAddress: (address) => (address === ADDRESS ? source : null), byId: (id) => (id === SOUND ? source : null),
@@ -73,11 +79,12 @@ async function start(
       added.push(sound);
       return 'new-sound';
     },
+    log: (line) => lines.push(line),
     ...o,
   });
-  const server = await startServer(t, { routes: [routes] });
+  const server = await startServer(t, { routes: [routes], log: (line) => lines.push(line) });
   return {
-    ...server, dataDir, files, open, added,
+    ...server, lines, dataDir, files, open, added,
     upload: (body, query = 'name=Rain&group=music&tags=', headers = {}) =>
       send(server.port, 'POST', `/api/sounds?${query}`, {
         headers: { origin: server.origin, cookie: server.cookie, ...headers }, body,
@@ -254,24 +261,27 @@ test('an answer that is broken off or moves no bytes for a while closes its file
   assert.deepEqual(r.lines, []);
 });
 
-test('16 answers at once for each address, decided before the address is looked up; none for the own computer', async (t) => {
+interface GuestServer { port: number; from: string; open: Set<OpenSound> }
+
+/** Serves one sound of `size` bytes under ADDRESS to callers who seem to come from `from`. */
+async function startForGuests(t: TestContext, size: number): Promise<GuestServer> {
   const dataDir = join(await tempDir(t), 'data');
   await mkdir(join(dataDir, 'sounds'), { recursive: true });
   const fileId = 'f'.repeat(22);
-  await writeFile(join(dataDir, 'sounds', fileId), Buffer.alloc(30_000_000));
+  await writeFile(join(dataDir, 'sounds', fileId), Buffer.alloc(size));
   const source: SoundSource = { kind: 'file', fileId, format: 'mp3', durationMs: 5 };
+  const open = new Set<OpenSound>();
   const routes = createSoundRoutes({
-    uploads: createUploads({ dataDir, beginUpload: () => null }), files: createSoundFiles(dataDir, dataDir),
+    uploads: createUploads({ dataDir, beginUpload: () => null }), files: watched(createSoundFiles(dataDir, dataDir), open),
     sounds: { library: () => ({ library: '', sounds: [] }), byAddress: (a) => (a === ADDRESS ? source : null), byId: () => null },
-    addSound: () => '',
+    addSound: () => '', log: () => undefined,
   });
   const handler = createHttp({
     files: new Map(), auth: createAuth('918273', null), routes: [routes], saveDevices: async () => undefined,
     closeDevice: () => undefined, tlsPort: () => null, log: () => undefined,
   });
-  let from = '192.168.1.31';
   const server = createServer((req, res) => {
-    Object.defineProperty(req.socket, 'remoteAddress', { value: from });
+    Object.defineProperty(req.socket, 'remoteAddress', { value: guests.from, configurable: true });
     handler.handle(req, res, false);
   });
   server.listen(0, '127.0.0.1');
@@ -281,24 +291,57 @@ test('16 answers at once for each address, decided before the address is looked 
     server.closeAllConnections();
   });
   const { port } = server.address() as AddressInfo;
+  const guests: GuestServer = { port, open, from: '192.168.1.31' };
+  return guests;
+}
+
+test('16 answers at once for each address, decided before the address is looked up; none for the own computer', async (t) => {
+  const guests = await startForGuests(t, 30_000_000);
+  const { port } = guests;
   const status = async (address: string): Promise<number> => (await send(port, 'HEAD', `/sound/${address}`)).status;
 
   const waiting: ClientRequest[] = [];
   for (let i = 0; i < 16; i += 1) waiting.push(await stuck(port, `/sound/${ADDRESS}`));
   assert.deepEqual([await status(ADDRESS), await status('b'.repeat(22))], [503, 503]);
-  from = '192.168.1.32';
+  guests.from = '192.168.1.32';
   assert.deepEqual([await status(ADDRESS), await status('b'.repeat(22))], [200, 404]);
   for (let i = 16; i < 128; i += 1) {
-    from = `192.168.1.${100 + Math.floor(i / 16)}`;
+    guests.from = `192.168.1.${100 + Math.floor(i / 16)}`;
     waiting.push(await stuck(port, `/sound/${ADDRESS}`));
   }
-  from = '192.168.1.33';
+  guests.from = '192.168.1.33';
   assert.equal(await status(ADDRESS), 503, '128 in total');
-  from = '127.0.0.1';
+  guests.from = '127.0.0.1';
   assert.equal(await status(ADDRESS), 200);
   for (const req of waiting) req.destroy();
-  from = '192.168.1.31';
+  guests.from = '192.168.1.31';
   await until(async () => (await status(ADDRESS)) === 200, 'the places to be free again');
+});
+
+test('requests sent in a row without waiting are refused, and leave no file open and no place taken', async (t) => {
+  const guests = await startForGuests(t, 1_000_000);
+  const socket = connect(guests.port, '127.0.0.1');
+  socket.on('error', () => undefined);
+  await once(socket, 'connect');
+  socket.write(`GET /sound/${ADDRESS} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n`.repeat(16));
+  await sleep(200);
+  socket.destroy();
+  await until(() => guests.open.size === 0, 'every file to close');
+  const reply = await send(guests.port, 'GET', `/sound/${ADDRESS}`);
+  assert.deepEqual([reply.status, reply.body.length], [200, 1_000_000]);
+  await until(() => guests.open.size === 0, 'the last file to close');
+});
+
+test('a file that cannot be opened now is answered with 503 and logged', async (t) => {
+  const r = await start(t, {
+    files: {
+      keep: () => Promise.reject(new Error('not used')), remove: () => Promise.resolve(),
+      open: () => Promise.reject(Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' })),
+    },
+  });
+  assert.equal((await send(r.port, 'GET', `/sound/${ADDRESS}`)).status, 503);
+  assert.equal(r.lines.length, 1);
+  assert.match(r.lines[0] ?? '', /EMFILE/);
 });
 
 test('an unfinished request leaves no upload behind', async (t) => {

@@ -355,5 +355,12 @@ test('the load test plays its video in the same kind of frame, and reports a vid
   await page.route('https://www.youtube.com/**', (route) => route.abort());
   server.show({}, testing);
   await until(() => server.commands.some((c) => c.name === 'test.failed' && c.reason === 'video-not-loaded'), 'the failure');
+  // The player may say it more than once.
+  const frame = page.frames().find((f) => f.url().endsWith('/player')) ?? assert.fail('No player');
+  await frame.evaluate(() => {
+    for (let i = 0; i < 3; i += 1) window.parent.postMessage({ t: 'error', code: 5 }, '*');
+  });
+  await page.waitForTimeout(300);
+  assert.equal(server.commands.filter((c) => c.name === 'test.failed').length, 1);
   assert.deepEqual(problems, []);
 });

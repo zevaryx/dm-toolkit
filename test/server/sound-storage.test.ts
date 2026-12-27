@@ -202,6 +202,23 @@ test('an upload is kept clean, private and under a name that says nothing', asyn
   assert.deepEqual([files.isMissing(source), told], [true, 1]);
 });
 
+test('a file that cannot be opened now is not missing', { skip: !onUnix }, async (t) => {
+  const { files, dataDir } = await fileRig(t);
+  const source = fileSource('l'.repeat(22));
+  await mkdir(join(dataDir, 'sounds'), { recursive: true });
+  const path = join(dataDir, 'sounds', 'l'.repeat(22));
+  await symlink(path, path); // leads to itself, which is an error other than "not there"
+  await files.look();
+  let told = 0;
+  files.onMissing(() => { told += 1; });
+  await assert.rejects(files.open(source), { code: 'ELOOP' });
+  assert.deepEqual([files.isMissing(source), told], [false, 0]);
+  await rm(path);
+  await writeFile(path, '');
+  assert.equal(await files.open(source), null);
+  assert.deepEqual([files.isMissing(source), told], [true, 1], 'an empty file is as good as none');
+});
+
 test('a refused, stopped or unsaved upload leaves nothing in the sounds folder', async (t) => {
   const { files, dataDir, put } = await fileRig(t);
   await assert.rejects(files.keep(await put(Buffer.from('only text here')), never), SoundRefused);

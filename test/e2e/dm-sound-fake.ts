@@ -106,7 +106,8 @@ export async function fakeSound(page: Page, sounds: SoundInfo[] = []): Promise<S
     const now = fake.sound;
     const wanted = fake.sounds.find((s) => s.id === id);
     if (!wanted) return { ok: false, error: 'unknown-sound' };
-    now.stopped = now.canBringBack = false;
+    if (wanted.group !== 'effect') now.stopped = now.canBringBack = false;
+    if ([now.music, now.video, ...now.ambience].some((r) => r?.soundId === id && r.state === 'failed')) stopSound(id);
     const playing = row(wanted, `play-${(nextId += 1)}`);
     if (wanted.videoId !== null && wanted.group !== 'effect') {
       now.video = { ...playing, state: 'starting', group: wanted.group, corner: 'bottom-right', area: null };

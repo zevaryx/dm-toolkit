@@ -209,6 +209,42 @@ test('a failed download is tried three times more, and once the server is back',
   assert.equal(engine.items()[0]?.state, 'playing');
 });
 
+test('the server comes back while a retry is under way: one copy plays, and a stop ends it', async () => {
+  for (const sound of [item('a'), long('a')]) {
+    const { fake, engine, update } = await setUp();
+    fake.o.answerAtOnce = false;
+    await update({ ambience: [sound] });
+    await fake.requests[0]?.refuse(fake.refused(503));
+    await fake.tick(3000);
+    assert.equal(fake.requests.length, 2, 'the retry is open');
+    engine.lost(0);
+    engine.lost(null);
+    await update({ ambience: [sound] });
+    for (const request of fake.requests) await request.answer();
+    assert.equal(fake.heard('/sound/a').length, 1);
+    await fake.tick(2000);
+    await update();
+    await fake.tick(3000);
+    assert.deepEqual(fake.heard('/sound/a'), []);
+  }
+});
+
+test('the server comes back while a sound waits for its retry or its turn: it is fetched once', async () => {
+  const { fake, engine, update } = await setUp();
+  fake.o.answerAtOnce = false;
+  const all = { ambience: [item('a'), item('b'), item('c')] };
+  await update(all);
+  await fake.requests[0]?.refuse(fake.refused(503)); // c takes its place
+  await fake.tick(3000); // a waits for its turn
+  engine.lost(0);
+  engine.lost(null);
+  await update(all);
+  for (let i = 1; i < fake.requests.length; i += 1) await fake.requests[i]?.answer();
+  await fake.tick(3000);
+  assert.deepEqual(asked(fake), ['a', 'b', 'c', 'a']);
+  for (const id of ['a', 'b', 'c']) assert.equal(fake.heard(`/sound/${id}`).length, 1, id);
+});
+
 test('a missing file and one that cannot be decoded fail at once', async () => {
   const { fake, engine, update } = await setUp();
   fake.o.answerAtOnce = false;

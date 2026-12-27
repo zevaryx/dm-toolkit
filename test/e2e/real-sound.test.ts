@@ -532,18 +532,17 @@ describe('sound at the table', { concurrency: 4 }, () => {
     assert.ok(await isHeard(table, LOW));
   });
 
-  test('when the table browser was closed and opened again, the DM can choose Table computer to hear it at once', async (t) => {
+  test('when the table browser was closed and opened again on the same computer, it is heard at once, with nothing to press', async (t) => {
     const { server, browser, table, dm, tab } = await room(t);
     await upload(dm, 'Music', wav('Low', LOW));
     await tapRow(tab, 'Low');
     await hear(table, LOW);
     await table.context().close();
     const again = await openTable(browser, server.url);
-    await seen(tab, 'The table computer is not connected. Nothing can be heard.');
-    await press(tab.locator('.snd-warning'), 'Plays on');
-    // Security rule 5: no other table takes over for 60 s, "or the DM chooses Table computer".
-    await pick(tab, 'Sounds', 'Table computer');
+    // Security rule 5: only a table from another address has to wait. All pages here share one.
     await hear(again.page, LOW, 5000);
+    await tab.locator('.snd-warning').waitFor({ state: 'hidden' });
+    await button(playingArea(tab), 'Stop Low').waitFor();
   });
 
   test('a table that needs a tap says so to the DM, and plays after Start session', async (t) => {

@@ -21,6 +21,8 @@ const DM: Actor = { kind: 'screen', role: 'dm', connId: 'd1', clientId: 'laptop'
 const PHONE: Actor = { kind: 'screen', role: 'dm', connId: 'd2', clientId: 'phone' };
 const TABLE: Actor = { kind: 'screen', role: 'table', connId: 't1', clientId: 'pi' };
 const TABLE2: Actor = { kind: 'screen', role: 'table', connId: 't2', clientId: 'guest' };
+/** Of the table computer, and of a guest. */
+const [PI, GUEST] = ['192.168.1.30', '192.168.1.31'];
 const LINK = 'https://youtu.be/M7lc1UVf-VE';
 
 interface Rig {
@@ -103,7 +105,8 @@ async function rig(t: TestContext): Promise<Rig> {
     mock.timers.reset();
     db.close();
   });
-  for (const actor of [DM, PHONE, TABLE]) r.desk.joined(actor);
+  for (const actor of [DM, PHONE]) r.desk.joined(actor, '192.168.1.20');
+  r.desk.joined(TABLE, PI);
   r.ready(TABLE);
   return r;
 }
@@ -220,9 +223,15 @@ test('Stop all and Bring back', async (t) => {
   assert.notEqual(r.out().music?.playId, playId);
   assert.deepEqual([r.dm().ambience.map((x) => x.name), r.dm().effects], [['Rain'], []]);
   assert.deepEqual([r.dm().stopped, r.dm().canBringBack], [false, false]);
-  await r.ok({ name: 'sound.stopAll' });
-  await r.play(bang);
-  assert.deepEqual([r.dm().stopped, r.dm().canBringBack], [false, false], 'any play clears it');
+  for (const id of [song, rain]) {
+    await r.ok({ name: 'sound.stopAll' });
+    await r.play(bang);
+    assert.deepEqual([r.dm().stopped, r.dm().canBringBack], [true, true], 'an effect leaves it');
+    await r.ok({ name: 'sound.stopAll' });
+    assert.equal(r.dm().canBringBack, true, 'also when that effect is stopped');
+    await r.play(id);
+    assert.deepEqual([r.dm().stopped, r.dm().canBringBack], [false, false], 'music and ambience clear it');
+  }
 });
 
 // ---- Video
@@ -360,7 +369,7 @@ test('nothing starts while the output is away or blocked, and what plays goes on
   r.desk.left('t1');
   assert.deepEqual([r.dm().outputs.sounds.state, r.dm().music?.state], ['away', 'waiting']);
   assert.deepEqual(await r.play(other), { ok: false, error: 'no-output' });
-  r.desk.joined({ ...TABLE, connId: 't9' });
+  r.desk.joined({ ...TABLE, connId: 't9' }, PI);
   r.ready({ ...TABLE, connId: 't9' });
   assert.equal(r.out({ ...TABLE, connId: 't9' }).music?.playId, playId, 'nothing restarts');
 });
@@ -393,7 +402,7 @@ test('a DM device takes over the sounds: the table falls silent and learns nothi
 
   r.desk.left('d2');
   assert.deepEqual(r.dm().outputs.sounds, { where: 'other', state: 'away' }, 'it stays chosen');
-  r.desk.joined({ ...PHONE, connId: 'd7' });
+  r.desk.joined({ ...PHONE, connId: 'd7' }, '192.168.1.20');
   assert.deepEqual(r.dm({ ...PHONE, connId: 'd7' }).outputs.sounds, { where: 'here', state: 'blocked' }, 'after a reload');
   await r.ok({ name: 'sound.output', part: 'sounds', to: 'table' });
   assert.equal(r.out().volumes.music, 90);
@@ -402,7 +411,7 @@ test('a DM device takes over the sounds: the table falls silent and learns nothi
 test('the first table plays; another takes over after 60 s, or when the DM says so', async (t) => {
   const r = await rig(t);
   const song = await r.add('Song', 'music');
-  r.desk.joined(TABLE2);
+  r.desk.joined(TABLE2, GUEST);
   r.ready(TABLE2);
   await r.play(song);
   assert.ok(r.out(TABLE).music);
@@ -410,7 +419,7 @@ test('the first table plays; another takes over after 60 s, or when the DM says 
   r.desk.left('t1');
   mock.timers.tick(59_000);
   assert.equal(r.out(TABLE2).music, null);
-  r.desk.joined({ ...TABLE, connId: 't5' });
+  r.desk.joined({ ...TABLE, connId: 't5' }, PI);
   mock.timers.tick(5000);
   assert.ok(r.out({ ...TABLE, connId: 't5' }).music, 'it kept its place');
   r.desk.left('t5');
@@ -418,15 +427,84 @@ test('the first table plays; another takes over after 60 s, or when the DM says 
   assert.ok(r.out(TABLE2).music);
 
   r.desk.left('t2');
-  r.desk.joined({ ...TABLE, connId: 't6' });
+  r.desk.joined({ ...TABLE, connId: 't6' }, PI);
   assert.equal(r.out({ ...TABLE, connId: 't6' }).music, null);
   await r.ok({ name: 'sound.output', part: 'sounds', to: 'table' });
   assert.ok(r.out({ ...TABLE, connId: 't6' }).music);
   r.desk.left('t6');
   mock.timers.tick(60_000);
-  r.desk.joined({ ...TABLE2, connId: 't7' });
+  r.desk.joined({ ...TABLE2, connId: 't7' }, GUEST);
   assert.ok(r.out({ ...TABLE2, connId: 't7' }).music, 'nobody waits for the place any more');
   assert.ok(!JSON.stringify(r.dm()).includes('guest'), 'a DM page never hears a client id of a table');
+});
+
+test('a table that comes back after more than 60 s goes on where it is, and only another one starts again', async (t) => {
+  const r = await rig(t);
+  await r.play(await r.add('Song', 'music', 200_000));
+  await r.says('playing');
+  mock.timers.tick(10_000);
+  r.desk.left('t1');
+  mock.timers.tick(70_000);
+  const back = { ...TABLE, connId: 't2' };
+  r.desk.joined(back, PI);
+  assert.equal(r.out(back).music?.atMs, 80_000);
+  mock.timers.tick(5000);
+  await r.says('playing', { actor: back }); // it never stopped
+  assert.equal(r.out(back).music?.atMs, 85_000);
+
+  r.desk.left('t2');
+  mock.timers.tick(60_000);
+  const other = { ...TABLE2, connId: 't3' };
+  r.desk.joined(other, GUEST);
+  assert.equal(r.out(other).music?.atMs, 145_000);
+  r.ready(other);
+  assert.equal(r.dm().music?.state, 'starting');
+  mock.timers.tick(3000); // it has to load the file
+  await r.says('playing', { actor: other });
+  assert.equal(r.out(other).music?.atMs, 145_000);
+});
+
+test('an output that waits for a tap begins where the music has got to by then', async (t) => {
+  const r = await rig(t);
+  await r.play(await r.add('Song', 'music', 200_000));
+  await r.says('playing');
+  mock.timers.tick(10_000);
+  r.desk.left('t1');
+  const next = { ...TABLE2, connId: 't2' };
+  r.desk.joined(next, PI);
+  await r.says('blocked', { actor: next });
+  mock.timers.tick(30_000);
+  await r.says('starting', { actor: next }); // the tap
+  mock.timers.tick(2000); // it has to load the file
+  await r.says('playing', { actor: next });
+  assert.equal(r.out(next).music?.atMs, 40_000);
+  mock.timers.tick(1000);
+  assert.equal(r.out(next).music?.atMs, 41_000);
+});
+
+test('a table from the same address takes the place at once, one from another address waits', async (t) => {
+  const r = await rig(t);
+  await r.play(await r.add('Song', 'music'));
+  await r.says('playing');
+  r.desk.joined(TABLE2, GUEST);
+  const restarted = { ...TABLE, connId: 't3', clientId: 'pi-2' };
+  r.desk.joined(restarted, PI); // before the server has noticed that the old page is gone
+  assert.equal(r.out(restarted).music, null, 'the first one is still there');
+  r.desk.left('t1');
+  assert.ok(r.out(restarted).music);
+  assert.equal(r.out(TABLE2).music, null);
+  r.ready(restarted);
+  assert.equal(r.dm().outputs.sounds.state, 'ready');
+
+  r.desk.left('t3');
+  mock.timers.tick(5000);
+  const again = { ...TABLE, connId: 't4', clientId: 'pi-3' };
+  r.desk.joined(again, PI);
+  assert.ok(r.out(again).music, 'also when it comes after');
+  mock.timers.tick(60_000);
+  assert.ok(r.out(again).music, 'nobody waits for the place any more');
+  assert.equal(r.out(TABLE2).music, null);
+  for (const view of [r.dm(), r.out(again), r.out(TABLE2), r.desk.library()]) assert.ok(!JSON.stringify(view).includes('192.168.'));
 });
 
 // ---- Reports
@@ -438,7 +516,7 @@ test('reports count only from the output, for its own part, and only when someth
   await r.play(song);
   await r.play(video);
   r.heard.length = 0;
-  r.desk.joined(TABLE2);
+  r.desk.joined(TABLE2, GUEST);
   await r.says('failed', { actor: TABLE2 });
   await r.says('failed', { actor: PHONE });
   assert.deepEqual([r.dm().music?.state, r.dm().video?.state, r.heard], ['starting', 'starting', []]);

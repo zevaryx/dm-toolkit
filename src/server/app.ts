@@ -233,7 +233,7 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
     addMap: session.addMap, canAddMap: session.canAddMap, isLivePicture: session.isLivePicture,
   });
   const soundRoutes = createSoundRoutes({
-    uploads, files: soundFiles, sounds: session.sounds, addSound: session.addSound,
+    uploads, files: soundFiles, sounds: session.sounds, addSound: session.addSound, log: o.log,
   });
 
   const connections = createConnectionLimit(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
@@ -270,6 +270,8 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
     server.on('connection', connections.admit); // one count for both
     server.on('request', (req: IncomingMessage, res: ServerResponse) => player.handle(req, res, i === 1));
     server.on('upgrade', player.upgrade);
+    // Node's own answer would lack our headers.
+    server.on('clientError', (_error, socket) => socket.destroy());
   });
 
   async function shutDown(): Promise<void> {

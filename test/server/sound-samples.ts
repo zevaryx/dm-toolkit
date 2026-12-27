@@ -83,13 +83,14 @@ export function sampleEntry(type = 'mp4a'): Buffer {
 }
 
 export interface M4aParts {
-  packets?: number; duration?: number; entry?: Buffer; handler?: string; inMoov?: Buffer[]; before?: Buffer[];
+  packets?: number; duration?: number; entry?: Buffer; handler?: string; edits?: number; inMoov?: Buffer[]; before?: Buffer[];
 }
 /** Timescale 44100, packets of 1024 samples and 4 bytes. */
 export function m4a(o: M4aParts = {}): Buffer {
   const { packets = 431, duration = 441_000, handler = 'soun' } = o;
   const track = box('trak',
     box('tkhd', zeros(84)),
+    ...(o.edits === undefined ? [] : [box('edts', box('elst', zeros(4), be32(o.edits), zeros(12 * o.edits)))]),
     box('mdia',
       box('mdhd', zeros(4), be32(111), be32(222), be32(44_100), be32(duration), zeros(4)),
       box('hdlr', zeros(8), Buffer.from(handler), zeros(12), Buffer.from('Secret handler name\0')),

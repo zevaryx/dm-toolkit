@@ -338,6 +338,64 @@ test('library: fetched only when it changes and is in sight; a failure can be tr
   await until(() => fake.fetched === 3, 'the new list');
 });
 
+test('library: a list that came newer than the view does not hide a later change', async (t) => {
+  const { page, tab, fake } = await dm(t);
+  await seen(tab, 'Battle');
+  const [first, second] = [fake.sounds, [...fake.sounds, sound('new', 'New song')]];
+  // The list is ahead of the view that made the page ask.
+  fake.listAnswer = (route) => route.fulfill({ json: { library: 'ahead', sounds: second } });
+  fake.sound.library = 'asked';
+  fake.push();
+  await seen(tab, 'New song');
+  const before = fake.fetched;
+  fake.push();
+  await page.waitForTimeout(200);
+  assert.equal(fake.fetched, before, 'the view is only late');
+  await tabTo(page, 'Maps');
+  fake.sound.library = 'ahead';
+  fake.push();
+  await page.waitForTimeout(200);
+  assert.equal(fake.fetched, before);
+  // Another device puts everything back as it was.
+  fake.listAnswer = (route) => route.fulfill({ json: { library: 'asked', sounds: first } });
+  fake.sound.library = 'asked';
+  fake.push();
+  await tabTo(page, 'Sound');
+  await tab.getByText('New song', { exact: true }).waitFor({ state: 'detached' });
+});
+
+test('a sound that could not be loaded says so and can be played again, from its row and from the library', async (t) => {
+  const { page, tab, fake } = await dm(t);
+  await group(tab, 'Ambience');
+  await press(tab, /^Play Rain/);
+  const row = tab.locator('.snd-playing');
+  const fail = async (why: PlayProblem | null, text: string): Promise<void> => {
+    await button(row, 'Stop Rain').waitFor();
+    Object.assign(fake.sound.ambience[0] ?? assert.fail('Nothing plays'), { state: 'failed', why });
+    fake.push();
+    await seen(row, text);
+  };
+  await fail('missing', 'File missing. Delete this and upload it again.');
+  assert.equal(await button(row, 'Try again').count(), 0);
+  await fail('cannot-play', 'This device cannot play "Rain". Save it as MP3 and upload it again.');
+  assert.equal(await button(row, 'Try again').count(), 0);
+  await fail(null, '"Rain" could not be loaded. Try again.');
+  await checkLayout(page, tab);
+
+  await press(row, 'Try again');
+  await until(() => fake.sent('sound.play').length === 2, 'the command');
+  assert.equal(fake.sent('sound.play')[1]?.soundId, 'rain');
+  await waitFocus(heading(tab, 'Ambience'), 'Ambience');
+  await row.getByText('could not be loaded', { exact: false }).waitFor({ state: 'hidden' });
+
+  await fail(null, '"Rain" could not be loaded. Try again.');
+  await button(tab, /^Play Rain/).waitFor();
+  await page.waitForTimeout(700); // or it would count as a double tap
+  await press(tab, /^Play Rain/);
+  await until(() => fake.sent('sound.play').length === 3, 'the command from the library');
+  assert.equal(fake.sent('sound.stop').length, 0);
+});
+
 test('a missing file cannot be played, but a sound that plays can be stopped', async (t) => {
   const { tab, fake } = await dm(t, LAPTOP, [sound('lost', 'Lost song', { missing: true }),
     sound('gone', 'Gone', { group: 'effect', quick: 0, missing: true })]);
@@ -665,6 +723,18 @@ test('Plays on: this device, another device, and back', async (t) => {
   assert.equal(await sounds.getByRole('radio', { name: 'This device' }).isChecked(), false);
   await sounds.getByRole('radio', { name: 'Table computer' }).check();
   await until(() => fake.sound.outputs.sounds.where === 'table', 'the table');
+
+  // The table that played is away. Another one takes its place at once when the DM chooses the table again.
+  const chosen = fake.sent('sound.output').length;
+  await sounds.getByRole('radio', { name: 'Table computer' }).click();
+  await until(() => fake.sent('sound.output').length > chosen, 'the command');
+  assert.deepEqual(fake.sent('sound.output').slice(chosen), [{ name: 'sound.output', part: 'sounds', to: 'table' }]);
+  await sounds.getByRole('radio', { name: 'Table computer' }).press('Space');
+  await until(() => fake.sent('sound.output').length === chosen + 2, 'the command by keyboard');
+  await sounds.getByRole('radio', { name: 'Table computer' }).press('ArrowRight');
+  await until(() => fake.sound.outputs.sounds.where === 'here', 'this device by keyboard');
+  assert.equal(fake.sent('sound.output').length, chosen + 3, 'one command for each press');
+  await until(() => sounds.getByRole('radio', { name: 'This device' }).isChecked(), 'the choice');
   await page.setViewportSize({ width: 700, height: 800 });
   await seen(tab, 'Needs a wider screen, such as a laptop.');
   assert.equal(await youtube.getByRole('radio', { name: 'This device' }).isDisabled(), true);

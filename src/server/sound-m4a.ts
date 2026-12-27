@@ -5,6 +5,8 @@ import type { Patches, Reader } from './sound-bytes.ts';
 const BOX_HEAD = 8;
 const MAX_MOOV = 8 * 1024 * 1024;
 const MAX_FTYP = 4096;
+/** Encoders write one or two, to skip the silence at the start. */
+const MAX_EDITS = 4;
 /** From the start of a sample entry's content to the boxes inside it. */
 const SOUND_ENTRY = 28;
 const AAC_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
@@ -157,7 +159,10 @@ async function readMoov(moov: Buffer, dataBytes: number, reader: Reader): Promis
   trimTimes(need(inTrack, 'tkhd'), 84);
   const edts = inTrack.get('edts');
   const elst = edts && first(edts.body, edts.end, 'elst').get('elst');
-  if (elst) trimTable(elst, 4, isLong(elst) ? 20 : 12);
+  if (elst) {
+    must(u32(elst.body + 4) <= MAX_EDITS);
+    trimTable(elst, 4, isLong(elst) ? 20 : 12);
+  }
 
   const mdia = need(inTrack, 'mdia');
   const inMedia = first(mdia.body, mdia.end, 'mdhd', 'hdlr', 'minf');

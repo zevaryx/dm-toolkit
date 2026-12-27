@@ -37,29 +37,36 @@ function readList(body: unknown): { library: string; sounds: SoundInfo[] } | nul
 
 export function createSoundStore(ctx: DmContext, onChange: () => void): SoundStore {
   let sounds: SoundInfo[] | null = null;
-  /** The versions of the library that need no fetching: what was asked for, and what came. */
-  let known: (string | undefined)[] = [];
+  /** The version that came. */
+  let received: string | undefined;
+  /** The view's version when the list was asked for. What came may be newer, until the view shows that too. */
+  let asked: string | undefined;
   let loading = false;
   let hasFailed = false;
 
   async function fetchList(): Promise<void> {
     loading = true;
     hasFailed = false;
-    const asked = ctx.view()?.sound.library;
+    asked = ctx.view()?.sound.library;
     try {
       const response = await fetch('/api/sounds');
       const list = response.ok ? readList(await response.json()) : null;
       if (!list) throw new Error('No list');
       sounds = list.sounds;
-      known = [asked, list.library];
+      received = list.library;
     } catch {
       // Shown with a button to try again. A new version is tried by itself.
       hasFailed = true;
-      known = [asked];
+      received = undefined;
     }
     loading = false;
     onChange();
   }
+  // Also while the list is out of sight.
+  ctx.onChange(() => {
+    const now = ctx.view()?.sound.library;
+    if (now !== undefined && now !== asked) asked = undefined;
+  });
   return {
     all: () => sounds,
     get: (id) => sounds?.find((s) => s.id === id),
@@ -70,7 +77,8 @@ export function createSoundStore(ctx: DmContext, onChange: () => void): SoundSto
     failed: () => hasFailed,
     load(again = false) {
       if (loading || !ctx.live() || document.visibilityState === 'hidden') return;
-      if (again || !known.includes(ctx.view()?.sound.library)) void fetchList();
+      const now = ctx.view()?.sound.library;
+      if (again || (now !== asked && now !== received)) void fetchList();
     },
   };
 }
@@ -162,12 +170,13 @@ export function createLibrary(
         sound = next;
         const now = ctx.view()?.sound;
         if (!now) return;
-        const row = rowsOf(now).find((r) => r.soundId === id);
+        // One that failed is played again.
+        const row = rowsOf(now).find((r) => r.soundId === id && r.state !== 'failed');
         playId = row?.playId ?? null;
         const isVideo = next.videoId !== null;
         setIcon(picture, row ? 'stop' : 'play');
         element.toggleAttribute('data-on', row !== undefined);
-        playing.hidden = !row || row.state === 'failed';
+        playing.hidden = !row;
         setText(name, next.name);
         setText(detail, next.missing ? errorText('file-missing') : [
           next.durationMs === null ? '' : clock(next.durationMs), next.tags.join(', '), isVideo ? 'YouTube' : '',

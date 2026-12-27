@@ -4,7 +4,7 @@ import type { DmSound, PlayingRow, ScreenCorner, SoundGroup } from '../../shared
 import { announce, setText } from './dom.ts';
 import { errorText, h, isWide, keyedList, oneAtATime, pressButton } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
-import { canPlay, canPress, chooseOutput, setOff, volumeControl } from './sound-parts.ts';
+import { canPlay, canPress, chooseOutput, playSound, setOff, volumeControl } from './sound-parts.ts';
 import type { SoundParts } from './sound-parts.ts';
 
 type Video = NonNullable<DmSound['video']>;
@@ -36,14 +36,15 @@ export function stateWords({ state, why, name }: PlayingRow, isVideo: boolean, s
       return `The video player could not load. Allow port ${playerPort()} in the firewall of the computer running the app.`;
     case 'stuck': return 'The video has stopped to load.';
     case 'not-started': case 'player-error': return 'The video did not start.';
-    default: return isVideo ? 'The video did not start.' : cannotPlay(name);
+    case 'cannot-play': return cannotPlay(name);
+    default: return isVideo ? 'The video did not start.' : `"${name}" could not be loaded. Try again.`;
   }
 }
 export const cannotPlay = (name: string): string =>
   `This device cannot play "${name}". Save it as MP3 and upload it again.`;
 
-const canTryAgain = ({ state, why }: PlayingRow): boolean =>
-  state === 'failed' && why !== 'gone' && why !== 'no-embed';
+const canTryAgain = ({ state, why }: PlayingRow, isVideo: boolean): boolean =>
+  state === 'failed' && (isVideo ? why !== 'gone' && why !== 'no-embed' : why === null);
 
 export interface Playing { element: HTMLElement; update(sound: DmSound): void }
 
@@ -63,8 +64,14 @@ export function createPlaying(parts: SoundParts): Playing {
       else toast.say(errorText(result.error));
     }));
     const again = pressButton('', { icon: 'again' }, oneAtATime(async () => {
-      const result = await ctx.send({ name: 'sound.again' });
-      if (!result.ok) toast.say(errorText(result.error));
+      if (item.video) {
+        const result = await ctx.send({ name: 'sound.again' });
+        if (!result.ok) toast.say(errorText(result.error));
+      } else {
+        await playSound(parts, item.row.soundId);
+      }
+      // A new play has a new row.
+      if (!element.isConnected) heading.focus({ preventScroll: true });
       else if (again.hidden) stop.focus({ preventScroll: true });
     }));
     const here = pressButton('Play YouTube on this device', { icon: 'screen' }, oneAtATime(async () => {
@@ -103,7 +110,7 @@ export function createPlaying(parts: SoundParts): Playing {
         stop.setAttribute('aria-label', `Stop ${row.name}`);
         const isPaused = video !== null && row.state === 'paused';
         setText(again.lastElementChild ?? again, isPaused ? 'Continue' : 'Try again');
-        again.hidden = !isPaused && !(video && canTryAgain(row));
+        again.hidden = !isPaused && !canTryAgain(row, video !== null);
         here.hidden = !(video && hasFailed && atTable && isWide());
         orLaptop.hidden = !(video && hasFailed && atTable && !isWide());
         actions.hidden = again.hidden && here.hidden;

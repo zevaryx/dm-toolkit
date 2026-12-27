@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { request as httpsRequest } from 'node:https';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -45,6 +45,18 @@ test('it serves three files on the next port, and every answer carries the whole
   }
   const named = await http(port + 1, 'GET', '/player', { headers: { host: `localhost:${port + 1}` } });
   assert.equal(cspOf(named), policy(`http://localhost:${port}`), 'the name that was used');
+});
+
+test('what is not HTTP gets no answer, since Node would send one without the policy', async (t) => {
+  const { port } = await startApp(t);
+  const socket = connect(port + 1, '127.0.0.1');
+  let answer = '';
+  socket.on('data', (data) => (answer += String(data)));
+  socket.on('error', () => undefined);
+  socket.write('no http\r\n\r\n');
+  await once(socket, 'close');
+  assert.equal(answer, '');
+  assert.equal((await http(port + 1, 'GET', '/player')).status, 200);
 });
 
 test('from its origin nobody can post to the app or connect to it, even with the cookie of the DM', async (t) => {

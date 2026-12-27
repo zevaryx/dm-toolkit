@@ -8,9 +8,10 @@ import { Refused } from './campaign.ts';
 import { answerJson, answerText, splitUrl } from './http.ts';
 import type { Routes } from './http.ts';
 import { callerOf } from './network.ts';
-import type { SoundFiles } from './sound-files.ts';
+import type { OpenSound, SoundFiles } from './sound-files.ts';
 import { SOUND_HEAD_BYTES, sniff, SoundRefused } from './sound-format.ts';
 import type { NewSound, SoundSource } from './sound-library.ts';
+import { messageOf } from './store.ts';
 import { UploadRefused } from './upload-http.ts';
 import type { UploadKind, Uploads } from './upload-http.ts';
 
@@ -23,6 +24,7 @@ export interface SoundRoutesOptions {
   };
   /** Commits the new sound and returns its id. Throws SaveFailed or Refused. */
   addSound(sound: NewSound): string;
+  log(line: string): void;
   /** For tests. */
   silenceMs?: number;
 }
@@ -63,6 +65,11 @@ function readDetails(query: URLSearchParams): Details {
   return { name, group, tags };
 }
 
+function answerBusy(req: IncomingMessage, res: ServerResponse): void {
+  res.setHeader('Retry-After', '1');
+  answerText(req, res, 503, 'Busy');
+}
+
 export function createSoundRoutes(o: SoundRoutesOptions): Routes {
   /** Answers that run, by client address. */
   const running = new Map<string, number>();
@@ -99,7 +106,13 @@ export function createSoundRoutes(o: SoundRoutesOptions): Routes {
   async function send(
     req: IncomingMessage, res: ServerResponse, source: SoundSource | null, cacheControl: string,
   ): Promise<void> {
-    const sound = source && (await o.files.open(source));
+    let sound: OpenSound | null;
+    try {
+      sound = source && (await o.files.open(source));
+    } catch (error) {
+      o.log(`A sound could not be opened: ${messageOf(error)}`);
+      return answerBusy(req, res);
+    }
     if (!sound) return answerText(req, res, 404, 'Not found');
     const { file, size, type } = sound;
     try {
@@ -135,14 +148,15 @@ export function createSoundRoutes(o: SoundRoutesOptions): Routes {
     req: IncomingMessage, res: ServerResponse, find: () => SoundSource | null, cacheControl: string,
   ): Promise<void> {
     const caller = callerOf(req.socket);
-    if (!caller) return void res.destroy();
+    // Without a socket the answer waits for the one before it. It would never close if the client left,
+    // and no browser asks like that.
+    if (!caller || !res.socket) return void req.socket.destroy();
     const { address, own } = caller;
     if (own) return send(req, res, find(), cacheControl);
     const fromSame = running.get(address) ?? 0;
     const inTotal = [...running.values()].reduce((sum, n) => sum + n, 0);
     if (fromSame >= MAX_PER_ADDRESS || inTotal >= MAX_IN_TOTAL) {
-      res.setHeader('Retry-After', '1');
-      return answerText(req, res, 503, 'Busy');
+      return answerBusy(req, res);
     }
     running.set(address, fromSame + 1);
     try {

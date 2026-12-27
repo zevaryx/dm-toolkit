@@ -35,6 +35,7 @@ test('lengths', async () => {
   assert.equal(await lengthOf(mp3(1000)), 26_122);
   assert.equal(await lengthOf(riff(format({ channels: 2, rate: 44_100, bits: 16 }), chunk('data', Buffer.alloc(352_800)))), 2000);
   assert.equal(await lengthOf(m4a()), 10_000);
+  assert.equal(await lengthOf(m4a({ edits: 4 })), 10_000);
   assert.equal(await lengthOf(vorbis(96_000, 95)), 2000);
   assert.equal(await lengthOf(opus(96_312, 101)), 2000);
   assert.equal(oggCrc(Buffer.from('123456789')), 0x89a1897f);
@@ -174,6 +175,7 @@ test('M4A: other codecs, protected and odd files are damaged', async () => {
     ['fragmented', Buffer.concat([m4a(), box('moof')])], ['made for fragments', m4a({ inMoov: [box('mvex')] })],
     ['two moov', Buffer.concat([m4a(), m4a()])], ['no moov', box('ftyp', Buffer.alloc(8))],
     ['a length that is too long', m4a({ duration: 44_100 * 60 })], ['too short', m4a({ duration: 44_100 })],
+    ['more edits than a sound needs', m4a({ edits: 5 })],
     ['cut in the data', m4a().subarray(0, -200)],
   ];
   for (const [what, file] of bad) await refused(file, what);

@@ -35,7 +35,7 @@ export interface Session {
   handle(actor: Actor, cmd: Command): Promise<Result>;
   dmJoined(connId: string, clientId: string): void;
   dmLeft(connId: string): void;
-  tableJoined(connId: string, clientId: string): void;
+  tableJoined(connId: string, clientId: string, address: string): void;
   tableLeft(connId: string): void;
   viewFor(actor: Actor): View;
   onChange(listener: (urgency: Urgency) => void): void;
@@ -488,8 +488,8 @@ export function createSession(o: SessionOptions): Session {
       desk.left(connId);
       if (presence.leave(connId)) changed('soon');
     },
-    tableJoined(connId, clientId) {
-      desk.joined(screen('table', connId, clientId));
+    tableJoined(connId, clientId, address) {
+      desk.joined(screen('table', connId, clientId), address);
       setup.tableJoined(connId);
     },
     tableLeft(connId) {

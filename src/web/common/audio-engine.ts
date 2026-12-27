@@ -184,11 +184,16 @@ export function createEngine(env: AudioEnv, onChange: () => void): Engine {
     oldMusic = null;
   }
 
-  function end(item: Item, seconds: number): void {
+  function stopLoading(item: Item): void {
     item.load?.abort();
     item.cancelRetry?.();
+    item.cancelRetry = null;
     const waiting = queue.indexOf(item);
     if (waiting >= 0) queue.splice(waiting, 1);
+  }
+
+  function end(item: Item, seconds: number): void {
+    stopLoading(item);
     item.voice?.leave(seconds);
     item.voice = null;
   }
@@ -196,8 +201,8 @@ export function createEngine(env: AudioEnv, onChange: () => void): Engine {
   // ---- Loading
 
   function enqueue(item: Item): void {
+    stopLoading(item);
     item.load = new AbortController();
-    item.cancelRetry = null;
     if (item.group === 'music') queue.unshift(item);
     else queue.push(item);
     fetchNext();
@@ -237,7 +242,7 @@ export function createEngine(env: AudioEnv, onChange: () => void): Engine {
   }
 
   async function begin(item: Item, bytes: ArrayBuffer, signal: AbortSignal): Promise<void> {
-    if (!graph) return;
+    if (!graph || signal !== item.load?.signal) return;
     item.isUnreachable = false;
     const { context, groups, pool } = graph;
     let buffer: AudioBuffer | null = null;
@@ -401,7 +406,6 @@ export function createEngine(env: AudioEnv, onChange: () => void): Engine {
     graph?.effects.restart();
     for (const item of items()) {
       if (!item.isUnreachable) continue;
-      item.cancelRetry?.();
       item.isUnreachable = false;
       item.retries = 0;
       setState(item, 'starting');

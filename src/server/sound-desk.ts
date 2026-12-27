@@ -28,8 +28,11 @@ export type VideoCheck = 'ok' | 'no-embed' | 'gone' | 'unknown';
 export interface SoundDesk {
   /** Throws Refused or SaveFailed. */
   run(actor: Actor, cmd: SoundCommand): Result | Promise<Result>;
-  /** These two do not call the listeners, because the caller sends new views anyway. */
-  joined(actor: Actor): void;
+  /**
+   * These two do not call the listeners, because the caller sends new views anyway. A table needs its
+   * IP `address`, which is never put in a view.
+   */
+  joined(actor: Actor, address?: string): void;
   left(connId: string): void;
   /** Silent if this device is not an output. */
   outFor(actor: Actor): SoundOut;
@@ -64,7 +67,7 @@ export interface SoundDeskOptions {
 }
 
 interface Device {
-  connId: string; clientId: string; role: Actor['role'];
+  connId: string; clientId: string; role: Actor['role']; address: string | undefined;
   /** Whether its browser allows sound. Null until it said so. */
   ready: boolean | null;
 }
@@ -90,8 +93,9 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   const devices = new Map<string, Device>();
   /** The client id of the DM device chosen for each part. Null: the table. */
   const outputs: Record<Part, string | null> = { sounds: null, youtube: null };
-  /** The client id of the table that plays. */
-  let table: string | null = null;
+  /** The table that plays, or the last one that did. */
+  let table: Pick<Device, 'clientId' | 'address'> | null = null;
+  /** Runs while that table is away and its place is kept. */
   let tableAway: NodeJS.Timeout | null = null;
 
   let rows = new Map<string, SoundRow>();
@@ -174,7 +178,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
 
   function deviceFor(part: Part): Device | undefined {
     const dm = outputs[part];
-    const clientId = dm ?? table;
+    const clientId = dm ?? table?.clientId;
     return [...devices.values()].findLast((d) => d.role === (dm === null ? 'table' : 'dm') && d.clientId === clientId);
   }
   function stateOf(part: Part): OutputInfo['state'] {
@@ -183,17 +187,24 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     return device.ready === true ? 'ready' : 'blocked';
   }
   const tableIsHere = (): boolean =>
-    [...devices.values()].some((d) => d.role === 'table' && d.clientId === table);
+    [...devices.values()].some((d) => d.role === 'table' && d.clientId === table?.clientId);
 
-  function waitForTable(): void {
+  function stopWaiting(): void {
     if (tableAway) clearTimeout(tableAway);
     tableAway = null;
   }
-  /** Gives the place to the table that is connected longest, if any. */
+  function setTable(next: Device): void {
+    stopWaiting();
+    if (next.clientId !== table?.clientId) {
+      for (const part of ['sounds', 'youtube'] as const) if (outputs[part] === null) startAgain(part);
+    }
+    table = next;
+  }
+  /** Gives the place to the table that is connected longest, or else to the next one that comes. */
   function chooseTable(): void {
-    waitForTable();
-    table = [...devices.values()].find((d) => d.role === 'table')?.clientId ?? null;
-    for (const part of ['sounds', 'youtube'] as const) if (outputs[part] === null) startAgain(part);
+    stopWaiting();
+    const next = [...devices.values()].find((d) => d.role === 'table');
+    if (next) setTable(next);
   }
 
   /** Another device takes over what plays. */
@@ -319,9 +330,9 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
       // Music from a file takes over from a video. A video waits until it really plays.
       if (row.group === 'music' && partOf(row) === 'sounds' && video?.group === 'music') end(video);
       start(row);
+      kept = [];
+      stopped = false;
     }
-    kept = [];
-    stopped = false;
     changed();
     return OK;
   }
@@ -367,11 +378,13 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
 
   function setState(play: Play, { state, why }: ItemStatus): boolean {
     const isNew = play.state !== state || play.why !== why;
-    if (state === 'playing' && !play.begun) {
+    if (!play.begun && partOf(rowOf(play.soundId)) === 'sounds') {
+      // After a wait for a tap, the output begins where the sound has got to by then.
+      if (play.state === 'blocked' && state !== 'blocked') moveTo(play, positionOf(play));
       // Loading took a while, and the sound began only now.
-      play.begun = true;
-      if (partOf(rowOf(play.soundId)) === 'sounds') moveTo(play, play.from);
+      if (state === 'playing') moveTo(play, play.from);
     }
+    if (state === 'playing') play.begun = true;
     play.state = state;
     play.why = why;
     return isNew;
@@ -532,10 +545,10 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   }
 
   const tableOut: SoundDesk['tableOut'] = () =>
-    ({ clientId: table, out: out('table', outputs.sounds === null, outputs.youtube === null) });
+    ({ clientId: table?.clientId ?? null, out: out('table', outputs.sounds === null, outputs.youtube === null) });
   function isTableOutput(connId: string): boolean {
     const device = devices.get(connId);
-    return device?.role === 'table' && device.clientId === table;
+    return device?.role === 'table' && device.clientId === table?.clientId;
   }
 
   function playingRow(play: Play): PlayingRow {
@@ -578,17 +591,21 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
 
   return {
     run, outFor, tableOut, isTableOutput, add,
-    joined({ connId, clientId, role }) {
-      devices.set(connId, { connId, clientId, role, ready: null });
+    joined({ connId, clientId, role }, address) {
+      const isFree = !tableIsHere() && tableAway === null;
+      const device: Device = { connId, clientId, role, address, ready: null };
+      devices.set(connId, device);
       if (role !== 'table') return;
-      table ??= clientId;
-      if (table === clientId) waitForTable();
+      const isBack = clientId === table?.clientId;
+      // A restarted table computer has a new client id, but the same address.
+      if (isBack || isFree || (!tableIsHere() && address === table?.address)) setTable(device);
     },
     left(connId) {
       const device = devices.get(connId);
       devices.delete(connId);
-      if (device?.role !== 'table' || device.clientId !== table || tableIsHere()) return;
-      waitForTable();
+      if (device?.role !== 'table' || device.clientId !== table?.clientId || tableIsHere()) return;
+      const restarted = [...devices.values()].find((d) => d.role === 'table' && d.address === device.address);
+      if (restarted) return setTable(restarted);
       tableAway = setTimeout(() => {
         chooseTable();
         changed('soon');
@@ -635,7 +652,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     },
     close() {
       endAll();
-      waitForTable();
+      stopWaiting();
     },
   };
 }

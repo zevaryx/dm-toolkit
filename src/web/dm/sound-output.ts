@@ -23,7 +23,7 @@ export function createOutputScreen(parts: SoundParts, back: () => void): OutputS
           sending -= 1;
           update();
         });
-      });
+      }, 'click'); // choosing the table computer again gives the place of one that is away to another
     const other = h('p', { class: 'snd-other' }, 'Now: another DM device.');
     const hints = h('div', { id: uid() });
     pick.element.setAttribute('aria-describedby', hints.id);

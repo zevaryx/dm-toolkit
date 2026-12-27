@@ -185,10 +185,13 @@ export interface Choice<T extends string> {
   set(value: T | null): void;
 }
 
-/** Radio buttons drawn as one control. `draw` adds a picture above the words. */
+/**
+ * Radio buttons drawn as one control. `draw` adds a picture above the words. With `on` as 'click',
+ * a tap on the option that is already chosen is a pick too.
+ */
 export function choice<T extends string>(
   legend: string, options: readonly { value: T; text: string; picture?: Node }[], look: string,
-  onPick: (value: T) => void,
+  onPick: (value: T) => void, on: 'change' | 'click' = 'change',
 ): Choice<T> {
   const name = uid();
   const [first] = options;
@@ -201,10 +204,18 @@ export function choice<T extends string>(
   };
   const labels = options.map(({ value, text, picture }, i) => {
     const input = inputs[i] ?? null;
-    input?.addEventListener('change', () => {
+    input?.addEventListener(on, () => {
       current = value;
       onPick(value);
     });
+    if (on === 'click') {
+      // Browsers send no click for the space bar on an option that is already chosen.
+      input?.addEventListener('keydown', (e) => {
+        if (e.key !== ' ' || e.repeat || !input.checked) return;
+        e.preventDefault();
+        input.click();
+      });
+    }
     return h('label', {}, input, picture ?? null, h('span', {}, text));
   });
   set(first.value);
