@@ -1,16 +1,28 @@
 /** Role check, dispatch, per-connection state and views. The database is the state. */
+import { randomInt } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 import { isGoodGrid } from '../shared/grid.ts';
-import { COMMAND_ROLES, LIMITS } from '../shared/protocol.ts';
-import type { Command, ErrorCode, Grid, Result, Role, SoundCommand, View } from '../shared/protocol.ts';
+import { COMMAND_ROLES, INFO_LIMITS, LIMITS } from '../shared/protocol.ts';
+import type {
+  Command, DmHandouts, ErrorCode, Grid, CommandOf, NotePlace, Result, Role, SoundCommand, View,
+} from '../shared/protocol.ts';
 import { decodeSet } from '../shared/squares.ts';
 import { STARTER_MAPS } from '../shared/starters.ts';
 import { createAreaHistory } from './area-history.ts';
+import { addToFight, changeFight, endFight, keepTableTurn, makeFight } from './campaign-fight.ts';
+import type { HandoutRow, NewHandout } from './campaign-handouts.ts';
+import { changeTokens, createHpHistory, putBack } from './campaign-hp.ts';
 import * as maps from './campaign-maps.ts';
+import { readNote, saveNote } from './campaign-notes.ts';
+import type { NoteText, SavedNote } from './campaign-notes.ts';
 import * as tokens from './campaign-tokens.ts';
-import { applyMove, fitsOnMap, readState, readTokens, Refused } from './campaign.ts';
+import { applyMove, fitsOnMap, readState, readTokens, Refused, tableMapOf } from './campaign.ts';
 import type { Actor, CampaignState, MapRow } from './campaign.ts';
 import { SaveFailed, StorageLost } from './db.ts';
 import type { Db } from './db.ts';
+import * as fights from './fight.ts';
+import { createHandoutDesk, isHandoutCommand } from './handout-desk.ts';
+import type { HandoutCommand } from './handout-desk.ts';
 import { ImageFailure } from './images.ts';
 import type { Images, PreparedPicture } from './images.ts';
 import { createPresence } from './presence.ts';
@@ -21,7 +33,7 @@ import type { SoundDesk, VideoCheck } from './sound-desk.ts';
 import type { SoundFiles } from './sound-files.ts';
 import type { NewSound } from './sound-library.ts';
 import { messageOf } from './store.ts';
-import { createTableFeed, tableMapOf } from './table-feed.ts';
+import { createTableFeed } from './table-feed.ts';
 import type { Tiles } from './tiles.ts';
 import { dmView } from './views.ts';
 
@@ -47,7 +59,19 @@ export interface Session {
   addSound(sound: NewSound): string;
   /** To read from. Changes go through `handle`. */
   readonly sounds: Pick<SoundDesk, 'library' | 'byAddress' | 'byId'>;
-  /** True for pictures of maps in the live database. */
+  /** Null: there is no such token or map. This and the next ones throw Refused('busy') during a restore. */
+  note(at: NotePlace): NoteText | null;
+  /** Throws SaveFailed, and Refused if there is no such token or map. */
+  saveNote(at: NotePlace, text: string, base: string | null): SavedNote;
+  /** Newest first. `list` changes with them. */
+  handouts(): { list: string; rows: HandoutRow[] };
+  /** Returns the id. Throws SaveFailed or Refused. */
+  addHandout(handout: NewHandout): string;
+  /** False at the limit. */
+  canAddHandout(): boolean;
+  /** Null for unknown and dead addresses alike. */
+  handoutPicture(address: string): Buffer | null;
+  /** True for pictures of maps and handouts in the live database. */
   isLivePicture(pictureId: string): boolean;
   /** Call before an upload; the result ends it. Null while a backup is being restored. */
   beginUpload(): (() => void) | null;
@@ -57,7 +81,7 @@ export interface Session {
 
 export interface SessionOptions {
   db: Db;
-  images: Pick<Images, 'prepare' | 'cut' | 'remove'>;
+  images: Pick<Images, 'prepare' | 'cut' | 'remove' | 'read'>;
   tiles: Tiles;
   /** `look` has been called. */
   soundFiles: SoundFiles;
@@ -70,12 +94,14 @@ export interface SessionOptions {
   tableUrl(): string;
   /** The picture of a starter map. */
   starterFile(starterId: string): string;
+  /** 1 to 20. Tests give their own. */
+  roll?(): number;
   log(line: string): void;
   /** No database is open any more. The app must stop. */
   onStorageLost(error: Error): void;
 }
 
-type DmCommand = Exclude<Command, SetupCommand | SoundCommand>;
+type DmCommand = Exclude<Command, SetupCommand | SoundCommand | HandoutCommand>;
 type Named<K extends DmCommand['name']> = Extract<DmCommand, { name: K }>;
 
 const OK: Result = { ok: true };
@@ -83,10 +109,13 @@ const no = (error: ErrorCode): Result => ({ ok: false, error });
 const isSoundCommand = (cmd: Command): cmd is SoundCommand => cmd.name.startsWith('sound.');
 
 export function createSession(o: SessionOptions): Session {
-  const { db, images, setup } = o;
+  const { db, images, setup, roll = () => randomInt(1, 21) } = o;
   const listeners: ((urgency: Urgency) => void)[] = [];
   const feed = createTableFeed(o.tiles);
   const history = createAreaHistory();
+  const hpHistory = createHpHistory();
+  /** Connected tables. What is visible counts as seen only while there is one. */
+  const tables = new Set<string>();
   const presence = createPresence(() => changed('soon'));
   const running = new Set<Promise<unknown>>();
   let backups = db.backups();
@@ -102,7 +131,7 @@ export function createSession(o: SessionOptions): Session {
 
   /**
    * Every change goes through here. The new state is read in the same transaction, so a change is
-   * either saved and known, or neither.
+   * either saved and known, or neither. The turn that players see is kept there too.
    */
   const store: Pick<Db, 'change'> & { wrote: boolean } = {
     wrote: false,
@@ -111,7 +140,8 @@ export function createSession(o: SessionOptions): Session {
         const count = (): unknown => sql.prepare('SELECT total_changes() AS n').get()?.n;
         const before = count();
         const result = work(sql);
-        return { result, wrote: count() !== before, state: readState(sql, presence.openMaps()) };
+        const next = keepTableTurn(sql, readState(sql, presence.openMaps()), tables.size > 0);
+        return { result, wrote: count() !== before, state: next };
       });
       state = written.state;
       store.wrote = written.wrote;
@@ -119,18 +149,27 @@ export function createSession(o: SessionOptions): Session {
     },
   };
 
+  const handouts = createHandoutDesk({
+    db: store, images, withJob, changed: () => changed(), isBusy: () => setup.isOpen, log: o.log,
+  });
+
   const mapById = (id: string): MapRow | undefined => state.maps.find((map) => map.id === id);
 
   function updateTable(): void {
     feed.update({
       state, measure: presence.measureOn(state.campaign.tableMapId),
       fit: setup.fit, activity: setup.tableActivity(), sounding: desk.tableOut(),
+      handout: handouts.up()?.view ?? null,
     });
   }
-  function changed(urgency: Urgency = 'now'): void {
+  /** For what only the DM pages show. */
+  function tell(urgency: Urgency): void {
     rev += 1;
-    updateTable();
     for (const listener of listeners) listener(urgency);
+  }
+  function changed(urgency: Urgency = 'now'): void {
+    updateTable();
+    tell(urgency);
   }
 
   /** Runs one transaction and sends the views. */
@@ -268,6 +307,35 @@ export function createSession(o: SessionOptions): Session {
     return OK;
   }
 
+  // ---- The fight and hit points
+
+  function addFighters(actor: Actor, cmd: Named<'fight.add'>): Result {
+    const { fight } = state;
+    if (fight?.id === cmd.fightId) openMap(actor, fight.mapId); // only its tokens are in the view
+    return save((sql) => addToFight(sql, cmd, roll));
+  }
+
+  function startFight(sql: DatabaseSync, fightId: string): void {
+    changeFight(sql, (fight) => {
+      if (fight.id !== fightId) throw new Refused('stale');
+      return fights.start(fight);
+    });
+  }
+
+  function changeHitPoints(cmd: Named<'hp.change'>): Result {
+    const id = hpHistory.add(store.change((sql) => changeTokens(sql, cmd)));
+    changed();
+    return { ok: true, id };
+  }
+
+  function undoHitPoints(changeId: string): Result {
+    const steps = hpHistory.toUndo(changeId);
+    const count = store.change((sql) => putBack(sql, steps));
+    hpHistory.drop(steps.map(({ tokenId }) => tokenId));
+    changed();
+    return { ok: true, count };
+  }
+
   // ---- Table view and measuring
 
   function moveTable(actor: Actor, { mapId, centre, follow }: Named<'table.move'>): Result {
@@ -333,9 +401,10 @@ export function createSession(o: SessionOptions): Session {
   async function startOver(): Promise<void> {
     await o.soundFiles.look();
     history.clear();
+    hpHistory.clear();
     presence.follow(null);
     presence.dropMeasure();
-    store.change(() => undefined); // reads the state
+    handouts.reload(); // reads the state too
     desk.reload();
     presence.leaveMissing((mapId) => mapById(mapId) !== undefined, state.campaign.tableMapId);
     feed.forget();
@@ -352,6 +421,7 @@ export function createSession(o: SessionOptions): Session {
     if (jobs > 0 || setup.isOpen) return no('busy');
     if (!db.backups().some((b) => b.id === id)) return no('stale');
     restoring = true;
+    if (handouts.takeDown()) changed();
     desk.interrupt('restore');
     const before = db.sql;
     let result = OK;
@@ -433,13 +503,20 @@ export function createSession(o: SessionOptions): Session {
         return OK;
       case 'campaign.edition': return save((sql) => maps.setEdition(sql, cmd.edition));
       case 'campaign.moves': return save((sql) => maps.setPlayersMove(sql, cmd.allowed));
-      case 'campaign.bloodied':
-      case 'fight.make': case 'fight.add': case 'fight.start': case 'fight.next': case 'fight.previous':
-      case 'fight.score': case 'fight.move': case 'fight.out': case 'fight.end':
-      case 'hp.change': case 'hp.undo':
-      case 'handout.text': case 'handout.edit': case 'handout.turn': case 'handout.show':
-      case 'handout.hide': case 'handout.delete':
-        return no('not-allowed'); // not built yet
+      case 'campaign.bloodied': return save((sql) => maps.setShowBloodied(sql, cmd.shown));
+      case 'fight.make':
+        openMap(actor, cmd.mapId);
+        return save((sql) => makeFight(sql, cmd, roll));
+      case 'fight.add': return addFighters(actor, cmd);
+      case 'fight.start': return save((sql) => startFight(sql, cmd.fightId));
+      case 'fight.next': return save((sql) => changeFight(sql, (f) => fights.next(f, cmd.seen)));
+      case 'fight.previous': return save((sql) => changeFight(sql, (f) => fights.previous(f, cmd.seen)));
+      case 'fight.score': return save((sql) => changeFight(sql, (f) => fights.setScore(f, cmd.entryId, cmd.score)));
+      case 'fight.move': return save((sql) => changeFight(sql, (f) => fights.moveBefore(f, cmd.entryId, cmd.beforeId)));
+      case 'fight.out': return save((sql) => changeFight(sql, (f) => fights.setOut(f, cmd.entryId, cmd.out)));
+      case 'fight.end': return save((sql) => endFight(sql, cmd.fightId));
+      case 'hp.change': return changeHitPoints(cmd);
+      case 'hp.undo': return undoHitPoints(cmd.changeId);
       case 'backup.make': return makeBackup();
       case 'backup.restore': return restore(cmd.backupId);
     }
@@ -448,7 +525,21 @@ export function createSession(o: SessionOptions): Session {
   function runSetup(actor: Actor, cmd: SetupCommand): Result | Promise<Result> {
     const opens = cmd.name === 'fit.open' || cmd.name === 'test.start';
     if (opens && state.campaign.tableLocked) return no('table-locked');
-    return setup.run(actor.connId, cmd);
+    return cmd.name === 'table.status' ? setStatus(actor, cmd) : setup.run(actor.connId, cmd);
+  }
+
+  /**
+   * What a table says of a handout other than the one that is up is dropped. A change of the rest
+   * is told to the DM pages, never to the tables, since any device on the network can cause it.
+   */
+  function setStatus(actor: Actor, { name, status }: CommandOf<'table.status'>): Result | Promise<Result> {
+    const address = handouts.up()?.view.id ?? null;
+    const stateNow = (): unknown => address !== null && setup.handoutState(address);
+    const before = stateNow();
+    const handout = address !== null && status.handout?.id === address ? status.handout : null;
+    const result = setup.run(actor.connId, { name, status: { ...status, handout } });
+    if (stateNow() !== before) tell('soon');
+    return result;
   }
 
   function runSound(actor: Actor, cmd: SoundCommand): Result | Promise<Result> {
@@ -462,6 +553,7 @@ export function createSession(o: SessionOptions): Session {
     if (restoring && cmd.name !== 'table.status' && cmd.name !== 'sound.status') return no('busy');
     try {
       if (isSoundCommand(cmd)) return await runSound(actor, cmd);
+      if (isHandoutCommand(cmd)) return await handouts.run(cmd);
       return await (isSetupCommand(cmd) ? runSetup(actor, cmd) : run(actor, cmd));
     } catch (error) {
       if (error instanceof Refused) return no(error.code);
@@ -472,10 +564,34 @@ export function createSession(o: SessionOptions): Session {
     }
   }
 
+  /** The players in sight are known from now on, before this table's first view. */
+  function tableSees(connId: string): void {
+    tables.add(connId);
+    if (restoring) return; // the end of the restore does this
+    try {
+      store.change(() => undefined);
+    } catch (error) {
+      if (!(error instanceof SaveFailed)) throw error; // the table is welcome all the same
+    }
+  }
+
+  function dmHandouts(): DmHandouts {
+    const up = handouts.up();
+    return {
+      list: handouts.all().list,
+      up: up && { id: up.id, name: up.name, state: setup.handoutState(up.view.id) ?? 'waiting' },
+    };
+  }
+
+  function notDuringRestore(): void {
+    if (restoring) throw new Refused('busy');
+  }
+
   const screen = (role: Role, connId: string, clientId: string): Actor => ({ kind: 'screen', role, connId, clientId });
 
   setup.onChange(changed);
   setup.onOpen(desk.interrupt);
+  setup.onOpen(handouts.takeDown);
   desk.onChange(changed);
   updateTable();
 
@@ -496,10 +612,12 @@ export function createSession(o: SessionOptions): Session {
       if (presence.leave(connId)) changed('soon');
     },
     tableJoined(connId, clientId, address) {
+      tableSees(connId);
       desk.joined(screen('table', connId, clientId), address);
       setup.tableJoined(connId);
     },
     tableLeft(connId) {
+      tables.delete(connId);
       desk.left(connId);
       setup.tableLeft(connId);
     },
@@ -518,6 +636,7 @@ export function createSession(o: SessionOptions): Session {
         joinCode: o.joinCode, tableUrl: o.tableUrl(),
         otherDmCount: Math.max(0, presence.count() - 1),
         ...setup.dmPart(), sound: desk.dmPart(actor),
+        lastHpChange: hpHistory.last, handouts: dmHandouts(),
       });
     },
     onChange(listener) {
@@ -542,7 +661,37 @@ export function createSession(o: SessionOptions): Session {
       }
     },
     sounds: desk,
-    isLivePicture: (id) => state.maps.some(({ picture }) => picture.pictureId === id),
+    note(at) {
+      notDuringRestore();
+      return db.change((sql) => readNote(sql, at));
+    },
+    saveNote(at, text, base) {
+      notDuringRestore();
+      try {
+        const saved = store.change((sql) => saveNote(sql, at, text, base));
+        if (store.wrote) changed();
+        return saved;
+      } catch (error) {
+        if (error instanceof SaveFailed) changed(); // the DM pages show that saving fails
+        throw error;
+      }
+    },
+    handouts() {
+      notDuringRestore();
+      return handouts.all();
+    },
+    addHandout(handout) {
+      notDuringRestore();
+      try {
+        return handouts.add(handout);
+      } finally {
+        changed(); // also after a failure, which the DM pages show
+      }
+    },
+    canAddHandout: () => handouts.all().rows.length < INFO_LIMITS.handouts,
+    handoutPicture: handouts.picture,
+    isLivePicture: (id) => state.maps.some(({ picture }) => picture.pictureId === id) ||
+      handouts.all().rows.some(({ picture }) => picture?.pictureId === id),
     beginUpload() {
       if (restoring) return null;
       jobs += 1;

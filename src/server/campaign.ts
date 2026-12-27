@@ -3,13 +3,14 @@ import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { CONDITIONS, SCALES, TOKEN_SIZES } from '../shared/protocol.ts';
 import type {
-  Condition, Edition, ErrorCode, Grid, MoveInput, Point, Result, Role, Scale, Square, TokenKind, TokenSize,
+  Condition, Edition, ErrorCode, Grid, Hp, MoveInput, Point, Result, Role, Scale, Square, TokenKind, TokenSize,
 } from '../shared/protocol.ts';
 import { emptySet, footprint, hasSquare, sizeInSquares } from '../shared/squares.ts';
 import type { SquareSet } from '../shared/squares.ts';
 import type { Db } from './db.ts';
+import type { Entry, Fight } from './fight.ts';
 import type { PreparedPicture } from './images.ts';
-import { bytes, flag, int, num, oneOf, text, Unreadable } from './rows.ts';
+import { bytes, flag, int, num, oneOf, text, textOrNull, Unreadable } from './rows.ts';
 import type { Row } from './rows.ts';
 
 export interface Actor { kind: 'screen'; role: Role; connId: string; clientId: string }
@@ -28,18 +29,34 @@ export interface MapPlay {
   gridId: string; tilePx: number; grid: Grid; drawLines: boolean;
   revealed: SquareSet; centre: Point; scale: Scale;
 }
-export interface MapRow { id: string; name: string; picture: PreparedPicture; play: null | MapPlay }
-export interface TokenRow {
-  id: string; kind: TokenKind; name: string; label: string; art: string; size: TokenSize;
-  conditions: Condition[]; shown: boolean; at: Square;
+export interface MapRow {
+  id: string; name: string; picture: PreparedPicture; play: null | MapPlay;
+  /** The version of its note, or null without one. */
+  note: string | null;
 }
+/** A token, wherever it stands. */
+export interface TokenInfo {
+  id: string; kind: TokenKind; name: string; label: string; art: string; size: TokenSize;
+  conditions: Condition[]; shown: boolean;
+  hp: Hp | null; modifier: number;
+  /** A player whom players could see at the table under this name. */
+  known: boolean;
+  /** The version of its note, or null without one. */
+  note: string | null;
+}
+export interface TokenRow extends TokenInfo { at: Square }
+export interface FightToken extends TokenInfo { onFightMap: boolean }
 export interface CampaignRow {
   id: string; edition: Edition; playersMayMove: boolean; tableMapId: string; tableLocked: boolean;
+  showBloodied: boolean;
 }
 export interface CampaignState {
   campaign: CampaignRow; maps: MapRow[]; players: { id: string; name: string }[];
   /** By map id. Only the maps that were asked for, and the one at the table. */
   tokens: Map<string, TokenRow[]>;
+  fight: Fight | null;
+  /** The tokens in the fight, by id. */
+  fightTokens: Map<string, FightToken>;
 }
 
 export const newId = (): string => randomBytes(16).toString('base64url');
@@ -52,7 +69,7 @@ export function readCampaign(sql: DatabaseSync): CampaignRow {
   return {
     id: text(row, 'id'), edition: oneOf(['2014', '2024'], row.edition, 'edition'),
     playersMayMove: flag(row, 'players_move'), tableMapId: text(row, 'table_map_id'),
-    tableLocked: flag(row, 'table_locked'),
+    tableLocked: flag(row, 'table_locked'), showBloodied: flag(row, 'show_bloodied'),
   };
 }
 
@@ -80,7 +97,7 @@ function toMap(row: Row): MapRow {
     picture: {
       pictureId: text(row, 'picture_id'), widthPx: int(row, 'width_px'), heightPx: int(row, 'height_px'),
     },
-    play: toPlay(row),
+    play: toPlay(row), note: textOrNull(row, 'note'),
   };
 }
 
@@ -95,27 +112,36 @@ function toConditions(value: string): Condition[] {
   return list.map((v: unknown) => oneOf(CONDITIONS, v, 'conditions'));
 }
 
-function toToken(row: Row): TokenRow {
+function toHp(row: Row): Hp | null {
+  return row.hp_max === null ? null : { now: int(row, 'hp_now'), max: int(row, 'hp_max'), temp: int(row, 'hp_temp') };
+}
+
+function toInfo(row: Row): TokenInfo {
   return {
     id: text(row, 'id'), kind: oneOf(['player', 'monster'], row.kind, 'kind'),
     name: text(row, 'name'), label: text(row, 'label'), art: text(row, 'art'),
     size: oneOf(TOKEN_SIZES, row.size, 'size'),
     conditions: toConditions(text(row, 'conditions')), shown: flag(row, 'shown'),
-    at: { col: int(row, 'col'), row: int(row, 'row') },
+    hp: toHp(row), modifier: int(row, 'modifier'), known: flag(row, 'known'), note: textOrNull(row, 'note'),
   };
 }
+const toToken = (row: Row): TokenRow => ({ ...toInfo(row), at: { col: int(row, 'col'), row: int(row, 'row') } });
+
+// Only the version of a note: this is read after every command.
+const MAP_SQL = 'SELECT map.*, (SELECT version FROM note WHERE note.map_id = map.id) AS note FROM map';
+const TOKEN_COLUMNS = 'token.*, (SELECT version FROM note WHERE note.token_id = token.id) AS note';
 
 export function readMaps(sql: DatabaseSync): MapRow[] {
-  return sql.prepare('SELECT * FROM map ORDER BY created_at, rowid').all().map(toMap);
+  return sql.prepare(`${MAP_SQL} ORDER BY created_at, rowid`).all().map(toMap);
 }
 
 export function readMap(sql: DatabaseSync, id: string): MapRow | null {
-  const row = sql.prepare('SELECT * FROM map WHERE id = ?').get(id);
+  const row = sql.prepare(`${MAP_SQL} WHERE id = ?`).get(id);
   return row ? toMap(row) : null;
 }
 
-const TOKEN_SQL =
-  'SELECT token.*, placement.col, placement.row FROM placement JOIN token ON token.id = placement.token_id';
+const TOKEN_SQL = `SELECT ${TOKEN_COLUMNS}, placement.col, placement.row
+  FROM placement JOIN token ON token.id = placement.token_id`;
 
 export function readTokens(sql: DatabaseSync, mapId: string): TokenRow[] {
   return sql.prepare(`${TOKEN_SQL} WHERE placement.map_id = ? ORDER BY token.rowid`).all(mapId).map(toToken);
@@ -127,6 +153,42 @@ export function readToken(sql: DatabaseSync, mapId: string, id: string): TokenRo
   return row ? toToken(row) : null;
 }
 
+/** On whatever map it is, or on none. */
+export function readTokenInfo(sql: DatabaseSync, id: string): TokenInfo | null {
+  const row = sql.prepare(`SELECT ${TOKEN_COLUMNS} FROM token WHERE id = ?`).get(id);
+  return row ? toInfo(row) : null;
+}
+
+export const RANKS = { player: 0, monster: 1, line: 2 } as const;
+
+function toEntry(row: Row): Entry {
+  const tokenId = textOrNull(row, 'token_id');
+  const kind = tokenId === null ? 'line' : oneOf(['player', 'monster'] as const, row.kind, 'kind');
+  return {
+    id: text(row, 'id'), tokenId, name: textOrNull(row, 'name'),
+    score: row.score === null ? null : int(row, 'score'), out: flag(row, 'out'),
+    rank: RANKS[kind], tab: tokenId === null ? 0 : int(row, 'tab'),
+  };
+}
+
+export function readFight(sql: DatabaseSync): Fight | null {
+  const row = sql.prepare('SELECT * FROM fight').get();
+  if (!row) return null;
+  return {
+    id: text(row, 'id'), mapId: text(row, 'map_id'), round: int(row, 'round'),
+    turnId: textOrNull(row, 'turn_id'), shownId: textOrNull(row, 'shown_id'),
+    entries: sql.prepare(`SELECT fight_entry.*, token.kind, token.rowid AS tab
+      FROM fight_entry LEFT JOIN token ON token.id = fight_entry.token_id ORDER BY place`).all().map(toEntry),
+  };
+}
+
+function readFightTokens(sql: DatabaseSync, mapId: string): Map<string, FightToken> {
+  const rows = sql.prepare(`SELECT ${TOKEN_COLUMNS}, EXISTS (
+      SELECT 1 FROM placement WHERE placement.token_id = token.id AND placement.map_id = ?) AS on_map
+    FROM fight_entry JOIN token ON token.id = fight_entry.token_id`).all(mapId);
+  return new Map(rows.map((row) => [text(row, 'id'), { ...toInfo(row), onFightMap: flag(row, 'on_map') }]));
+}
+
 export function readPlayers(sql: DatabaseSync): { id: string; name: string }[] {
   return sql.prepare("SELECT id, name FROM token WHERE kind = 'player' ORDER BY rowid").all()
     .map((row) => ({ id: text(row, 'id'), name: text(row, 'name') }));
@@ -135,10 +197,18 @@ export function readPlayers(sql: DatabaseSync): { id: string; name: string }[] {
 export function readState(sql: DatabaseSync, openMapIds: Iterable<string>): CampaignState {
   const campaign = readCampaign(sql);
   const wanted = new Set([campaign.tableMapId, ...openMapIds]);
+  const fight = readFight(sql);
   return {
     campaign, maps: readMaps(sql), players: readPlayers(sql),
     tokens: new Map([...wanted].map((id) => [id, readTokens(sql, id)])),
+    fight, fightTokens: fight ? readFightTokens(sql, fight.mapId) : new Map(),
   };
+}
+
+export function tableMapOf(state: CampaignState): MapRow {
+  const map = state.maps.find((m) => m.id === state.campaign.tableMapId);
+  if (!map) throw new Error('The map at the table is missing.');
+  return map;
 }
 
 // ---- Rules

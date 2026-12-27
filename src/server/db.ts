@@ -12,7 +12,7 @@ import type { BackupReason, Paths } from './backup-files.ts';
 import { checkCampaign, checkSounds, quickCheck } from './campaign-check.ts';
 import { flushFile } from './files.ts';
 import { Unreadable } from './rows.ts';
-import { hasCampaign, hasSounds, migrate, MIGRATIONS, versionOf } from './schema.ts';
+import { hasCampaign, hasHandouts, hasSounds, migrate, MIGRATIONS, versionOf } from './schema.ts';
 import type { Migration } from './schema.ts';
 import { copySounds } from './sound-library.ts';
 
@@ -256,6 +256,11 @@ function filesInUse(live: DatabaseSync, paths: Paths): FilesInUse | null {
     for (const row of sql.prepare('SELECT picture_id, grid_id FROM map').all()) {
       if (typeof row.picture_id === 'string') pictureIds.add(row.picture_id);
       if (typeof row.grid_id === 'string') gridIds.add(row.grid_id);
+    }
+    if (hasHandouts(sql)) {
+      for (const row of sql.prepare('SELECT picture_id FROM handout').all()) {
+        if (typeof row.picture_id === 'string') pictureIds.add(row.picture_id);
+      }
     }
     if (!hasSounds(sql)) return;
     for (const { ref } of sql.prepare("SELECT ref FROM sound WHERE source = 'file'").all()) {

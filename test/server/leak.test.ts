@@ -1,7 +1,8 @@
 /**
- * The leak test (docs/design/phase-2.md and phase-3.md, section 13). One script of commands runs on two real servers
+ * The leak test (docs/design/phase-2.md and phase-3.md, section 13, and phase-4.md, section 12). One script of
+ * commands runs on two real servers
  * whose campaigns differ only in what is hidden: pixels, tokens, names, other maps, titles in sound
- * files, videos on the laptop, and everything the DM does in private. Everything a table client receives is recorded, and the two records must be equal
+ * files, videos on the laptop, turns, hit points, notes, handouts, and everything the DM does in private. Everything a table client receives is recorded, and the two records must be equal
  * byte for byte, in play, table fit and load test modes.
  */
 import assert from 'node:assert/strict';
@@ -14,7 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createApp } from '../../src/server/app.ts';
 import { serverNow } from '../../src/server/sockets.ts';
 import type {
-  Command, CommandName, DmToken, Grid, SoundGroup, SoundOut, SoundStatus, TableView,
+  Command, CommandName, DmToken, FightGroup, Grid, HpAction, SoundGroup, SoundOut, SoundStatus, TableView,
 } from '../../src/shared/protocol.ts';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import { STARTER_TOKENS } from '../../src/shared/starters.ts';
@@ -57,13 +58,16 @@ function picture(w: number, h: number, grid: Grid, shown: Box[], seed: number, w
   }).withExif({ IFD0: { ImageDescription: words } }).png({ compressionLevel: 1 }).toBuffer();
 }
 
-interface Secrets { word: string; seed: number; busy: boolean; pictures: { cave: Buffer; road: Buffer } }
+interface Secrets { word: string; seed: number; busy: boolean; pictures: { cave: Buffer; road: Buffer; letter: Buffer } }
 
 async function secrets(word: string, seed: number, busy: boolean): Promise<Secrets> {
   // 18 x 13 squares, with a part square at each edge.
   const cave = await picture(650, 530, CAVE, CAVE_SHOWN, seed, word);
   const road = await picture(ROAD_PX.w, ROAD_PX.h, ROAD_IN_ORIGINAL, ROAD_SHOWN, seed + 1, word);
-  return { word, seed, busy, pictures: { cave, road } };
+  // The same pixels in both.
+  const letter = await paint(80, 60, (x, y): Colour => [(x * 3) % 256, (y * 4) % 256, 90])
+    .withExif({ IFD0: { ImageDescription: word } }).jpeg().toBuffer();
+  return { word, seed, busy, pictures: { cave, road, letter } };
 }
 
 /** Before a server starts: it stops sharp from reading files in this process. */
@@ -85,6 +89,8 @@ interface Table {
   deadTiles: string[];
   /** The plays it was told of. The DM page knows them too. */
   playIds: Set<string>;
+  /** Addresses of handouts. The DM page may learn them from the table's status. */
+  handouts: Set<string>;
   close(): void;
 }
 
@@ -101,6 +107,7 @@ async function openTable(port: number, clientId: string): Promise<Table> {
   const names = new Map<string, string>();
   const asked: string[] = [];
   const playIds = new Set<string>();
+  const handouts = new Set<string>();
   const client = new Client(port, 'table', { client: clientId });
   client.ws.on('upgrade', (res) => record.push(`upgrade ${headersOf(res.rawHeaders)}`));
   let read = 0;
@@ -127,10 +134,14 @@ async function openTable(port: number, clientId: string): Promise<Table> {
       return; // sent by the clock, in no fixed number
     }
     if (message.t === 'view') {
-      const { map, tokens, sound } = message.view as TableView;
+      const { map, tokens, sound, handout } = message.view as TableView;
       assert.ok(tokens.every((t, i) => i === 0 || (tokens[i - 1]?.id ?? '') < t.id), 'tokens come in order of public id');
       tokens.sort((a, b) => a.row - b.row || a.col - b.col || (a.label < b.label ? -1 : 1));
       for (const id of [map.key, ...map.tiles, ...tokens.map((t) => t.id)]) if (id) name(id);
+      if (handout) {
+        handouts.add(handout.id);
+        name(handout.id);
+      }
       for (const item of itemsOf(sound)) {
         playIds.add(item.playId);
         name(item.playId);
@@ -169,7 +180,7 @@ async function openTable(port: number, clientId: string): Promise<Table> {
   }
 
   const table: Table = {
-    record, raw, deadTiles: [], playIds,
+    record, raw, deadTiles: [], playIds, handouts,
     close: () => client.ws.close(),
     view: () => client.table,
     async settle(step) {
@@ -187,7 +198,12 @@ async function openTable(port: number, clientId: string): Promise<Table> {
         asked.push(url);
         await table.get(url);
       }
-      for (const id of asked.filter((path) => !path.startsWith('/sound/'))) {
+      const { handout } = client.table;
+      if (handout?.kind === 'picture' && !asked.includes(`/handout/${handout.id}`)) {
+        asked.push(`/handout/${handout.id}`);
+        await table.get(`/handout/${handout.id}`);
+      }
+      for (const id of asked.filter((path) => !path.startsWith('/'))) {
         if (now.includes(id) || table.deadTiles.includes(id)) continue;
         table.deadTiles.push(id);
         await table.get(`/tiles/${id}`);
@@ -324,6 +340,276 @@ async function soundInPrivate(url: string, dm: DmClient, hidden: Secrets, round:
   if (round % 2 === 0) await dm.must({ name: 'sound.delete', soundId: bang });
 }
 
+// ---- The fight
+
+const VISIBLE = ['Kira', 'Mira', 'Tom'];
+const nameNow = (dm: DmClient): string => {
+  const { fight } = dm.view();
+  return fight?.entries.find((e) => e.id === fight.turnId)?.name ?? '';
+};
+/** Goes on until this one has the turn. The busy campaign passes hidden ones on the way. */
+async function advance(dm: DmClient, name: string): Promise<void> {
+  do await dm.nextTurn();
+  while (nameNow(dm) !== name);
+}
+/** Only in the busy campaign: on to the last hidden one in a row, back to the first, and on again. */
+async function hiddenTurns(dm: DmClient, { busy: isBusy, word }: Secrets): Promise<void> {
+  if (!isBusy) return;
+  const nextIsHidden = (): boolean => {
+    const entries = (dm.view().fight?.entries ?? []).filter((e) => !e.out);
+    const now = entries.findIndex((e) => e.name === nameNow(dm));
+    const { name = '' } = entries[(now + 1) % entries.length] ?? {};
+    return !VISIBLE.includes(name) && name !== `${word} rat`;
+  };
+  let count = 0;
+  for (; nextIsHidden(); count += 1) await dm.nextTurn();
+  for (let i = 1; i < count; i += 1) await dm.nextTurn(true);
+  for (let i = 1; i < count; i += 1) await dm.nextTurn();
+}
+
+const fighter = (tokenId: string, score: number): FightGroup => ({ tokenIds: [tokenId], score, modifier: null });
+
+/** The same visible fight in both. The busy one has a hidden monster first, and more between and after. */
+async function makeFight(dm: DmClient, { word, busy: isBusy }: Secrets): Promise<void> {
+  const one = (name: string, score: number): FightGroup => fighter(dm.tokenId(name), score);
+  const groups = [one('Kira', 15), one(`${word} rat`, 10), one('Tom', 5)];
+  if (isBusy) groups.push(one(`${word} boss`, 20), one(`${word} thief`, 12), one(word, 3));
+  await dm.must({
+    name: 'fight.make', mapId: dm.view().open.id, groups, lines: isBusy ? [{ text: `${word} lair`, score: 8 }] : [],
+  });
+}
+const startFight = (dm: DmClient): Promise<string> =>
+  dm.must({ name: 'fight.start', fightId: dm.view().fight?.id ?? '' });
+
+/** Notes and handouts that players never see. */
+async function papersInPrivate(dm: DmClient, { word, busy: isBusy, pictures }: Secrets): Promise<void> {
+  if (!isBusy) return;
+  await dm.saveNote({ kind: 'map', id: dm.view().open.id }, `${word} note`);
+  await dm.saveNote({ kind: 'token', id: dm.tokenId('Tom') }, `${word} note on Tom`);
+  await dm.saveNote({ kind: 'map', id: dm.view().open.id }, '');
+  const letter = await dm.must({ name: 'handout.text', text: `${word} plan`, body: `${word} attacks` });
+  const base = (await dm.handouts()).find((h) => h.id === letter)?.text?.version ?? '';
+  await dm.must({ name: 'handout.edit', handoutId: letter, text: `${word} plot`, body: `${word} waits`, base });
+  const map = await dm.uploadHandout(new Uint8Array(pictures.cave), `${word} map`);
+  await dm.must({ name: 'handout.turn', handoutId: map, turn: 180 });
+  await dm.must({ name: 'handout.delete', handoutId: letter });
+}
+
+/** What phase-4.md, section 12 lists, but for the restart. The open map is the one at the table. */
+async function fightSteps(table: Table, dm: DmClient, hidden: Secrets, road: string, port: number): Promise<void> {
+  const { word, busy: isBusy } = hidden;
+  const cave = dm.view().open.id;
+  const rat = dm.tokenId(`${word} rat`);
+  const kira = dm.tokenId('Kira');
+  const tom = dm.tokenId('Tom');
+  const show = (tokenId: string, shown: boolean): Promise<string> => dm.must({ name: 'token.shown', tokenId, shown });
+  const out = (name: string, isOut: boolean): Promise<string> =>
+    dm.must({ name: 'fight.out', entryId: dm.entry(name).id, out: isOut });
+  const mark = (): string | null => {
+    const { turn, tokens } = table.view();
+    if (!turn) return null;
+    return 'name' in turn ? `name ${turn.name}` : tokens.find((x) => x.id === turn.tokenId)?.label ?? 'nobody';
+  };
+
+  // ---- Hidden turns
+  await dm.moveToken(rat, { col: 4, row: 4 });
+  // In the middle of what is revealed, but not shown.
+  if (isBusy) await dm.addToken({ text: `${word} thief`, label: word, kind: 'monster', at: { col: 5, row: 2 }, shown: false });
+  await table.settle('the rat is back');
+  const before = table.record.length;
+  await makeFight(dm, hidden);
+  await table.settle('the order is made');
+  assert.equal(table.record.length, before + 2, 'only the step and the answer to its own status');
+  await startFight(dm);
+  if (isBusy) {
+    assert.equal(nameNow(dm), `${word} boss`);
+    await advance(dm, 'Kira');
+  }
+  await table.settle('the first turn');
+  assert.equal(mark(), 'Kira');
+  await hiddenTurns(dm, hidden);
+  await table.settle('hidden turns');
+  await advance(dm, `${word} rat`);
+  await hiddenTurns(dm, hidden);
+  await table.settle('the turn of the rat');
+
+  // ---- The marked one is hidden and comes back, in its own turn or in a hidden one
+  await show(rat, false);
+  await table.settle('the marked one is hidden');
+  assert.equal(mark(), null);
+  await show(rat, true);
+  await table.settle('and shown again');
+  assert.equal(mark(), 'Rat 1');
+  await dm.must({ name: 'table.show', mapId: road });
+  await table.settle('a map without the marked monster');
+  await dm.must({ name: 'table.show', mapId: cave });
+  await table.settle('and back');
+  await advance(dm, 'Tom');
+  await hiddenTurns(dm, hidden);
+  await table.settle('the turn of Tom');
+  await dm.must({ name: 'table.show', mapId: road });
+  await table.settle('a map without the marked player');
+  assert.equal(mark(), 'name Tom');
+  await dm.must({ name: 'table.show', mapId: cave });
+  await table.settle('and back again');
+
+  // ---- A second table that connects, and connects again
+  const connect = async (step: string): Promise<void> => {
+    const late = await openTable(port, 'late');
+    // Only one of them plays sound.
+    assert.deepEqual({ ...late.view(), sound: null }, { ...table.view(), sound: null }, 'the same view and number');
+    await late.settle(step);
+    late.close();
+    await dm.waitFor((view) => view.tableCount === 1, 'one table');
+    table.record.push(...late.record);
+    table.raw.push(...late.raw);
+  };
+  await connect('a second table');
+  if (isBusy) await dm.nextTurn(true);
+  await connect('it connects again');
+
+  // ---- A known player in the dark, or off the map
+  await advance(dm, 'Kira');
+  await table.settle('the second round');
+  const intoTheDark = async (col: number): Promise<void> => {
+    if (!isBusy) return dm.moveToken(kira, { col, row: 11 });
+    if (dm.view().open.tokens.every((x) => x.id !== kira)) {
+      await dm.must({ name: 'token.place', mapId: cave, near: { col, row: 11 } });
+    }
+    await dm.must({ name: 'token.takeOff', mapId: cave, tokenId: kira });
+  };
+  await intoTheDark(7);
+  await table.settle('Kira is out of sight');
+  assert.equal(mark(), 'name Kira');
+  await intoTheDark(6);
+  await hiddenTurns(dm, hidden);
+  await table.settle('Kira moves about there');
+  if (isBusy) await dm.must({ name: 'token.place', mapId: cave, near: { col: 6, row: 11 } });
+  await dm.moveToken(kira, { col: 2, row: 3 });
+  await table.settle('Kira is back');
+  assert.equal(mark(), 'Kira');
+
+  // ---- The marked one is taken out in a hidden turn, or the fight ends
+  await advance(dm, `${word} rat`);
+  await table.settle('the rat again');
+  if (isBusy) {
+    await dm.nextTurn(); // the lair
+    await out(`${word} rat`, true);
+    await dm.nextTurn(true); // the thief
+  } else {
+    await dm.must({ name: 'fight.end', fightId: dm.view().fight?.id ?? '' });
+  }
+  await table.settle('the mark goes');
+  assert.equal(mark(), null);
+  if (isBusy) {
+    await dm.nextTurn(true);
+    await out(`${word} rat`, false);
+  } else {
+    await makeFight(dm, hidden);
+    await startFight(dm);
+  }
+  assert.equal(nameNow(dm), 'Kira');
+  await table.settle('and the next one comes');
+
+  // ---- A known player is set to hidden, and renamed in the dark
+  await hiddenTurns(dm, hidden);
+  await show(kira, false);
+  await table.settle('a marked player is hidden');
+  assert.equal(mark(), null);
+  await show(kira, true);
+  await table.settle('and shown');
+  await dm.moveToken(kira, { col: 6, row: 11 });
+  await table.settle('and in the dark');
+  assert.equal(mark(), 'name Kira');
+  if (isBusy) await show(kira, false);
+  await dm.must({ name: 'token.edit', tokenId: kira, text: 'Mira', label: '', size: 'medium' });
+  if (isBusy) await show(kira, true);
+  await table.settle('a new name in the dark');
+  assert.equal(mark(), null);
+  await dm.moveToken(kira, { col: 2, row: 3 });
+  await table.settle('and in the light');
+  assert.equal(mark(), 'Mira');
+
+  // ---- Deleted in a hidden turn, or hidden in its own
+  await advance(dm, `${word} rat`);
+  await table.settle('the rat for the last time');
+  if (isBusy) {
+    await dm.nextTurn();
+    await dm.must({ name: 'token.delete', tokenId: rat });
+  } else await show(rat, false);
+  await table.settle('the rat is gone');
+  await advance(dm, 'Tom');
+  await table.settle('Tom again');
+
+  // ---- Hidden ones leave, with the turn and without
+  if (isBusy) {
+    for (const isOut of [true, false]) await out(`${word} thief`, isOut);
+    await dm.nextTurn();
+    assert.equal(nameNow(dm), word, 'a player whom nobody ever saw');
+    await out(word, true);
+    assert.equal(nameNow(dm), `${word} boss`);
+    await out(word, false);
+    await dm.nextTurn(true);
+    await dm.must({ name: 'token.delete', tokenId: dm.tokenId(word) });
+    assert.equal(nameNow(dm), `${word} boss`);
+    await dm.must({ name: 'token.delete', tokenId: dm.tokenId(`${word} thief`) });
+  }
+  await table.settle('hidden ones left');
+  assert.equal(mark(), 'Tom');
+
+  // ---- Hit points
+  const hp = (tokenId: string, what: HpAction, amount: number): Promise<string> =>
+    dm.must({ name: 'hp.change', what, amount, targets: [{ id: tokenId, half: false }] });
+  if (isBusy) {
+    await hp(tom, 'max', 80);
+    await hp(tom, 'damage', 47); // over the half, while nobody is told
+    const boss = dm.tokenId(`${word} boss`);
+    await hp(boss, 'max', 50);
+    await hp(boss, 'damage', 40);
+    await dm.must({ name: 'hp.undo', changeId: await hp(kira, 'max', 40) });
+  }
+  await table.settle('hit points without words');
+  if (!isBusy) {
+    await hp(tom, 'max', 9);
+    await hp(tom, 'damage', 6);
+  }
+  await dm.must({ name: 'campaign.bloodied', shown: true });
+  await table.settle('Bloodied');
+  assert.deepEqual(table.view().tokens.map((x) => `${x.label} ${x.bloodied}`).sort(), ['Mira false', 'Tom true']);
+  if (isBusy) {
+    await hp(tom, 'damage', 20);
+    await hp(tom, 'temp', 10);
+    await hp(tom, 'heal', 15);
+    await hp(kira, 'max', 40);
+    await hp(kira, 'damage', 19);
+    await hp(dm.tokenId(`${word} boss`), 'heal', 40);
+  }
+  await table.settle('changes that do not cross the half');
+  await hp(tom, 'heal', 60);
+  await table.settle('no more Bloodied');
+
+  // ---- Papers
+  await papersInPrivate(dm, hidden);
+  await table.settle('private papers');
+  const picture = await dm.uploadHandout(new Uint8Array(hidden.pictures.letter), `${word} letter`);
+  await dm.must({ name: 'handout.show', handoutId: picture });
+  await table.settle('a picture is up');
+  const { handout } = table.view();
+  assert.equal(handout?.kind, 'picture');
+  await table.send({ name: 'table.status', status: { ...SCREEN, handout: { id: handout?.id ?? '', state: 'shown' } } });
+  await papersInPrivate(dm, hidden);
+  if (isBusy) await dm.must({ name: 'handout.edit', handoutId: picture, text: `${word} old letter`, body: null, base: null });
+  await hiddenTurns(dm, hidden);
+  await table.settle('private papers behind it');
+  await dm.must({ name: 'handout.turn', handoutId: picture, turn: 90 });
+  await table.settle('it is turned');
+  const text = await dm.must({ name: 'handout.text', text: `${word} poem`, body: 'Roses are red' });
+  await dm.must({ name: 'handout.show', handoutId: text });
+  await table.settle('a text is up');
+  await dm.must(isBusy ? { name: 'handout.delete', handoutId: text } : { name: 'handout.hide', handoutId: text });
+  await table.settle('nothing is up');
+}
+
 async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => void): Promise<Table> {
   const root = await tempDir(t);
   const { webDir } = await fakePages(root);
@@ -342,6 +628,15 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
     atEnd(t, () => phone.close());
   }
 
+  // In the light on the map at the table, but no table is there to see it. So nobody knows this player,
+  // who stays in the busy campaign.
+  {
+    const mapId = dm.view().tableView.mapId;
+    await dm.must({ name: 'map.open', mapId });
+    const tokenId = await dm.addToken({ text: word, at: { col: 3, row: 3 } });
+    await dm.must(hidden.busy ? { name: 'token.takeOff', mapId, tokenId } : { name: 'token.delete', tokenId });
+  }
+
   // ---- What both campaigns have
   const cave = await dm.upload(new Uint8Array(hidden.pictures.cave), `${word} cave`);
   await dm.must({ name: 'map.grid', mapId: cave, grid: CAVE, drawLines: true });
@@ -355,6 +650,7 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   const road = await dm.upload(new Uint8Array(hidden.pictures.road), `${word} road`);
   await dm.must({ name: 'map.grid', mapId: road, grid: ROAD, drawLines: false });
   await dm.must({ name: 'map.open', mapId: cave });
+  if (hidden.busy) await dm.must({ name: 'token.place', mapId: cave, near: { col: 16, row: 1 } });
 
   const table = await openTable(app.port, 'projector');
   await table.send({ name: 'sound.status', status: { ready: true, hasRoom: true, items: [], video: null } });
@@ -450,6 +746,8 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await table.settle('locked');
   await dm.must({ name: 'table.lock', locked: false });
 
+  await fightSteps(table, dm, hidden, road, app.port);
+
   // ---- Table fit
   await dm.must({ name: 'fit.open' });
   await dm.must({ name: 'fit.size', widthIn: 44, heightIn: 24 });
@@ -457,6 +755,10 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   setTime(NOW + 60_000);
   await inPrivate(dm, hidden, 5);
   await soundInPrivate(url, dm, hidden, 4);
+  await hiddenTurns(dm, hidden);
+  await papersInPrivate(dm, hidden);
+  await advance(dm, 'Mira');
+  await hiddenTurns(dm, hidden);
   await table.send({ name: 'fit.nudge', corner: 1, dx: -3, dy: 4 });
   await dm.areas('hide', [9, 6, 2, 4]);
   await table.settle('a hide during fit');
@@ -474,6 +776,10 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
     setTime(NOW + 66_000 + second * 1000);
     await table.send({ name: 'test.sample', sample: { second, frames: 60, videoStalls: 0, soundOk: true } });
     if (second === 1) await inPrivate(dm, hidden, 7);
+    if (second === 2) {
+      await advance(dm, 'Tom');
+      await hiddenTurns(dm, hidden);
+    }
   }
   await dm.areas('hide', [1, 1, 2, 2]);
   await table.settle('a hide during the load test');
@@ -488,6 +794,12 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await table.settle('a large picture');
   await dm.areas('hide', [3, 1, 4, 3]);
   await table.settle('a part of it hidden');
+  await advance(dm, 'Mira');
+  await hiddenTurns(dm, hidden);
+  await table.settle('a turn on another map');
+  await dm.must({ name: 'fight.end', fightId: dm.view().fight?.id ?? '' });
+  await table.settle('the end of the fight');
+  assert.equal(table.view().turn, null);
 
   // ---- Addresses: dead, never known, and the DM's
   const [dead = ''] = table.deadTiles;
@@ -496,7 +808,10 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   const { maps } = dm.view();
   const { sounds } = await (await fetch(`${url}/api/sounds`, { headers: { cookie: dm.cookie } })).json();
   const soundIds: string[] = sounds.map((x: { id: string }) => x.id);
+  const handoutIds = (await dm.handouts()).map((h) => h.id);
   const paths = [
+    ...[...table.handouts, ...handoutIds, ...dm.view().open.tokens.map((x) => x.id), 'A'.repeat(22)].map((id) => `/handout/${id}`),
+    '/handout/', '/handout/x', '/api/handouts', ...maps.map((m) => `/api/notes/map/${m.id}`), `/api/notes/token/${dm.tokenId('Tom')}`,
     ...soundIds.flatMap((id) => [`/sound/${id}`, `/api/sounds/${id}/file`]), `/sound/${'A'.repeat(22)}`, '/sound/', '/api/sounds',
     ...table.deadTiles.map((id) => `/tiles/${id}`),
     ...maps.flatMap((m) => [m.pictureUrl, m.thumbUrl, m.pictureUrl.replace('picture.jpg', 'original')]),
@@ -513,7 +828,8 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   // Ids that the DM page got: of tokens, maps, pictures, grids and changes. None is the table's business.
   const known = new Set(JSON.stringify(dm.messages).match(/(?<=["/])[A-Za-z0-9_-]{22}(?=["/])/g));
   assert.ok(known.size > 20);
-  for (const id of soundIds) known.add(id);
+  for (const id of [...soundIds, ...handoutIds]) known.add(id);
+  for (const id of table.handouts) known.delete(id);
   for (const id of table.playIds) known.delete(id);
   const received = table.raw.join('\n');
   for (const id of known) assert.ok(!received.includes(id), `the private id ${id} reached the table`);
@@ -551,6 +867,10 @@ test('a table client receives the same bytes whatever is hidden, in play, fit an
   assert.ok(count('GET /tiles/') >= 30, `${count('GET /tiles/')} tiles`);
   assert.equal(count('GET /sound/'), 2, 'the sounds that played at the table');
   assert.ok(count('step it moved') === 1 && a.record.some((entry) => entry.includes(SHOWN_VIDEO)), 'the video at the table');
+  assert.equal(count('GET /handout/'), 1, 'the picture that was up');
+  for (const part of ['"turn":{"name":"Kira"}', '"turn":{"tokenId"', '"turn":null', '"bloodied":true', 'Roses are red']) {
+    assert.ok(a.record.some((entry) => entry.includes(part)), part);
+  }
   for (const mode of ['"kind":"play"', '"kind":"fit"', '"kind":"test"']) assert.ok(a.record.some((entry) => entry.includes(mode)), mode);
 
   assert.equal(firstDifference(a.record, b.record), '');
@@ -560,6 +880,55 @@ test('a table client receives the same bytes whatever is hidden, in play, fit an
       for (const word of ['Zyxomma', 'Quagswag', PRIVATE_VIDEO, 'lair', 'Sample map', 'Ruined']) {
         assert.ok(!text.toLowerCase().includes(word.toLowerCase()), `${word} in ${text.slice(0, 200)}`);
       }
+    }
+  }
+});
+
+test('after a restart during a hidden turn a table sees what it saw before', async (t) => {
+  const root = await tempDir(t);
+  const { webDir } = await fakePages(root);
+  async function start(): Promise<{ dm: DmClient; table: Client; close(): Promise<void> }> {
+    const app = await createApp({
+      port: 0, host: '127.0.0.1', joinCode: CODE, dataDir: join(root, 'data'), webDir, log: () => undefined, checkVideo: async () => 'ok',
+    });
+    atEnd(t, () => app.close());
+    const dm = await joinAsClient(`http://127.0.0.1:${app.port}`, CODE);
+    const table = new Client(app.port, 'table');
+    await table.ready();
+    return { dm, table, close: () => app.close() };
+  }
+  /** Without what a restart makes anew: ids, addresses and `rev`. The mark is put on its token instead. */
+  function look({ table: { tokens, turn, map, rev, ...rest } }: Client): object {
+    const marked = turn && 'tokenId' in turn ? turn.tokenId : null;
+    return {
+      ...rest, words: turn && 'name' in turn ? turn : null, revealed: map.revealed,
+      tokens: tokens.map(({ id, ...token }) => ({ ...token, marked: id === marked })).sort((x, y) => x.col - y.col),
+    };
+  }
+
+  let { dm, table, close } = await start();
+  const kira = await dm.addToken({ text: 'Kira', at: { col: 2, row: 2 } });
+  const rat = await dm.addToken({ text: 'rat', kind: 'monster', at: { col: 5, row: 2 } });
+  const spy = await dm.addToken({ text: 'spy', kind: 'monster', at: { col: 8, row: 2 }, shown: false });
+  await dm.must({
+    name: 'fight.make', mapId: dm.view().open.id, lines: [{ text: 'lair', score: 7 }],
+    groups: [fighter(rat, 9), fighter(kira, 5), fighter(spy, 3)],
+  });
+  await dm.must({ name: 'fight.start', fightId: dm.view().fight?.id ?? '' });
+  await dm.nextTurn(); // the lair
+  for (const sign of ['"marked":true', '"words":{"name":"Kira"}']) {
+    await table.send({ name: 'table.status', status: SCREEN }); // everything before it has arrived
+    const before = look(table);
+    assert.ok(JSON.stringify(before).includes(sign), sign);
+    const { fight } = dm.view();
+    await close();
+    ({ dm, table, close } = await start());
+    assert.deepEqual(dm.view().fight, fight);
+    assert.deepEqual(look(table), before);
+    if (sign === '"marked":true') {
+      await dm.areas('hide', [0, 0, 4, 4]);
+      await dm.nextTurn(); // Kira, in the dark
+      await dm.nextTurn(); // the spy
     }
   }
 });

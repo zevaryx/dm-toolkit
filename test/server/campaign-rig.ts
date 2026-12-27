@@ -49,6 +49,8 @@ export function box(grid: Grid, from: Square, to: Square): string {
 export interface CampaignRig {
   session: Session; setup: Setup; db: Db; images: FakeImages; dataDir: string; lines: string[];
   heard: Urgency[]; lost: Error[];
+  /** What the dice show, one after the other. Then 10. */
+  dice: number[];
   /** What the check of a YouTube link says. */
   video: { verdict: VideoCheck | Promise<VideoCheck> };
   dm(cmd: Command): Promise<Result>; dm2(cmd: Command): Promise<Result>;
@@ -57,7 +59,7 @@ export interface CampaignRig {
   mapId(): string; gridId(): string;
   areas(action: 'reveal' | 'hide', from: Square, to: Square): Promise<Result>;
   /** Adds a token and returns it. */
-  add(o?: { kind?: 'player' | 'monster'; name?: string; label?: string; size?: TokenSize; near?: Square }): Promise<DmToken>;
+  add(o?: { kind?: 'player' | 'monster'; name?: string; label?: string; size?: TokenSize; near?: Square; hp?: number }): Promise<DmToken>;
   token(id: string): DmToken;
   /** Runs `work` and expects that the table hears nothing. */
   quiet(work: () => Promise<unknown>): Promise<void>;
@@ -91,7 +93,9 @@ export async function campaignRig(t: TestContext, dir?: string): Promise<Campaig
   const soundFiles = createSoundFiles(dataDir, join(dataDir, '..', 'assets'));
   await soundFiles.look();
   const video: CampaignRig['video'] = { verdict: 'ok' };
+  const dice: number[] = [];
   const session = createSession({
+    roll: () => dice.shift() ?? 10,
     db, images, setup, soundFiles, checkVideo: async () => video.verdict, now: () => Math.round(performance.now()), tiles: createTiles(images), joinCode: '918273',
     tableUrl: () => 'http://192.168.1.20:3000/table',
     starterFile: (id) => `${id}.png`, log: (line) => lines.push(line),
@@ -106,7 +110,7 @@ export async function campaignRig(t: TestContext, dir?: string): Promise<Campaig
     db.close();
   });
   const r: CampaignRig = {
-    session, setup, db, images, dataDir, lines, heard, lost, video,
+    session, setup, db, images, dataDir, lines, heard, lost, video, dice,
     dm: (cmd) => session.handle(DM, cmd),
     dm2: (cmd) => session.handle(DM2, cmd),
     table: (cmd) => session.handle(TABLE, cmd),
@@ -131,7 +135,7 @@ export async function campaignRig(t: TestContext, dir?: string): Promise<Campaig
       const id = await ok(r.dm({
         name: 'token.add', mapId: r.mapId(), kind: o.kind ?? 'player', art: 'goblin',
         text: o.name ?? 'Kira', label: o.label ?? '', size: o.size ?? 'medium', count: 1,
-        near: o.near ?? { col: 5, row: 5 }, hp: null,
+        near: o.near ?? { col: 5, row: 5 }, hp: o.hp ?? null,
       }));
       return r.token(id);
     },

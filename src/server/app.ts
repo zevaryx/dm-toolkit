@@ -13,9 +13,11 @@ import { openDb } from './db.ts';
 import type { Db } from './db.ts';
 import { createHttp, SERVER_TIMEOUTS, staticFile } from './http.ts';
 import type { StaticFile } from './http.ts';
+import { createHandoutRoutes } from './handouts-http.ts';
 import { createImages } from './images.ts';
 import type { Images } from './images.ts';
 import { createConnectionLimit, lanAddresses } from './network.ts';
+import { createNoteRoutes } from './notes-http.ts';
 import { createPictureRoutes, loadArt } from './pictures-http.ts';
 import { createPlayerHttp } from './player-http.ts';
 import { createSession } from './session.ts';
@@ -236,6 +238,12 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
     uploads, files: soundFiles, sounds: session.sounds, addSound: session.addSound, log: o.log,
   });
 
+  const noteRoutes = createNoteRoutes({ note: session.note, saveNote: session.saveNote });
+  const handoutRoutes = createHandoutRoutes({
+    images, uploads, handouts: session.handouts, addHandout: session.addHandout,
+    canAddHandout: session.canAddHandout, handoutPicture: session.handoutPicture,
+  });
+
   const connections = createConnectionLimit(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
 
   function createServers(): Server[] {
@@ -253,7 +261,7 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   const playerServers = createServers();
   const sockets = createSockets({ session, auth, build, tlsOn: o.tls !== undefined, log: o.log });
   const http = createHttp({
-    files, auth, routes: [pictures, soundRoutes], log: o.log,
+    files, auth, routes: [pictures, soundRoutes, noteRoutes, handoutRoutes], log: o.log,
     saveDevices: () => store.saveDevices(() => auth.toFile()),
     closeDevice: sockets.closeDevice,
     tlsPort: () => tlsPort,

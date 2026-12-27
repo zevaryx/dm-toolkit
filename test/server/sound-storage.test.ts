@@ -1,13 +1,13 @@
 /** The library in the database, and its files, through updates, backups and restores. */
 import assert from 'node:assert/strict';
-import { cp, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { openDb, restoreOffline, SaveFailed } from '../../src/server/db.ts';
 import type { Db } from '../../src/server/db.ts';
-import { migrate, MIGRATIONS, versionOf } from '../../src/server/schema.ts';
+import { MIGRATIONS, versionOf } from '../../src/server/schema.ts';
 import { createSoundFiles } from '../../src/server/sound-files.ts';
 import type { SoundFiles } from '../../src/server/sound-files.ts';
 import { SoundRefused } from '../../src/server/sound-format.ts';
@@ -16,6 +16,7 @@ import type { SoundSource } from '../../src/server/sound-library.ts';
 import { STARTER_SOUNDS } from '../../src/server/starter-sounds.ts';
 import { campaignRig, firstCampaign, ok } from './campaign-rig.ts';
 import { join6, openDm, startApp, tempDir } from './helpers.ts';
+import { makeOlder } from './old-campaign.ts';
 import { filesIn } from './pictures-helpers.ts';
 import { MARKER, realSound, wav } from './sound-samples.ts';
 
@@ -35,25 +36,8 @@ async function folder(t: TestContext): Promise<string> {
 test('a version 1 campaign is backed up, updated and gets the starter sounds once', async (t) => {
   const root = await tempDir(t);
   const dataDir = join(root, 'data');
-  const { db: old } = await openDb({ dataDir, log: () => undefined, migrations: MIGRATIONS.slice(0, 1) });
-  const whole = join(root, 'whole');
-  const current = await firstCampaign(whole, { col: 1, row: 1 });
-  // The same rows, in a database of version 1.
-  for (const table of ['campaign', 'map', 'token', 'placement']) {
-    const rows = current.sql.prepare(`SELECT * FROM ${table}`).all();
-    old.change((sql) => {
-      sql.exec('PRAGMA defer_foreign_keys = ON');
-      for (const row of rows) {
-        const columns = Object.keys(row);
-        sql.prepare(`INSERT INTO ${table} (${columns.join()}) VALUES (${columns.map(() => '?').join()})`).run(...Object.values(row));
-        if (table === 'campaign') sql.prepare('UPDATE campaign SET table_map_id = NULL').run();
-      }
-      if (table === 'map') sql.prepare('UPDATE campaign SET table_map_id = (SELECT id FROM map)').run();
-    });
-  }
-  current.close();
-  old.close();
-  await cp(join(whole, 'pictures'), join(dataDir, 'pictures'), { recursive: true });
+  (await firstCampaign(dataDir, { col: 1, row: 1 })).close();
+  await makeOlder(dataDir, 1);
 
   const app = await startApp(t, {}, root);
   assert.ok(app.lines.some((line) => /Backup made: .*before-update\.db/.test(line)), app.lines.join('\n'));
@@ -75,15 +59,11 @@ test('a version 1 campaign is backed up, updated and gets the starter sounds onc
   assert.deepEqual(names(db.sql), [...STARTER_SOUNDS.map((s) => s.name), 'Mine'], 'a restore of version 1 keeps them all');
 });
 
-/** Takes a library back to version 2, as the app before that change left it, with one video more. */
-function makeVersion2(dataDir: string): void {
+/** Takes a library back to version 2, with one video more. */
+async function makeVersion2(dataDir: string): Promise<void> {
+  await makeOlder(dataDir, 2);
   const old = new DatabaseSync(join(dataDir, 'campaign.db'));
-  old.exec(`CREATE TABLE copy AS SELECT * FROM sound; DROP TABLE sound; PRAGMA user_version = 1`);
-  old.exec('DROP TABLE sound_settings');
-  migrate(old, MIGRATIONS.slice(0, 2));
-  old.exec(`INSERT INTO sound SELECT id, created_at, name, kind, tags, source, ref, format, duration_ms, volume, loop, quick FROM copy;
-    DROP TABLE copy;
-    INSERT INTO sound (id, created_at, name, kind, source, ref) VALUES ('vvvvvvvvvvvvvvvvvvvvvv', 'z', 'Clip', 'music', 'youtube', 'M7lc1UVf-VE')`);
+  old.exec("INSERT INTO sound (id, created_at, name, kind, source, ref) VALUES ('vvvvvvvvvvvvvvvvvvvvvv', 'z', 'Clip', 'music', 'youtube', 'M7lc1UVf-VE')");
   old.close();
 }
 
@@ -92,10 +72,10 @@ test('a library of version 2 is updated: its videos play on the laptop, and also
   const now = await firstCampaign(dataDir);
   addTo(now, 'Song');
   now.close();
-  makeVersion2(dataDir);
+  await makeVersion2(dataDir);
 
   const { db } = await openDb({ dataDir, log: () => undefined });
-  assert.equal(versionOf(db.sql), 3);
+  assert.equal(versionOf(db.sql), MIGRATIONS.length);
   const clip = (): unknown => readSounds(db.sql).find((s) => s.name === 'Clip')?.source;
   assert.deepEqual(clip(), { kind: 'youtube', videoId: 'M7lc1UVf-VE', onTable: false });
   db.change((sql) => setOnTable(sql, 'v'.repeat(22), true));
@@ -108,7 +88,7 @@ test('a library of version 2 is updated: its videos play on the laptop, and also
   await restoreOffline(dataDir, id);
   const saved = await firstCampaign(dataDir);
   t.after(() => saved.close());
-  assert.deepEqual([names(saved.sql), versionOf(saved.sql)], [['Song', 'Clip'], 3]);
+  assert.deepEqual([names(saved.sql), versionOf(saved.sql)], [['Song', 'Clip'], MIGRATIONS.length]);
   assert.deepEqual(readSounds(saved.sql)[1]?.source, { kind: 'youtube', videoId: 'M7lc1UVf-VE', onTable: false });
 });
 
@@ -119,7 +99,7 @@ test('a restore with the flag keeps a library of version 2 that the updated app 
   const { id } = await db.backup('made-by-you');
   addTo(db, 'New', 'n'.repeat(22));
   db.close();
-  makeVersion2(dataDir);
+  await makeVersion2(dataDir);
   await restoreOffline(dataDir, id);
   const after = await firstCampaign(dataDir);
   t.after(() => after.close());

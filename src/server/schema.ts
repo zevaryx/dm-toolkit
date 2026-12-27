@@ -65,7 +65,49 @@ function version3(sql: DatabaseSync): void {
     CHECK (on_table = 0 OR (on_table = 1 AND source = 'youtube'))`);
 }
 
-export const MIGRATIONS: readonly Migration[] = [version1, version2, version3];
+/**
+ * The fight, hit points, notes and handouts. What a fight refers to does not cascade, so that code
+ * which deletes a token or map without ending its part in the fight fails.
+ */
+function version4(sql: DatabaseSync): void {
+  sql.exec(`
+ALTER TABLE campaign ADD COLUMN show_bloodied INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE token ADD COLUMN hp_max INTEGER CHECK (hp_max BETWEEN 1 AND 999);
+ALTER TABLE token ADD COLUMN hp_now INTEGER
+  CHECK ((hp_now IS NULL) = (hp_max IS NULL) AND hp_now BETWEEN 0 AND hp_max);
+ALTER TABLE token ADD COLUMN hp_temp INTEGER NOT NULL DEFAULT 0 CHECK (hp_temp BETWEEN 0 AND 999);
+ALTER TABLE token ADD COLUMN modifier INTEGER NOT NULL DEFAULT 0 CHECK (modifier BETWEEN -10 AND 20);
+ALTER TABLE token ADD COLUMN known INTEGER NOT NULL DEFAULT 0;   -- a player whom players could see under this name
+CREATE TABLE fight_entry (
+  id TEXT PRIMARY KEY, token_id TEXT UNIQUE REFERENCES token(id), name TEXT,
+  score INTEGER CHECK (score BETWEEN -20 AND 99),     -- null: no number yet
+  out INTEGER NOT NULL DEFAULT 0, place INTEGER NOT NULL UNIQUE,
+  CHECK ((token_id IS NULL) <> (name IS NULL))
+) STRICT;
+CREATE TABLE fight (
+  id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL UNIQUE REFERENCES campaign(id),
+  map_id TEXT NOT NULL REFERENCES map(id),
+  round INTEGER NOT NULL DEFAULT 0 CHECK (round >= 0),  -- 0: order made, not started
+  turn_id TEXT REFERENCES fight_entry(id),              -- null: not started, or everyone is out
+  shown_id TEXT REFERENCES fight_entry(id)              -- the last turn players could see
+) STRICT;
+CREATE TABLE note (
+  token_id TEXT UNIQUE REFERENCES token(id) ON DELETE CASCADE,
+  map_id TEXT UNIQUE REFERENCES map(id) ON DELETE CASCADE,
+  version TEXT NOT NULL, body TEXT NOT NULL,
+  CHECK ((token_id IS NULL) <> (map_id IS NULL))
+) STRICT;
+CREATE TABLE handout (
+  id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES campaign(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL, name TEXT NOT NULL, turn INTEGER NOT NULL DEFAULT 0 CHECK (turn IN (0,90,180,270)),
+  picture_id TEXT, width_px INTEGER, height_px INTEGER, version TEXT, body TEXT,
+  CHECK ((picture_id IS NULL) = (width_px IS NULL) AND (picture_id IS NULL) = (height_px IS NULL)),
+  CHECK ((picture_id IS NULL) <> (body IS NULL)), CHECK ((body IS NULL) = (version IS NULL))
+) STRICT;
+`);
+}
+
+export const MIGRATIONS: readonly Migration[] = [version1, version2, version3, version4];
 
 export function versionOf(sql: DatabaseSync): number {
   const value = sql.prepare('PRAGMA user_version').get()?.user_version;
@@ -96,6 +138,9 @@ function hasTable(sql: DatabaseSync, name: string): boolean {
 
 /** False for a database from before there were sounds. */
 export const hasSounds = (sql: DatabaseSync): boolean => hasTable(sql, 'sound');
+
+/** False for a database from before there were handouts. */
+export const hasHandouts = (sql: DatabaseSync): boolean => hasTable(sql, 'handout');
 
 /** False for a database that was never filled, such as after a crash during the first start. */
 export function hasCampaign(sql: DatabaseSync): boolean {

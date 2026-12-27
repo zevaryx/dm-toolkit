@@ -5,9 +5,11 @@ import { CONDITIONS, LIMITS, TOKEN_SIZES } from '../shared/protocol.ts';
 import type { Command, Condition, Grid, Square, TokenKind, TokenSize } from '../shared/protocol.ts';
 import { footprint, sizeInSquares } from '../shared/squares.ts';
 import { STARTER_TOKENS } from '../shared/starters.ts';
+import { changeFight } from './campaign-fight.ts';
 import { isRoomFor, knownMap, playOf, shiftOnto } from './campaign-maps.ts';
-import { newId, readCampaign, readPlayers, readToken, readTokens, Refused } from './campaign.ts';
+import { newId, readCampaign, readFight, readPlayers, readToken, readTokens, Refused } from './campaign.ts';
 import type { TokenRow } from './campaign.ts';
+import { removeToken } from './fight.ts';
 import { int, oneOf, text } from './rows.ts';
 
 type AddToken = Extract<Command, { name: 'token.add' }>;
@@ -69,25 +71,29 @@ export function addTokens(sql: DatabaseSync, cmd: AddToken): string[] {
 
   const campaignId = readCampaign(sql).id;
   const nextPlace = placesNear(grid, cmd.near, tokens);
-  const insert = sql.prepare(`INSERT INTO token (id, campaign_id, kind, name, label, art, size, shown)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insert = sql.prepare(`INSERT INTO token (id, campaign_id, kind, name, label, art, size, shown, hp_max, hp_now)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   return Array.from({ length: count }, (_, i) => {
     const number = count > 1 ? ` ${i + 1}` : '';
     const names = checkNames(kind, cmd.text.trim() + number,
       cmd.label.trim() === '' ? '' : cmd.label.trim() + number);
     const id = newId();
-    insert.run(id, campaignId, kind, names.name, names.label, art, size, Number(kind === 'player'));
+    insert.run(id, campaignId, kind, names.name, names.label, art, size, Number(kind === 'player'),
+      cmd.hp, cmd.hp);
     place(sql, id, mapId, nextPlace(size));
     return id;
   });
 }
 
-/** A larger size moves the token inwards at the edge of every map it stands on. */
+/**
+ * With a new name nobody at the table knows a player yet, unless they are in sight now.
+ * A larger size moves the token inwards at the edge of every map it stands on.
+ */
 export function editToken(sql: DatabaseSync, mapId: string, cmd: EditToken): void {
   const token = knownToken(sql, mapId, cmd.tokenId);
   const names = checkNames(token.kind, cmd.text, cmd.label);
-  sql.prepare('UPDATE token SET name = ?, label = ?, size = ? WHERE id = ?')
-    .run(names.name, names.label, cmd.size, token.id);
+  sql.prepare('UPDATE token SET name = ?, label = ?, size = ?, known = ? WHERE id = ?')
+    .run(names.name, names.label, cmd.size, Number(token.known && names.name === token.name), token.id);
   if (cmd.size === token.size) return;
   const move = sql.prepare('UPDATE placement SET col = ?, row = ? WHERE token_id = ? AND map_id = ?');
   for (const row of sql.prepare('SELECT * FROM placement WHERE token_id = ?').all(token.id)) {
@@ -135,5 +141,6 @@ export function takeOff(sql: DatabaseSync, mapId: string, tokenId: string): void
 
 export function deleteToken(sql: DatabaseSync, mapId: string, tokenId: string): void {
   knownToken(sql, mapId, tokenId);
+  if (readFight(sql)) changeFight(sql, (fight) => removeToken(fight, tokenId));
   sql.prepare('DELETE FROM token WHERE id = ?').run(tokenId);
 }

@@ -9,7 +9,7 @@ import { Refused } from './campaign.ts';
 import { answer, answerText, sendFile, splitUrl, staticFile } from './http.ts';
 import type { Routes, StaticFile } from './http.ts';
 import { HEAD_BYTES, ImageFailure, isPictureId, looksLikePicture } from './images.ts';
-import type { Images, PreparedPicture } from './images.ts';
+import type { Images, PictureUse, PreparedPicture } from './images.ts';
 import { callerOf } from './network.ts';
 import type { Tiles } from './tiles.ts';
 import { UploadRefused } from './upload-http.ts';
@@ -23,7 +23,7 @@ export interface PictureRoutesOptions {
   addMap(picture: PreparedPicture, name: string): { mapId: string };
   /** False at the map limit. Asked before an upload is read; addMap still decides. */
   canAddMap(): boolean;
-  /** True if a map in the live database uses this picture. Others are not served. */
+  /** True if a map or handout in the live database uses this picture. Others are not served. */
   isLivePicture(pictureId: string): boolean;
 }
 
@@ -57,6 +57,39 @@ function toRefusal(error: unknown): UploadRefused | null {
     case 'save-failed': return new UploadRefused(507, error.code);
     case 'cancelled': return null;
   }
+}
+
+/** A picture that becomes a map or a handout. The name is in the query. */
+export function pictureUpload(o: {
+  images: Images; use: PictureUse; nameLength: number;
+  /** False at the limit. Asked before an upload is read; `add` still decides. */
+  canAdd(): boolean;
+  /** Commits it and returns the answer. */
+  add(picture: PreparedPicture, name: string): object;
+}): UploadKind<string> {
+  return {
+    maxBytes: LIMITS.uploadBytes, headBytes: HEAD_BYTES, wrongType: 'not-a-picture',
+    isRightType: looksLikePicture, toRefusal,
+    check(query) {
+      const name = cleanName(query.get('name'), o.nameLength);
+      if (name === null) throw new UploadRefused(400, 'bad-name');
+      if (!o.canAdd()) throw new UploadRefused(409, 'limit');
+      return name;
+    },
+    async keep(path, name, signal, mayCommit) {
+      const picture = await o.images.prepare(path, signal, o.use);
+      try {
+        mayCommit();
+        return o.add(picture, name);
+      } catch (error) {
+        // After any other error, SaveFailed too, it may exist or come back. The sweep decides.
+        if (error instanceof Refused || error instanceof UploadRefused || signal.aborted) {
+          await o.images.remove(picture.pictureId).catch(() => undefined); // the refusal matters more
+        }
+        throw error;
+      }
+    },
+  };
 }
 
 /** Lets a few requests run at once, one client after the other. */
@@ -112,29 +145,10 @@ function createTurns(maxRunning: number, maxWaiting: number): {
 export function createPictureRoutes(o: PictureRoutesOptions): Routes {
   const turns = createTurns(MAX_TILE_REQUESTS, MAX_WAITING_PER_CLIENT);
 
-  const upload: UploadKind<string> = {
-    maxBytes: LIMITS.uploadBytes, headBytes: HEAD_BYTES, wrongType: 'not-a-picture',
-    isRightType: looksLikePicture, toRefusal,
-    check(query) {
-      const name = cleanName(query.get('name'), LIMITS.mapName);
-      if (name === null) throw new UploadRefused(400, 'bad-name');
-      if (!o.canAddMap()) throw new UploadRefused(409, 'limit');
-      return name;
-    },
-    async keep(path, name, signal, mayCommit) {
-      const picture = await o.images.prepare(path, signal);
-      try {
-        mayCommit();
-        return { mapId: o.addMap(picture, name).mapId };
-      } catch (error) {
-        // After any other error, SaveFailed too, the map may exist or come back. The sweep decides.
-        if (error instanceof Refused || error instanceof UploadRefused || signal.aborted) {
-          await o.images.remove(picture.pictureId).catch(() => undefined); // the refusal matters more
-        }
-        throw error;
-      }
-    },
-  };
+  const upload = pictureUpload({
+    images: o.images, use: 'map', nameLength: LIMITS.mapName, canAdd: o.canAddMap,
+    add: (picture, name) => ({ mapId: o.addMap(picture, name).mapId }),
+  });
 
   async function sendTile(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const client = callerOf(req.socket)?.address;

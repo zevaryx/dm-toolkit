@@ -9,12 +9,13 @@ import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readState } from '../../src/server/campaign.ts';
 import type { CampaignState } from '../../src/server/campaign.ts';
+import { readNote } from '../../src/server/campaign-notes.ts';
 import { openDb } from '../../src/server/db.ts';
 import { addSound, readSettings, readSounds, setGroupVolume } from '../../src/server/sound-library.ts';
 import type { Command, Result } from '../../src/shared/protocol.ts';
 import { decodeSet, encodeSet } from '../../src/shared/squares.ts';
 import { firstCampaign, SAMPLE_GRID } from './campaign-rig.ts';
-import { atEnd, Client, fakePages, join6, openDm, tempDir, until } from './helpers.ts';
+import { atEnd, Client, fakePages, join6, openDm, post, tempDir, until } from './helpers.ts';
 
 const CHILD = fileURLToPath(new URL('./crash-child.ts', import.meta.url));
 const ROUNDS = 20;
@@ -39,14 +40,17 @@ async function startApp(t: TestContext, root: string, ...more: string[]): Promis
   return { child, port: Number(String(line)) };
 }
 
-async function readBack(root: string): Promise<CampaignState> {
+interface Saved extends CampaignState { mapNote: string }
+
+async function readBack(root: string): Promise<Saved> {
   const { db, isNew } = await openDb({ dataDir: join(root, 'data'), log: () => undefined });
   assert.equal(isNew, false);
   try {
     const { campaign } = readState(db.sql, []);
     const mapIds = db.sql.prepare('SELECT id FROM map').all().map((row) => String(row.id));
     assert.ok(mapIds.includes(campaign.tableMapId));
-    return readState(db.sql, mapIds);
+    const mapNote = readNote(db.sql, { kind: 'map', id: campaign.tableMapId })?.text ?? '';
+    return { ...readState(db.sql, mapIds), mapNote };
   } finally {
     db.close();
   }
@@ -59,15 +63,20 @@ async function round(t: TestContext, seed: number): Promise<number> {
   const root = await tempDir(t);
   await fakePages(root);
   const { child, port } = await startApp(t, root);
-  const dm = await openDm(port, await join6(port));
+  const cookie = await join6(port);
+  const dm = await openDm(port, cookie);
   const mapId = dm.dm.open.id;
   const gridId = dm.dm.open.play?.gridId ?? '';
   const near = { col: 0, row: 0 };
   const add = await dm.send({
-    name: 'token.add', mapId, kind: 'player', art: 'fighter', text: 'Kira', label: '', size: 'medium', count: 1, near, hp: null,
+    name: 'token.add', mapId, kind: 'player', art: 'fighter', text: 'Kira', label: '', size: 'medium', count: 1, near, hp: 999,
   });
   assert.ok(add.ok && add.id);
   const kira = add.id;
+  const lines = [{ text: 'Lair', score: 5 }];
+  assert.ok((await dm.send({ name: 'fight.make', mapId, groups: [{ tokenIds: [kira], score: 9, modifier: null }], lines })).ok);
+  assert.ok((await dm.send({ name: 'fight.start', fightId: dm.dm.fight?.id ?? '' })).ok);
+  const turns = dm.dm.fight?.entries.map((e) => e.id) ?? [];
 
   const sent: Sent[] = [];
   const send = (cmd: Command, group = 0): void => {
@@ -75,6 +84,20 @@ async function round(t: TestContext, seed: number): Promise<number> {
     sent.push(entry);
     dm.send(cmd).then((result) => { entry.result = result; }, () => undefined);
   };
+  /** The newest note that was answered. They are saved one after the other, as the page does. */
+  let savedNote = 0;
+  async function writeNotes(): Promise<void> {
+    let base: string | null = null;
+    for (let n = 1; ; n += 1) {
+      const reply = await post(port, `/api/notes/map/${mapId}`, { text: `note ${n}`, base }, { cookie });
+      assert.equal(reply.status, 200);
+      base = JSON.parse(reply.body).version;
+      savedNote = n;
+    }
+  }
+  const notes = writeNotes().catch((error: unknown) => {
+    if (error instanceof assert.AssertionError) throw error; // anything else is the kill
+  });
   let running = true;
   const gone = once(child, 'exit').then(() => { running = false; });
   setTimeout(() => child.kill('SIGKILL'), 60 + ((seed * 47) % 250));
@@ -85,14 +108,17 @@ async function round(t: TestContext, seed: number): Promise<number> {
     const one = new Uint8Array(110);
     one[i >> 3] = 1 << (i & 7);
     send({ name: 'areas.set', gridId, action: 'hide', squares: encodeSet(one) });
+    send({ name: 'fight.next', seen: { round: 1 + (i >> 1), entryId: turns[i % 2] ?? '' } });
+    send({ name: 'hp.change', what: 'damage', amount: 1, targets: [{ id: kira, half: false }] });
     if (i % 5 === 0) {
       send({
         name: 'token.add', mapId, kind: 'monster', art: 'rat', text: `G${i}`, label: '', size: 'tiny', count: 5, near, hp: null,
       }, i);
     }
-    await new Promise((resolve) => setTimeout(resolve, 45)); // under the limit of messages a second
+    await new Promise((resolve) => setTimeout(resolve, 80)); // under the limit of messages a second
   }
   await gone;
+  await notes;
   dm.ws.terminate();
 
   const state = await readBack(root);
@@ -106,6 +132,18 @@ async function round(t: TestContext, seed: number): Promise<number> {
   let answeredMove = 0;
   let sentMove = 0;
   let lastHide = -1;
+  /** What was answered must be there, and one that was only sent may be. */
+  const checkCount = (name: Command['name'], count: number): void => {
+    const all = sent.filter((s) => s.cmd.name === name);
+    const answered = all.filter((s) => s.result?.ok).length;
+    assert.ok(count >= answered && count <= all.length, `${name}: ${answered} answered, ${all.length} sent, but ${count} saved`);
+  };
+  const { fight } = state;
+  assert.ok(fight);
+  checkCount('fight.next', (fight.round - 1) * 2 + turns.indexOf(fight.turnId ?? ''));
+  checkCount('hp.change', 999 - (token.hp?.now ?? 0));
+  const note = Number(state.mapNote.slice('note '.length));
+  assert.ok(note === savedNote || note === savedNote + 1, `note ${savedNote} was answered, but ${note} is saved`);
   for (const { result } of sent.filter((s) => s.cmd.name === 'token.move')) {
     sentMove += 1;
     if (result?.ok) answeredMove = sentMove;

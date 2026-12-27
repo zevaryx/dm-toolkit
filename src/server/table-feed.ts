@@ -1,7 +1,8 @@
 /** What the table was last told: tile addresses, public token ids, and whether anything changed. */
-import type { Fit, Measure, SoundOut, TableActivity, TableView } from '../shared/protocol.ts';
+import type { Fit, Measure, SoundOut, TableActivity, TableHandout, TableView } from '../shared/protocol.ts';
 import { emptySet } from '../shared/squares.ts';
-import { isVisible, newId } from './campaign.ts';
+import { tableTurn } from './campaign-fight.ts';
+import { isVisible, newId, tableMapOf } from './campaign.ts';
 import type { CampaignState, MapRow } from './campaign.ts';
 import type { ShownMap, Tiles } from './tiles.ts';
 import { silentOut, tableView } from './views.ts';
@@ -11,6 +12,8 @@ export interface TableInput {
   state: CampaignState; measure: Measure | null; fit: Fit | null; activity: TableActivity;
   /** The table that plays, and what it hears. */
   sounding: { clientId: string | null; out: SoundOut };
+  /** The one that is up, under its address. */
+  handout: TableHandout | null;
 }
 export interface TableFeed {
   /** Call after every change, before any view is sent. Old tile addresses are dead afterwards. */
@@ -24,12 +27,6 @@ export interface TableFeed {
   tokenIdOf(publicId: string): string | null;
   /** Makes the next update a map switch, even for the same map. */
   forget(): void;
-}
-
-export function tableMapOf(state: CampaignState): MapRow {
-  const map = state.maps.find((m) => m.id === state.campaign.tableMapId);
-  if (!map) throw new Error('The map at the table is missing.');
-  return map;
 }
 
 /** One hidden square. Showing it between two maps makes `tiles` drop everything it had. */
@@ -80,13 +77,22 @@ export function createTableFeed(tiles: Tiles): TableFeed {
     return named;
   }
 
+  /** With the public id. Call after nameTokens. */
+  function turnFor(state: CampaignState): TableParts['turn'] {
+    const turn = tableTurn(state);
+    if (!turn || 'name' in turn) return turn;
+    const publicId = publicIds.get(turn.tokenId);
+    return publicId === undefined ? null : { tokenId: publicId };
+  }
+
   return {
-    update({ state, measure, fit, activity, sounding }) {
+    update({ state, measure, fit, activity, sounding, handout }) {
       const map = tableMapOf(state);
       if (parts?.map !== map) showTiles(map); // the state is read again after each commit
       const base = {
         map, key: shown.key, tiles: shown.tiles, tokens: nameTokens(state, map), measure,
         playersMayMove: state.campaign.playersMayMove, fit, activity,
+        showBloodied: state.campaign.showBloodied, turn: turnFor(state), handout,
       };
       parts = base;
       const timeless = activity.kind === 'test' ? { ...activity, endsInMs: 0 } : activity;

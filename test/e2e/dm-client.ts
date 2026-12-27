@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import type {
-  Command, Condition, DmView, Result, ServerMessage, Square, TokenKind, TokenSize,
+  Command, Condition, DmView, FightEntry, HandoutInfo, NotePlace, Result, ServerMessage, Square, TokenKind, TokenSize,
 } from '../../src/shared/protocol.ts';
 import { emptySet, encodeSet, putSquare } from '../../src/shared/squares.ts';
 
@@ -21,6 +21,8 @@ export type Box = readonly [left: number, top: number, cols: number, rows: numbe
 export interface NewToken {
   text: string; at: Square; kind?: TokenKind; art?: string; label?: string; size?: TokenSize;
   conditions?: Condition[]; shown?: boolean; count?: number;
+  /** The maximum, for each of them. */
+  hp?: number;
 }
 
 export interface DmClient {
@@ -43,6 +45,15 @@ export interface DmClient {
   /** Adds tokens to the open map and shows them. Resolves to the first one's id. */
   addToken(token: NewToken): Promise<string>;
   tokenId(name: string): string;
+  /** The entry of the fight with this private name. */
+  entry(name: string): FightEntry;
+  /** Goes on from the turn that the view shows. */
+  nextTurn(back?: boolean): Promise<void>;
+  /** Saves over whatever is there. Resolves to the new version. */
+  saveNote(at: NotePlace, text: string): Promise<string | null>;
+  handouts(): Promise<HandoutInfo[]>;
+  /** Uploads a picture as a handout. Resolves to its id. */
+  uploadHandout(picture: Uint8Array<ArrayBuffer>, name: string): Promise<string>;
   moveToken(tokenId: string, to: Square): Promise<void>;
   /** Uploads a picture as a new map and opens it here. It has no grid yet. */
   upload(picture: Uint8Array<ArrayBuffer>, name: string): Promise<string>;
@@ -145,11 +156,11 @@ export async function joinAsClient(url: string, code: string): Promise<DmClient>
       }
       await client.must({ name: 'areas.set', gridId, action, squares: encodeSet(set) });
     },
-    async addToken({ text, at, kind = 'player', art = 'fighter', label = text, size = 'medium', conditions = [], shown = true, count = 1 }) {
+    async addToken({ text, at, kind = 'player', art = 'fighter', label = text, size = 'medium', conditions = [], shown = true, count = 1, hp }) {
       const mapId = client.view().open.id;
       const known = new Set(client.view().open.tokens.map((token) => token.id));
       const first = await client.must({
-        name: 'token.add', mapId, kind, art, text, label, size, count, near: at, hp: null,
+        name: 'token.add', mapId, kind, art, text, label, size, count, near: at, hp: hp ?? null,
       });
       const added = client.view().open.tokens.filter((token) => !known.has(token.id));
       assert.equal(added.length, count);
@@ -163,6 +174,37 @@ export async function joinAsClient(url: string, code: string): Promise<DmClient>
       const token = client.view().open.tokens.find((t) => t.name === name);
       assert.ok(token, `There is no token called ${name}`);
       return token.id;
+    },
+    entry(name) {
+      const entry = client.view().fight?.entries.find((e) => e.name === name);
+      assert.ok(entry, `${name} is not in the fight`);
+      return entry;
+    },
+    async nextTurn(back = false) {
+      const { fight } = client.view();
+      assert.ok(fight?.turnId, 'It is nobody\'s turn');
+      await client.must({ name: back ? 'fight.previous' : 'fight.next', seen: { round: fight.round, entryId: fight.turnId } });
+    },
+    async saveNote({ kind, id: placeId }, text) {
+      const path = `${origin}/api/notes/${kind}/${placeId}`;
+      const { version: base } = await (await fetch(path, { headers: { cookie } })).json() as { version: string | null };
+      const answer = await fetch(path, {
+        method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' }, body: JSON.stringify({ text, base }),
+      });
+      assert.ok(answer.ok, `The note was refused: ${answer.status}`);
+      return (await answer.json() as { version: string | null }).version;
+    },
+    async handouts() {
+      const answer = await fetch(`${origin}/api/handouts`, { headers: { cookie } });
+      assert.ok(answer.ok, `The handouts were refused: ${answer.status}`);
+      return (await answer.json() as { handouts: HandoutInfo[] }).handouts;
+    },
+    async uploadHandout(picture, name) {
+      const answer = await fetch(`${origin}/api/handouts?name=${encodeURIComponent(name)}`, {
+        method: 'POST', headers: { origin, cookie, 'content-type': 'application/octet-stream' }, body: picture,
+      });
+      assert.ok(answer.ok, `The upload was refused: ${answer.status}`);
+      return (await answer.json() as { handoutId: string }).handoutId;
     },
     async moveToken(tokenId, to) {
       await client.must({ name: 'token.move', mapId: client.view().open.id, tokenId, to, input: 'drag' });

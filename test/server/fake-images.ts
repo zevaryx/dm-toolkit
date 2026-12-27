@@ -1,6 +1,6 @@
 /** Stands in for the picture jobs: makes the right files at once, without looking at the picture. */
 import { randomBytes } from 'node:crypto';
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { ImageFailure } from '../../src/server/images.ts';
 import type { ImageError, Images } from '../../src/server/images.ts';
@@ -39,7 +39,11 @@ export function fakeImages(dataDir: string): FakeImages {
       await writeFile(join(home, pictureId, `${gridId}.tiles`), 'tiles');
       return { gridId, tilePx: 48 };
     },
-    read: () => Promise.resolve(null),
+    async read(pictureId, file) {
+      await images.hold;
+      return readFile(join(home, pictureId, file)).catch(() => null);
+    },
+    has: (pictureId) => stat(join(home, pictureId, 'picture.jpg')).then((info) => info.size > 0, () => false),
     cleanTile: () => Promise.reject(new Error('no tiles in this test')),
     async remove(pictureId, gridId) {
       await rm(join(home, pictureId, gridId === undefined ? '' : `${gridId}.tiles`), { recursive: true });
