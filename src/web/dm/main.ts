@@ -1,6 +1,7 @@
 /** DM page: sign-in, the connection, and what each part of the screen is told. */
 import type { DmView } from '../../shared/protocol.ts';
 import { connect } from '../common/connection.ts';
+import { createOutput } from '../common/output.ts';
 import type { ConnStatus, Connection } from '../common/connection.ts';
 import { createAreas } from './areas.ts';
 import { createCampaignPanel } from './campaign-panel.ts';
@@ -14,6 +15,7 @@ import { createMapsPanel } from './maps-panel.ts';
 import { createMeasure } from './measure.ts';
 import { STORAGE_FAILED } from './panel-ui.ts';
 import { createSetup } from './setup.ts';
+import { createSoundPanel } from './sound-panel.ts';
 import { createStage } from './stage.ts';
 import { createTableTool, showAtTable } from './table-tool.ts';
 import { createTokensPanel } from './tokens-panel.ts';
@@ -26,7 +28,7 @@ const QUIET_MS = 1000;
 const OFFLINE_MS = 5000;
 const SAVED_MS = 5000;
 const NOTICE_MS = 10_000;
-const TABS: readonly Tab[] = ['map', 'tokens', 'maps', 'setup'];
+const TABS: readonly Tab[] = ['map', 'tokens', 'sound', 'maps', 'setup'];
 
 type Link = 'live' | 'quiet' | 'reconnecting' | 'offline';
 
@@ -67,6 +69,7 @@ const ctx: DmContext = {
     wantedMap = mapId;
     if (view && view.open.id !== mapId) void openWanted(view);
   },
+  serverNow: () => connection?.serverNow() ?? Date.now(),
   middleSquare() {
     const { w, h } = stage.viewport();
     return stage.nearestSquare({ x: w / 2, y: h / 2 });
@@ -87,6 +90,13 @@ tools = createTools(parts, {
 });
 tools.render();
 const tokensPanel = createTokensPanel(el('tokens'), ctx);
+/** The page's one player. It stays outside the tabs, so that a video is never taken out of the page. */
+const output = createOutput({
+  videoHost: el('youtube'),
+  send: (status) => void connection?.request({ name: 'sound.status', status }),
+  onChange: () => render(),
+});
+const soundPanel = createSoundPanel(el('sound'), ctx, output);
 createMapsPanel(el('maps'), el('grid-steps'), ctx);
 createCampaignPanel(el('campaign'), el('backups'), ctx);
 const setup = createSetup(send, () => {
@@ -108,6 +118,7 @@ const isWide = window.matchMedia('(min-width: 900px)');
 let shownTab: Tab = 'map';
 let panelTab: Exclude<Tab, 'map'> = 'tokens';
 function showTab(tab: Tab): void {
+  const hadSound = !el('sound').hidden && el('app').dataset['tab'] !== 'map';
   shownTab = tab;
   if (tab !== 'map') panelTab = tab;
   el('app').dataset['tab'] = tab;
@@ -117,6 +128,9 @@ function showTab(tab: Tab): void {
     else b.removeAttribute('aria-current');
     if (name !== 'map') el(name).hidden = name !== panelTab;
   }
+  const hasSound = tab === 'sound';
+  if (hasSound && !hadSound) soundPanel.shown();
+  if (!hasSound && hadSound) soundPanel.left();
 }
 isWide.addEventListener('change', () => showTab(shownTab));
 
@@ -153,6 +167,23 @@ button('show-at-table').addEventListener('click', async () => {
   else button(`tab-${shownTab}`).focus();
 });
 
+/** The browser allows sound only after a tap, also after a reload of the device that plays it. */
+function renderSoundOff(now: DmView): void {
+  const { out, outputs } = now.sound;
+  const isOff = out !== null && !output.ready();
+  el('notice-sound').hidden = !isOff;
+  if (!isOff) return;
+  const what = outputs.sounds.where === 'here' ? 'Sound' : 'YouTube';
+  setText(el('sound-off-text'), `${what} is off on this device until you tap.`);
+}
+button('sound-on').addEventListener('click', async () => {
+  const allowed = await output.unlock();
+  if (view) renderSoundOff(view);
+  if (!allowed) return;
+  announce('Sound is on.');
+  button(`tab-${isWide.matches ? panelTab : shownTab}`).focus();
+});
+
 function render(): void {
   const live = link === 'live';
   const shown = link === 'reconnecting' || link === 'offline';
@@ -178,6 +209,7 @@ function render(): void {
   el('notice-storage').hidden = !view.storageFailed;
   setText(el('notice-storage'), view.storageFailed ? STORAGE_FAILED : '');
   renderOther(view);
+  renderSoundOff(view);
   setup.update(view, live || link === 'quiet');
   fit.update(view, live || link === 'quiet');
   if (wasFitting && !fitting) button('fit-open').focus();
@@ -192,6 +224,7 @@ function onStatus(status: ConnStatus): void {
   }
   // "connected" changes nothing yet: the picture is current only once a view arrives.
   if (status.state === 'connected') return;
+  if (status.state === 'lost') output.lost(Date.now() - status.since);
   measure.lost();
   if (link === 'live' || status.state === 'connecting') {
     link = 'quiet';
@@ -211,11 +244,15 @@ function onStatus(status: ConnStatus): void {
   if (status.state === 'replaced') {
     window.clearTimeout(linkTimer);
     link = 'offline';
+    // The same device is connected from another tab, which plays instead.
+    output.update(null, 0);
   }
   render();
 }
 
-function onView(next: DmView): void {
+function onView(next: DmView, lateMs = 0): void {
+  output.lost(null);
+  output.update(next.sound.out, lateMs);
   if (wantedMap !== null && next.open.id !== wantedMap) {
     if (opening) {
       latest = next;
@@ -275,6 +312,8 @@ function signedOut(state: 'none' | 'expired'): void {
   const old = connection;
   connection = null;
   old?.close();
+  output.update(null, 0);
+  soundPanel.left();
   view = null;
   wantedMap = null;
   wasFitting = false;
