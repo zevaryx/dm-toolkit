@@ -328,3 +328,32 @@
 @media (prefers-reduced-motion: reduce) {
   .pn-track::after { transition: none !important; }
 }
+
+/* Text of several lines */
+:is(#maps, .sheet) :is(.pn-field textarea, .nt-text) {
+  display: block; width: 100%; margin: 0; padding: 10px 12px; font: inherit; line-height: 1.45; color: inherit; resize: vertical;
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--r2);
+}
+:is(#maps, .sheet) .pn-field textarea[aria-invalid] { border: 2px solid var(--error); padding: 9px 11px; }
+:is(#maps, .sheet) :is(textarea:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(#maps, .sheet) textarea:read-only { color: var(--muted); }
+
+/* The small screen Note */
+.sheet .nt { display: flex; flex-direction: column; gap: 8px; min-height: 100%; }
+.sheet .nt > * { flex: none; }
+.sheet .nt > .nt-text { flex: 1 0 9rem; }
+.sheet .nt .pn-hint { margin: 0; }
+.sheet .nt .nt-state:empty { display: none; }
+.sheet .nt .nt-state[data-warn] { color: var(--warn); font-weight: 600; }
+:is(#maps, .sheet) .nt-clash { flex-direction: column; align-items: stretch; }
+@media (max-width: 899px) {
+  /* The sheet is as high as what is in it, so the box says how much room it takes. */
+  .sheet .nt > .nt-text { flex-basis: 40vh; }
+}
+
+#maps .pn-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+#maps .pn-noted { display: flex; flex: none; color: var(--muted); }
+#maps .pn-noted[hidden] { display: none; }
+#maps .pn-noted .pn-icon { width: 16px; height: 16px; }
+/* Four of them, two by two. */
+#maps .pn-map .pn-extra > .pn-actions { grid-template-columns: 1fr 1fr; }

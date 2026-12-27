@@ -1,6 +1,6 @@
 /** Sending a picture or a sound to the server. XMLHttpRequest, because fetch cannot report progress. */
 import { cleanName } from '../../shared/parse.ts';
-import { LIMITS, SOUND_LIMITS } from '../../shared/protocol.ts';
+import { INFO_LIMITS, LIMITS, SOUND_LIMITS } from '../../shared/protocol.ts';
 import type { SoundGroup } from '../../shared/protocol.ts';
 import { BUSY, errorText, STORAGE_FAILED, tidy } from './panel-ui.ts';
 
@@ -14,11 +14,14 @@ const DAMAGED_SOUND = 'This sound could not be opened. Try saving it again as MP
 const SIGNED_OUT = 'This device needs the code again.';
 export const TOO_MANY_SOUNDS = `There are ${SOUND_LIMITS.sounds} sounds. Delete some first.`;
 export const TOO_MANY_MAPS = `There are ${LIMITS.maps} maps. Delete one first.`;
+export const TOO_MANY_HANDOUTS = `There are ${INFO_LIMITS.handouts} handouts. Delete one first.`;
 export const NO_NAME = 'Enter a name.';
 
 type NotDone = { kind: 'cancelled' } | { kind: 'failed'; text: string };
 export type UploadEnd = { kind: 'done'; mapId: string } | NotDone;
 export interface Upload { end: Promise<UploadEnd>; cancel(): void }
+export type HandoutUploadEnd = { kind: 'done'; id: string } | NotDone;
+export interface HandoutUpload { end: Promise<HandoutUploadEnd>; cancel(): void }
 /** `lost`: the server gave no answer. `stopped`: it would refuse the next file too. */
 export type SoundUploadEnd = { kind: 'done' } | { kind: 'lost' } | { kind: 'stopped'; text: string } | NotDone;
 export interface SoundUpload { end: Promise<SoundUploadEnd>; cancel(): void }
@@ -88,7 +91,7 @@ function readBody(text: string): Record<string, unknown> {
   }
 }
 
-function refusal(body: Record<string, unknown>, file: File): string {
+function refusal(body: Record<string, unknown>, file: File, full: string): string {
   const { error, widthPx, heightPx } = body;
   switch (error) {
     case 'too-large': return tooLarge(file.size);
@@ -97,7 +100,7 @@ function refusal(body: Record<string, unknown>, file: File): string {
     case 'too-many-pixels':
       return typeof widthPx === 'number' && typeof heightPx === 'number'
         ? tooManyPixels(widthPx, heightPx) : DAMAGED;
-    case 'limit': return TOO_MANY_MAPS;
+    case 'limit': return full;
     case 'bad-name': return NO_NAME;
     case 'save-failed': return STORAGE_FAILED;
     case 'busy': return BUSY;
@@ -138,7 +141,21 @@ export function startUpload(
     if (reply === 'lost') return { kind: 'failed', text: STOPPED };
     const { mapId } = reply.body;
     return reply.status === 200 && typeof mapId === 'string'
-      ? { kind: 'done', mapId } : { kind: 'failed', text: refusal(reply.body, file) };
+      ? { kind: 'done', mapId } : { kind: 'failed', text: refusal(reply.body, file, TOO_MANY_MAPS) };
+  });
+  return { end, cancel: sending.cancel };
+}
+
+export function startHandoutUpload(
+  file: File, name: string, onProgress: (percent: number) => void, onSent: () => void,
+): HandoutUpload {
+  const sending = sendFile(`/api/handouts?name=${encodeURIComponent(name)}`, file, onProgress, onSent);
+  const end = sending.end.then((reply): HandoutUploadEnd => {
+    if (reply === 'cancelled') return { kind: 'cancelled' };
+    if (reply === 'lost') return { kind: 'failed', text: STOPPED };
+    const { handoutId } = reply.body;
+    return reply.status === 200 && typeof handoutId === 'string'
+      ? { kind: 'done', id: handoutId } : { kind: 'failed', text: refusal(reply.body, file, TOO_MANY_HANDOUTS) };
   });
   return { end, cancel: sending.cancel };
 }

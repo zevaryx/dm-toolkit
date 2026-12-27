@@ -42,8 +42,7 @@ export function createCampaignPanel(campaignHost: HTMLElement, backupsHost: HTML
     const result = await ctx.send({ name: 'campaign.bloodied', shown });
     if (!result.ok) setText(bloodiedError, errorText(result.error));
   });
-  const bloodiedBox = h('div', { class: 'pn-bloodied', hidden: true }, // until the server takes the command
-    bloodied.element,
+  const bloodiedBox = h('div', { class: 'pn-bloodied' }, bloodied.element,
     h('p', { class: 'pn-hint' }, 'Adds the word Bloodied to tokens at half their hit points or fewer.'), bloodiedError);
   campaignHost.append(h('h3', {}, 'Campaign'), edition.element,
     h('p', { class: 'pn-hint' }, 'Distances are the same in both.'), editionError, bloodiedBox);
@@ -72,8 +71,8 @@ export function createCampaignPanel(campaignHost: HTMLElement, backupsHost: HTML
     if (restoring !== null) return;
     note.clear();
     setText(problem, '');
-    const question = `Go back to ${backupTime(backup.madeAt)}? Maps, tokens and hidden areas return to that time, `
-      + 'and the table may show a different map. Sound stops. A backup of now is made first.';
+    const question = `Go back to ${backupTime(backup.madeAt)}? Maps, tokens, hit points, notes, the fight, handouts and hidden `
+      + 'areas return to that time, and the table may show a different map. Sound stops. A backup of now is made first.';
     if (!(await ask(question, 'Keep current', 'Restore'))) return;
     restoring = backup.id;
     update();

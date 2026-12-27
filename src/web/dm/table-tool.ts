@@ -31,7 +31,8 @@ export async function showAtTable(ctx: DmContext, mapId: string): Promise<{ ok: 
   if (!await ask(`Show "${next.name}" at the table instead of "${now.name}"?\n${revealed}`, 'Not yet', 'Show')) return null;
   const result = await ctx.send({ name: 'table.show', mapId });
   if (!result.ok) return { ok: false, text: errorText(result.error) };
-  return { ok: true, text: next.revealedCount === 0 ? EMPTY_AT_TABLE : `"${next.name}" is now at the table.` };
+  const text = next.revealedCount === 0 ? EMPTY_AT_TABLE : `"${next.name}" is now at the table.`;
+  return { ok: true, text: ctx.view()?.handouts.up ? `${text} The handout still covers it.` : text };
 }
 
 /** `notify` shows a message whichever tool is on. */
