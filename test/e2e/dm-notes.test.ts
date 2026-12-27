@@ -151,9 +151,7 @@ for (const closed of [false, true]) {
     await press(tokens, 'Add');
     await until(() => d.view().open.tokens.length === 1, 'the rat');
     await press(tokens, /^Rat/);
-    // The way in belongs to the Tokens tab, which may not show it yet.
-    await tokens.locator('.pn-info').evaluate((e) => e.removeAttribute('hidden'));
-    await press(tokens, 'Note');
+    await press(tokens, 'Note No note');
     const note = d.sheet.getByRole('textbox', { name: 'Note: Rat' });
     const rat = `token/${d.view().open.tokens[0]?.id}`;
     await note.fill('Bites');

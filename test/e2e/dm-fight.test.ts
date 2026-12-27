@@ -1,17 +1,12 @@
 /** The Initiative tab, the turn strip, Hit points and Several tokens in the real page, against dm-fight-fake.ts. */
 import assert from 'node:assert/strict';
-import { cp } from 'node:fs/promises';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
 import type { BrowserContextOptions, Locator, Page } from 'playwright';
-import { buildWeb } from '../../scripts/build.ts';
 import type { TokenKind, TokenSize } from '../../src/shared/protocol.ts';
 import { fakeFight } from './dm-fight-fake.ts';
 import type { FightFake } from './dm-fight-fake.ts';
-import { joinAsDm, openPage, sleep, startBrowser, startServer, tempDir, until } from './real-helpers.ts';
+import { joinAsDm, openPage, sleep, startBrowser, startServer, until } from './real-helpers.ts';
 
 const LAPTOP = { viewport: { width: 1440, height: 900 } };
 const PHONE = { viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true };
@@ -689,28 +684,13 @@ test('laptop: the strip is at the end of the tools row, or under it without room
 });
 
 test('the first lines of a note show for the current row only, and in the details', async (t) => {
-  // The page with texts of the test's own in the place of notes.ts.
-  const src = fileURLToPath(new URL('../../src', import.meta.url));
-  const root = await tempDir(t, 'notes');
-  await cp(src, join(root, 'src'), { recursive: true });
-  const buildId = await buildWeb(root); // the same as the server's, or the page would load itself again
-  const { outputFiles: [script] } = await build({
-    entryPoints: [join(src, 'web/dm/main.ts')], bundle: true, write: false, format: 'esm', target: 'es2022',
-    define: { __BUILD__: JSON.stringify(buildId) },
-    plugins: [{
-      name: 'notes',
-      setup: (b) => b.onLoad({ filter: /[\\/]dm[\\/]notes\.ts$/ }, () => ({
-        contents: `export const noteText = async (at, version) => (version === 'gone' ? null : 'Has the silver key.\\n\\nRuns at 3.\\nThird line ' + version);
-          export const saveNote = async () => ({ kind: 'failed' });`,
-      })),
-    }],
-  });
-  const d = await dm(t, LAPTOP, async (p) => {
-    await p.route('**/web/dm.js', (route) => route.fulfill({ contentType: 'text/javascript', body: script?.text ?? '' }));
-  });
+  const d = await dm(t);
   const { fake, fight, page, tokens } = d;
   await party(d);
-  for (const name of ['Kira', 'Tom']) Object.assign(fake.info.get(fake.id(name)) ?? {}, { note: `v ${name}` });
+  for (const name of ['Kira', 'Tom']) {
+    fake.notes.set(`v ${name}`, `Has the silver key.\n\nRuns at 3.\nThird line v ${name}`);
+    Object.assign(fake.info.get(fake.id(name)) ?? {}, { note: `v ${name}` });
+  }
   await start(d);
   await tab(page, 'Initiative');
   const lines = fight.locator('.fight-note:not(:empty)');
@@ -721,7 +701,9 @@ test('the first lines of a note show for the current row only, and in the detail
   await tab(page, 'Tokens');
   await button(tokens, /^Tom,/).click();
   await button(tokens, 'Note Has the silver key.').waitFor();
-  Object.assign(fake.info.get(fake.id('Tom')) ?? {}, { note: 'gone' });
+  // A newer note that does not load: the answer is not a note.
+  await page.route(`**/api/notes/token/${fake.id('Tom')}`, (route) => route.fulfill({ json: {} }));
+  Object.assign(fake.info.get(fake.id('Tom')) ?? {}, { note: 'v newer' });
   fake.push();
   await button(tokens, 'Note Has a note').waitFor();
   assert.deepEqual(d.problems, []);
