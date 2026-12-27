@@ -50,7 +50,7 @@ One column at every size, in this order. The first row stays in place while the 
 ### Stop all
 - One tap, no question, because it may be urgent. It fades out music, ambience, effects and YouTube.
 - An accident is easy to put right. The Playing area then says `All sound stopped.` with **Bring back**, which returns the music and ambience from about where they were. Effects do not come back.
-- **Bring back** stays until something else is played. It is never in the place of **Stop all**, so a double tap cannot undo the stop.
+- **Bring back** stays until other music or ambience is played. An effect does not remove it. It is never in the place of **Stop all**, so a double tap cannot undo the stop.
 
 ## Library
 - **Music / Ambience / Effects**, one control with three choices. Then **Tag** (a menu, `All tags` first), only if this group has tags. Then **Find by name or tag**, only if the group has more than 12 sounds.
