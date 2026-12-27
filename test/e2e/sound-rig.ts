@@ -235,7 +235,7 @@ interface FakePlayer {
 export async function playerFrame(page: Page): Promise<Frame> {
   let found: Frame | undefined;
   await until(async () => {
-    found = page.frames().find((f) => new URL(f.url()).pathname === '/player');
+    found = page.frames().find((f) => /^https?:\/\/[^/]+\/player$/.test(f.url()));
     return (await found?.evaluate(() => typeof (window as unknown as { fake?: FakePlayer }).fake?.event === 'function')
       .catch(() => false)) ?? false;
   }, 'the player');
