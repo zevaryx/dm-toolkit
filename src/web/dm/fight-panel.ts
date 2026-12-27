@@ -121,6 +121,11 @@ export function createFightPanel(host: HTMLElement, ctx: DmContext): void {
   // One button, so that it keeps the focus as the fight starts.
   const main = pressButton('Next turn', { look: 'primary' }, () => {
     if (screen === 'change') {
+      const bad = order.badNumber();
+      if (bad) {
+        bad.focus();
+        return;
+      }
       show('order');
       more.focus();
       return;

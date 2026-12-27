@@ -30,7 +30,7 @@ export function createNoteSheet() {
       onClose: () => (document.documentElement.dataset.closes = String(++closes)),
     });
   };
-  return { open: () => open('Note: Cave') };
+  return { open: () => open('Note: Cave'), connected() {}, signedOut() {}, forget() {}, unsaved: () => false };
 }`;
 
 /** The page with that content, opened by the map's note button, which is shown for it. */

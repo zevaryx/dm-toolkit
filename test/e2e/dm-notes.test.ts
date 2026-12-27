@@ -248,3 +248,21 @@ test('a map with a note says that it is deleted too, and that the fight on it en
   await d.dialog.getByText('Delete "Cave"? Its monsters and hidden areas are deleted too. The fight on it ends. '
     + 'Its note is deleted too. This cannot be undone.').waitFor();
 });
+
+test('a save that is answered while the page is hidden is followed at once by what was typed since', async (t) => {
+  const d = await openDmWithFake(t, PHONE);
+  await openMapNote(d);
+  d.fake.noteFault = 'hold';
+  await box(d).fill('one');
+  await until(() => d.fake.posts.length === 1, 'the first save');
+  await box(d).fill('one two');
+  await d.page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await until(() => d.fake.posts.length === 2, 'the copy of the one on its way');
+  d.fake.release();
+  // Well within the pause of 1 s after typing, which a killed page would not see the end of.
+  await until(() => d.fake.posts.some((p) => p.text === 'one two'), 'the newer text', 600);
+  await until(() => d.fake.notes.get(place(d))?.text === 'one two', 'the newer text to be kept');
+});

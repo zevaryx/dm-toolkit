@@ -213,6 +213,11 @@ test('the turn: arrowheads outside the token, and the words at both long edges',
   };
   assert.ok(await clear('Goblin 1'));
   assert.equal(await page.locator('.labels.marked').count(), 1);
+  // Its labels lie above those of its neighbours, and below every token.
+  const layers = (selector: string) => page.locator(selector).evaluateAll((all) => all.map((e) => Number(getComputedStyle(e).zIndex)));
+  const [marked] = await layers('.labels.marked');
+  assert.ok(marked !== undefined && (await layers('.labels:not(.marked)')).every((z) => z < marked));
+  assert.ok((await layers('#tokens .token')).every((z) => z > marked));
 
   // It goes with its token.
   await dm.moveToken(dm.tokenId('Goblin 1'), { col: 22, row: 9 });

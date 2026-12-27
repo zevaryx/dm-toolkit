@@ -32,6 +32,9 @@ export function createHpSheet(ctx: DmContext): {
   const about = h('p', { class: 'hp-about' });
   const hint = h('p', { class: 'hp-hint', id: uid() }, 'Type a number first.');
   const error = errorLine();
+  // The page's own live region is outside the dialog, and so not read while it is open.
+  const spoken = h('p', { class: 'sr', 'aria-live': 'polite' });
+  const say = (text: string): void => setText(spoken, spoken.textContent === text ? `${text}\u00a0` : text);
   // No keyboard of the phone's own: the pad is right below. Real keys still work.
   const number = h('input', {
     type: 'text', inputmode: 'none', autocomplete: 'off', class: 'hp-number', 'aria-label': 'Number',
@@ -68,7 +71,8 @@ export function createHpSheet(ctx: DmContext): {
     setText(error, '');
     const { kind, text } = await undoHitPoints(ctx, id, [one.id]);
     if (kind === 'dead') dead = id;
-    if (kind === 'done') announce(text);
+    if (kind === 'done' && current === mine) say(text);
+    else if (kind === 'done') announce(text);
     else if (current !== mine) ctx.message(text);
     if (current !== mine) return;
     if (kind === 'done') undone = text;
@@ -81,17 +85,18 @@ export function createHpSheet(ctx: DmContext): {
     const [id] = current?.ids ?? [];
     if (id !== undefined) ctx.editToken(id);
   });
-  const out = pressButton('Take out of the fight', { icon: 'leave' }, oneAtATime(async () => {
+  const out = pressButton('Take out', { icon: 'leave' }, oneAtATime(async () => {
     const mine = current;
     const entry = mine && entryOf(ctx.view(), mine.ids[0] ?? '');
     if (entry) await takeOut(ctx, entry, () => mine.sheet.close());
   }));
   out.addEventListener('click', ignoreSecondPress);
+  out.setAttribute('aria-label', 'Take out of the fight');
   const more = h('div', { class: 'hp-more' }, edit, out);
   const content = h('div', { class: 'hp' },
     h('div', { class: 'hp-head' }, now, temporary, state, about),
     h('div', { class: 'hp-entry' }, h('div', { class: 'hp-box' }, number, hint), clear),
-    error, pad, main, h('div', { class: 'hp-other' }, temp, max), lastRow, more);
+    error, pad, main, h('div', { class: 'hp-other' }, temp, max), lastRow, more, spoken);
   stopOffPresses(content);
 
   const found = (): Creature[] =>
@@ -116,7 +121,7 @@ export function createHpSheet(ctx: DmContext): {
     heldEnter = true;
     const b = max.classList.contains('pn-primary') ? max : damage;
     if (!isOff(b)) void change(b === max ? 'max' : 'damage');
-    else if (number.value === '') announce(hint.textContent ?? '');
+    else if (number.value === '') say(hint.textContent ?? '');
   });
   document.addEventListener('keydown', (e) => {
     if (e.repeat && e.key === 'Enter' && heldEnter) {
@@ -207,6 +212,7 @@ export function createHpSheet(ctx: DmContext): {
       });
       current = mine = { ids: [...tokenIds], half: new Set(halfIds), sheet, mapId: view.open.id };
       undone = '';
+      setText(spoken, '');
       number.value = '';
       setText(error, '');
       render();

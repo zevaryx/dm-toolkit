@@ -439,8 +439,16 @@ button.token:hover:enabled { background: none; }
   #fit { width: min(760px, 100%); padding: var(--s2) var(--s4); }
   .adjust { flex-direction: row; align-items: center; justify-content: space-between; }
 }
-/* On a short map the zoom buttons take all of its right side. */
+/* On a short map the zoom buttons take all of its right side, until they are a row (below). */
 @media (max-width: 899px) and (max-height: 620px) { #map-note { right: 68px; } }
+/* Lower still, a column does not fit beside a notice and the turn strip: one row instead. */
+@media (max-height: 599px) {
+  #map-note { right: var(--s3); }
+  #zoom { flex-direction: row; }
+  #zoom button { margin: 0 0 0 -1px; }
+  #zoom button:first-child { border-radius: var(--r2) 0 0 var(--r2); }
+  #zoom button:last-child { border-radius: 0 var(--r2) var(--r2) 0; }
+}
 @media (max-width: 359px) { #move-buttons button { padding-inline: 2px; font-size: .75rem; } }
 /* ---- Laptop */
 @media (min-width: 900px) {

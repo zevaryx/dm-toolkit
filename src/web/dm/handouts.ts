@@ -76,6 +76,7 @@ export function createHandouts(
   element: HTMLElement; shown(): void;
   /** The DM has signed out: nothing that was typed stays here. */
   forget(): void;
+  unsaved(): boolean;
 } {
   const element = h('div', { class: 'ho' });
   const store = createStore(ctx, () => update());
@@ -187,7 +188,7 @@ export function createHandouts(
         if (reason) toggle.setAttribute('aria-describedby', reason.id);
         else toggle.removeAttribute('aria-describedby');
         openButton.setAttribute('aria-label', `Open ${handout.name}`);
-        toggle.setAttribute('aria-label', up ? `Take ${handout.name} down` : `Show ${handout.name} at the table`);
+        toggle.setAttribute('aria-label', `${up ? 'Take down' : 'Show at table'}: ${handout.name}`);
       },
     };
   }
@@ -228,5 +229,5 @@ export function createHandouts(
     if (entries.some((e) => e.isIntersecting)) update();
   }).observe(element);
   ctx.onChange(update);
-  return { element, shown: update, forget: page.forget };
+  return { element, shown: update, forget: page.forget, unsaved: () => add.unsaved() || page.unsaved() };
 }

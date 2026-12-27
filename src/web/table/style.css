@@ -18,7 +18,7 @@ p { margin: 0; }
 #turn-mark { position: absolute; left: 0; top: 0; overflow: visible; z-index: 10; }
 #measure { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; z-index: 11; font-weight: 700; }
 
-/* From the bottom up: picture, labels (1), tokens (2 to 9), held token (10), measurement (11), and
+/* From the bottom up: picture, labels (0, and 1 for the turn), tokens (2 to 9), held token (10), measurement (11), and
    the label of a token that was just pressed (12). */
 .token, .labels { position: absolute; left: 0; top: 0; transition: transform .08s linear; }
 .token { overflow: visible; font-weight: 700; }
@@ -26,7 +26,9 @@ p { margin: 0; }
 .still > #tokens * { transition: none; }
 @media (prefers-reduced-motion: reduce) { .token, .labels { transition: none; } }
 
-.labels { z-index: 1; line-height: 1.12; }
+.labels { z-index: 0; line-height: 1.12; }
+/* Where labels overlap, the one whose turn it is stays readable. */
+.labels.marked { z-index: 1; }
 .labels.front { z-index: 12; }
 /* The thin edge keeps the names apart where labels overlap. */
 .label { position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%); display: grid; justify-items: center; background: #000; color: #fff; outline: 1px solid #9a9a9a; border-radius: 4px; padding: 0 5px; white-space: nowrap; }

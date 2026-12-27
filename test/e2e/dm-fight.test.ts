@@ -77,6 +77,8 @@ const seen = (inside: Locator, text: string): Promise<void> =>
   inside.getByText(text, { exact: true }).filter({ visible: true }).first().waitFor();
 const focused = (what: Locator): Promise<boolean> => what.evaluate((e) => e === document.activeElement).catch(() => false);
 const waitFocus = (what: Locator, name: string): Promise<number> => until(() => focused(what), `the focus on ${name}`);
+/** The page ignores what may be the second press of a double press. */
+const pace = (): Promise<void> => sleep(550);
 const heard = (page: Page, text: string): Promise<number> =>
   until(async () => (await page.locator('#live').textContent())?.trim() === text, `"${text}" to be announced`);
 /** Hit points is open and ready. A second press in the same place is ignored for a moment, and tests press faster than people. */
@@ -651,7 +653,16 @@ for (const [size, options] of [['laptop', LAPTOP], ['phone', PHONE]] as const) {
     await press(tokens, 'Undo');
     await seen(tokens, 'Undone for 2 tokens. Goblin 2 was changed again since and stays as it is.');
     assert.deepEqual(['Goblin 1', 'Goblin 2', 'Goblin 3'].map((name) => fake.info.get(fake.id(name))?.hp?.now), [20, 6, 12]);
+    // After a change the ticks and Half are gone, and the result is in sight.
+    assert.equal(await tokens.getByRole('checkbox', { checked: true }).count(), 0);
+    assert.equal(await tokens.locator('.several-half:visible').count(), 0);
+    assert.ok(await tokens.locator('.several-result').evaluate((box) => {
+      const { top, bottom } = box.getBoundingClientRect();
+      return top >= 0 && bottom <= window.innerHeight;
+    }), 'the result in sight');
     // Half is for damage alone.
+    for (const name of ['Tom', 'Goblin 1', 'Goblin 2', 'Goblin 3']) await tokens.getByRole('checkbox', { name: new RegExp(`^${name}`) }).check();
+    await press(tokens, 'Half damage for Goblin 1');
     await press(tokens, 'Hit points for 4');
     await page.keyboard.type('2');
     await press(sheet, 'Heal');
@@ -721,7 +732,9 @@ test('the first lines of a note show for the current row only, and in the detail
   await tab(page, 'Initiative');
   const lines = fight.locator('.fight-note:not(:empty)');
   await until(async () => await lines.count() === 1, 'the note');
-  assert.equal(await lines.textContent(), 'Has the silver key.\nRuns at 3.');
+  // No full stop at a line's end, so that the cut after two lines never shows double dots.
+  assert.equal(await lines.textContent(), 'Has the silver key\nRuns at 3\nThird line v Kira');
+  assert.equal(await lines.evaluate((e) => getComputedStyle(e).webkitLineClamp), '2');
   await press(fight, 'Next turn');
   await until(async () => await lines.count() === 0, 'the note to go');
   await tab(page, 'Tokens');
@@ -732,5 +745,58 @@ test('the first lines of a note show for the current row only, and in the detail
   Object.assign(fake.info.get(fake.id('Tom')) ?? {}, { note: 'v newer' });
   fake.push();
   await button(tokens, 'Note Has a note').waitFor();
+  assert.deepEqual(d.problems, []);
+});
+
+test('several tokens: one that players cannot see says why, as a fight row does', async (t) => {
+  const d = await dm(t, PHONE);
+  await add(d, 'Lurker', { kind: 'monster', shown: false });
+  await add(d, 'Kira');
+  await tab(d.page, 'Tokens');
+  await press(d.tokens, 'Several tokens');
+  const row = d.tokens.locator('.several-row').filter({ hasText: 'Lurker' });
+  await row.getByText('Hidden from players').waitFor();
+  assert.equal(await row.locator('.pn-state .pn-icon').count(), 1);
+  assert.equal(await d.tokens.locator('.several-row').filter({ hasText: 'Kira' }).locator('.pn-state .pn-icon').count(), 0);
+  assert.deepEqual(d.problems, []);
+});
+
+test('changing the order: Done stays on a number that cannot be taken', async (t) => {
+  const d = await dm(t, PHONE);
+  await party(d);
+  await start(d);
+  await tab(d.page, 'Initiative');
+  await press(d.fight, 'More');
+  await press(d.fight, 'Change order');
+  const field = d.fight.getByRole('textbox', { name: 'Initiative for Kira' });
+  await field.fill('x');
+  await press(d.fight, 'Done');
+  await waitFocus(field, 'the field');
+  assert.equal(await field.getAttribute('aria-invalid'), 'true');
+  await field.fill('3');
+  await pace();
+  await press(d.fight, 'Done');
+  await field.waitFor({ state: 'hidden' });
+  assert.deepEqual(d.problems, []);
+});
+
+test('at 320 px: Take out is named in full, and both its buttons are one line', async (t) => {
+  const d = await dm(t, { ...PHONE, viewport: { width: 320, height: 568 } });
+  await party(d);
+  d.fake.setHp('Goblin 1', 2, 7);
+  await start(d);
+  await tab(d.page, 'Initiative');
+  await button(d.fight, /^Goblin 1,/).click();
+  const oneLine = async (what: Locator): Promise<void> => {
+    assert.equal(await what.textContent(), 'Take out');
+    assert.ok((await what.boundingBox() ?? { height: 99 }).height <= 48, 'one line');
+  };
+  await oneLine(button(d.sheet, 'Take out of the fight'));
+  // What is said while the dialog is open is said inside it.
+  await d.page.keyboard.press('Enter');
+  await d.sheet.locator('[aria-live="polite"]').getByText('Type a number first.').waitFor({ state: 'attached' });
+  await d.page.keyboard.type('5');
+  await press(d.sheet, 'Damage');
+  await oneLine(button(d.message, 'Take out of the fight'));
   assert.deepEqual(d.problems, []);
 });

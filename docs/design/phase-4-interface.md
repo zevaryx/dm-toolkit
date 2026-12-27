@@ -63,7 +63,7 @@ The list below, with **Start round 1** where **Next turn** will be. The table sh
 ### During the fight
 1. **Top row, stays in place:** `Round 2`, then **More** with **Add to fight**, **Change order**, **Several tokens** and **End fight**.
 2. **The order.** Each row: number, picture, name, `7 of 12`, conditions, a note icon, and why players do not see it. Pressing a row opens Hit points. A line without a token is not a button.
-   - The current row has a thick outline, an arrow and the word `Now`, and shows the first two lines of its note.
+   - The current row has a thick outline, an arrow and the word `Now`, and shows up to two lines of its note; an ellipsis marks a cut, and the full stop at the end of a line is left out so that it never shows double dots.
    - If players do not see it: `The table still shows Kira's turn.` or `The table shows no turn.`
 3. **Out of the fight:** a group at the end, each with **Bring back**. Only when there are any.
 4. **Bottom row, stays in place, under the thumb:** **Previous turn** (icon, 56 px) and **Next turn** (the rest of the width, 56 px high).
@@ -74,7 +74,7 @@ The list below, with **Start round 1** where **Next turn** will be. The table sh
 - The open map is another one: `This fight is on "Cave".` **Open map**. Everything still works.
 - Nobody left: `Everyone is out of the fight.` Next turn is off.
 
-**Change order.** The rows change to: number field, name, **Up**, **Down**, **Take out**. **Done** at the bottom. Everything applies at once, a number on Enter or on leaving the field.
+**Change order.** The rows change to: number field, name, **Up**, **Down**, **Take out**. **Done** at the bottom; with a number that cannot be taken it stays on this screen and focuses that field. Everything applies at once, a number on Enter or on leaving the field.
 - Changing a number moves only that row to its place. **Up** and **Down** leave the number as it is. The app never sorts the whole list again, so hand changes stay.
 - The turn stays with the creature that has it, wherever it moves.
 
@@ -94,7 +94,7 @@ Opens from a row, a selected token or the token's details. It fits on a common p
 4. **Damage** and **Heal**, side by side, 56 px high, at least 8 px apart, each with an icon.
 5. **Temporary** and **Set maximum**, smaller.
 6. `Last change: 8 damage.` **Undo**, once there is a change.
-7. **Edit token**, for conditions and the rest, and **Take out of the fight** while it is in one.
+7. **Edit token**, for conditions and the rest, and **Take out** (named `Take out of the fight`) while it is in one.
 
 - With no number typed, buttons 4 and 5 are off: `Type a number first.` Largest number: 999.
 - **No hit points yet:** `No hit points yet. Type the maximum.` and **Set maximum** is the main button. The first time, current becomes the maximum. Later, current only drops if it is above the new maximum.
@@ -103,11 +103,11 @@ Opens from a row, a selected token or the token's details. It fits on a common p
 - When there is nothing left to undo, as after a newer change or a restart: `This can no longer be undone.`, on the screen where Undo was pressed, and that Undo goes.
 - Failed: the sheet stays open with the number, and `Not sent. Try again.` A held Enter counts once.
 
-**At 0** nothing happens by itself. The message is `Goblin 1 is at 0 hit points.` with **Take out of the fight** (only for a monster in the fight) and **Undo**. The row says `0 of 12` and `Down`. A player at 0 keeps their turn, because they may roll death saves.
+**At 0** nothing happens by itself. The message is `Goblin 1 is at 0 hit points.` with **Take out** (named `Take out of the fight`; only for a monster in the fight) and **Undo**. The row says `0 of 12` and `Down`. A player at 0 keeps their turn, because they may roll death saves.
 
-**Several tokens.** A list of the tokens on the open map, each with a tick box, name and hit points. A ticked row shows a **Half** toggle. **Hit points for 4** at the bottom opens the same screen with `4 tokens` as its name.
+**Several tokens.** A list of the tokens on the open map, each with a tick box, name and hit points. A token players cannot see has the crossed-out eye and the reason in words, as in the fight rows. A ticked row shows a **Half** toggle. **Hit points for 4** at the bottom opens the same screen with `4 tokens` as its name.
 - **Half** counts for damage only and rounds down. Heal, Temporary and Set maximum give everyone the full number.
-- Result: `28 damage to 4 tokens, half to 2 of them. At 0: Goblin 1, Goblin 3.` **Undo** puts all of them back.
+- Result: `28 damage to 4 tokens, half to 2 of them. At 0: Goblin 1, Goblin 3.` **Undo** puts all of them back. After a change the ticks and **Half** are cleared and the list scrolls to the result.
 - Left out: `Kira has no hit points and was left out.`
 
 **Tokens tab**
@@ -127,7 +127,7 @@ Opens from a row, a selected token or the token's details. It fits on a common p
 - Deleting the token or map deletes its note. The question adds `Its note is deleted too.` when there is one.
 
 ## Handouts
-**List.** **Add handout**, then `Players do not see handout names.` Rows, newest first: small picture or a text icon, name, `At the table` when true, then **Open** and **Show at table**, which becomes **Take down**.
+**List.** **Add handout**, then `Players do not see handout names.` Rows, newest first: the whole picture, small, on black, or a text icon, name, `At the table` when true, then **Open** and **Show at table**, which becomes **Take down**.
 - Loading: `Loading handouts…` Failed: `The handouts did not load.` **Try again** Empty: `No handouts yet. Add a picture or a text to show at the table.`
 
 **Add handout.** **Picture** / **Text**.
@@ -149,6 +149,7 @@ Opens from a row, a selected token or the token's details. It fits on a common p
 - `"Old letter" will show when the table connects.` **Take down**
 - `"Old letter" did not load at the table.` **Try again**, **Take down**. The table keeps showing what it showed before.
 - One tap each way, with no question. Showing another replaces the first.
+- The message with the result of a change lies below this bar, never over **Take down**.
 
 **With other features**
 - The map can change behind a handout. **Show at table** for a map then adds `The handout still covers it.`
@@ -157,7 +158,7 @@ Opens from a row, a selected token or the token's details. It fits on a common p
 
 ## Table display
 **Turn.** Two signs, so that everyone can see one of them:
-- **On the map:** four large arrowheads, white with a black edge, pointing at the token from its four corners, outside its squares. They keep still. They differ in shape from the yellow ring of a held token and the dashed ring of a condition.
+- **On the map:** four large arrowheads, white with a black edge, pointing at the token from its four corners, outside its squares. Its labels lie above its neighbours' labels. They keep still. They differ in shape from the yellow ring of a held token and the dashed ring of a condition.
 - **At both long edges, in the middle:** `Kira's turn`, white on black, letters 40 px, the lower one upright and the upper one turned. A monster with a label: `Goblin 1's turn`. Without a label: `A monster's turn`. Phase 1 messages take its place while they show. It keeps clear of a video and lets presses through to the map.
 
 **Hidden creatures.** On the turn of a creature players cannot see, or a line without a token, **the table does not change at all**. It keeps the last turn it showed, as if the DM had not pressed yet. Nothing is sent to it.
@@ -178,15 +179,18 @@ Opens from a row, a selected token or the token's details. It fits on a common p
 ## Loading and disconnected (DM)
 - First load: panels wait as they do today. Offline: the phase 1 notice. The turn, hit points and handout buttons are off and nothing is queued. A typed number stays. Notes are the one exception, above.
 - Storage full: the phase 2 warning. The change is put back.
+- **Signing out** with notes or handout changes that are not saved asks first: `Sign out this device? Notes or handout changes that are not saved yet will be lost.` **Stay signed in** (default) / **Sign out**. Otherwise there is no question.
 - **Restoring a backup:** the question now says `Maps, tokens, hit points, notes, the fight, handouts and hidden areas return to that time`. A handout at the table is taken down. Pictures of handouts are not copied into backups, and a restore never deletes them.
 
 ## Accessibility (WCAG 2.2 AA)
 - **Targets:** at least 44 px; Next turn, Damage and Heal 56 px.
+- **Low screens:** under 600 px of height the zoom buttons are one row, 44 px high.
 - **Keyboard:** the turn strip comes after the tools. In Hit points the focus starts on the number: type it, then Enter for **Damage**, or Tab to the others. Esc closes. No single-key shortcuts.
 - **Focus:** stays on **Next turn** after a press. A closed sheet returns it to what opened it. After **Take out** it goes to the next row, after **End fight** to the Initiative heading, after Delete to the list heading. **Up** and **Down** keep it on the same button; at an end of the list it moves to the other one.
 - **Sheet on a phone:** a dialog with its heading as its name; the focus stays inside. On a laptop it is an ordinary panel.
-- **Names:** `Goblin 1, now, initiative 15, 7 of 12 hit points, Prone, hidden from players, has a note`. `Half damage for Goblin 1`. `Initiative for Kira`. `Move Kira up`. `Show Old letter at the table`.
+- **Names:** `Goblin 1, now, initiative 15, 7 of 12 hit points, Prone, hidden from players, has a note`. `Half damage for Goblin 1`. `Initiative for Kira`. `Move Kira up`. `Show at table: Old letter`, `Take down: Old letter`. A name contains the words on its button.
 - **Announced politely:** `Round 2. Kira's turn.`, hit point results, order changes (`Kira is now 2 of 7.`), `Saved.` once per pause, and what goes up or comes down at the table.
+- The message with the result has up to 4 lines, 8 on a phone held upright, so that who was left out can be read.
 - The messages with **Undo** never take the focus. The same Undo stays in Hit points, so nobody has to be quick. For several tokens it is in the Several tokens screen until the next change.
 - Now, Down, Bloodied, ties and hidden are words or icons, never colour alone. Damage and Heal differ by word and icon.
 - With text at 200% the rows wrap, and the sheet scrolls with Damage and Heal kept in view.
@@ -239,7 +243,7 @@ Opens from a row, a selected token or the token's details. It fits on a common p
 4. **Bloodied for players** is included, off.
 5. **Ties:** players before monsters.
 6. **The same monsters share one roll.**
-7. **At 0 hit points** nothing happens by itself; the app offers **Take out of the fight** for monsters.
+7. **At 0 hit points** nothing happens by itself; the app offers **Take out** for monsters.
 8. **A text handout shows twice, for the long sides only.** People at the short ends read it sideways, as with all other words at the table.
 9. **After a restart no handout is up.**
 10. **Open point:** the scope says conditions are private to the DM by default, but phase 2 shows them to players and that was accepted. Nothing changes here. A setting next to **Show Bloodied to players** would be the place for it.

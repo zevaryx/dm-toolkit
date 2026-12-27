@@ -35,10 +35,14 @@ export function createMessage(host: HTMLElement): { show: DmContext['message']; 
       if (host.contains(document.activeElement)) hide();
       window.clearTimeout(timer);
       setText(words, text);
-      buttons.replaceChildren(...actions.map((action) => pressButton(action.text, { icon: action.icon }, () => {
-        hide();
-        action.run();
-      })));
+      buttons.replaceChildren(...actions.map((action) => {
+        const b = pressButton(action.text, { icon: action.icon }, () => {
+          hide();
+          action.run();
+        });
+        if (action.label !== undefined) b.setAttribute('aria-label', action.label);
+        return b;
+      }));
       buttons.hidden = actions.length === 0;
       host.hidden = false;
       timer = window.setTimeout(expire, SHOWN_MS);

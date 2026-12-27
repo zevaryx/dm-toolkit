@@ -38,13 +38,14 @@ export function changeWords({ what, amount, half }: HpChange): string {
 /** The newest change to more than one token by this device. Its Undo is in Several tokens. */
 interface ManyChange { id: string; text: string; tokenIds: string[] }
 let manyChange: ManyChange | null = null;
-const listeners: (() => void)[] = [];
+type HpListener = (changed: readonly string[] | null) => void;
+const listeners: HpListener[] = [];
 export const lastManyChange = (): ManyChange | null => manyChange;
-/** After each change or undo by this device. */
-export const onHpResult = (run: () => void): void => void listeners.push(run);
-function setMany(next: ManyChange | null): void {
+/** After each change or undo by this device. `changed`: the tokens a change was sent for, null for an undo. */
+export const onHpResult = (run: HpListener): void => void listeners.push(run);
+function setMany(next: ManyChange | null, changed: readonly string[] | null = null): void {
   manyChange = next;
-  for (const run of listeners) run();
+  for (const run of listeners) run(changed);
 }
 
 function oneResult(one: Creature, change: HpChange): string {
@@ -90,12 +91,12 @@ export async function changeHitPoints(
       : manyResult(found, what, amount, changed.filter(({ half }) => half).length),
     left.length > 0 ? `${nameList(left)} ${left.length === 1 ? 'has no hit points and was' : 'have no hit points and were'} left out.` : '',
   ].filter(Boolean).join(' ');
-  setMany(isMany ? { id, text, tokenIds: found.map((one) => one.id) } : null);
+  setMany(isMany ? { id, text, tokenIds: found.map((one) => one.id) } : null, sent.map((t) => t.id));
 
   const actions: MessageAction[] = [];
   const entry = first && entryOf(view, first.id);
   if (!isMany && what === 'damage' && first?.kind === 'monster' && first.hp?.now === 0 && entry && !entry.out) {
-    actions.push({ text: 'Take out of the fight', icon: 'leave', run: () => void takeOut(ctx, entry) });
+    actions.push({ text: 'Take out', label: 'Take out of the fight', icon: 'leave', run: () => void takeOut(ctx, entry) });
   }
   if (found.length > 0) {
     const ids = found.map((one) => one.id);

@@ -19,6 +19,14 @@ const NO_NUMBER = 'No number yet';
 /** The kind of a monster is its name without the number at the end. */
 export const kindName = (name: string): string => name.replace(/\s*\d+$/, '');
 
+/**
+ * A note as the current row shows it. The style cuts it after two lines and adds an ellipsis, which must
+ * not follow a full stop: a line's last one goes, and no line can wrap right after one within it.
+ * The third line is there so that the cut shows that there is more.
+ */
+const preview = (note: string): string => note.split('\n').map((line) => line.trim().replace(/[.…]+$/, ''))
+  .filter(Boolean).slice(0, 3).map((line) => line.replace(/([.…]) +/g, '$1\u00a0')).join('\n');
+
 /** One line for each number that more than one has, but not for the same monsters. */
 function ties(fight: DmFight): string[] {
   const byScore = new Map<number, FightEntry[]>();
@@ -52,6 +60,8 @@ export interface FightOrder {
   update(fight: DmFight, isChanging: boolean): void;
   /** Brings the one whose turn it is to the middle of the list. */
   showTurn(): void;
+  /** While changing: the first field whose number cannot be taken, or null. */
+  badNumber(): HTMLInputElement | null;
 }
 
 export function createFightOrder(ctx: DmContext): FightOrder {
@@ -128,7 +138,7 @@ export function createFightOrder(ctx: DmContext): FightOrder {
       }
       void noteText({ kind: 'token', id: token.id }, version).then((text) => {
         if (noteVersion !== version) return;
-        setText(noteLines, (text ?? '').split('\n').map((line) => line.trim()).filter(Boolean).slice(0, 2).join('\n'));
+        setText(noteLines, preview(text ?? ''));
         // Asked for again with the next view.
         if (text === null) noteVersion = null;
       });
@@ -305,5 +315,6 @@ export function createFightOrder(ctx: DmContext): FightOrder {
     showTurn() {
       if (fight?.turnId) scrollTo(fight.turnId, 'center');
     },
+    badNumber: () => changeList.querySelector<HTMLInputElement>('input[aria-invalid="true"]'),
   };
 }

@@ -45,6 +45,8 @@ const squares = ({ cols, rows }: { cols: number; rows: number }): string => `${c
 export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: DmContext): {
   /** The DM has signed out: nothing that was typed for a handout stays here. */
   forget(): void;
+  /** A handout, or what was typed for one, is not saved. */
+  unsaved(): boolean;
 } {
   const note = createNote(host);
   const problem = errorLine();
@@ -465,5 +467,5 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
   showWhat(remembered());
   onWidth(update);
   ctx.onChange(update);
-  return { forget: handouts.forget };
+  return { forget: handouts.forget, unsaved: handouts.unsaved };
 }

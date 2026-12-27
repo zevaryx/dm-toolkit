@@ -285,7 +285,7 @@ test('a restart in the middle of a fight loses nothing, and the table shows the 
   }
   await table.page.locator('#handout').waitFor({ state: 'hidden' });
   await waitTurn(table, 'Kira');
-  await seen(phone.fight, /^Bites\s+and runs$/);
+  await seen(phone.fight, /^Bites\s+and runs\s+third line$/);
   await nextTurn(laptop);
   await waitTurn(table, 'Goblin 1');
   assert.equal(turn(phone), '1 Goblin 1');
@@ -557,4 +557,27 @@ test('Undo in Several tokens says on the screen when it could not undo', { timeo
   await press(fight, 'Undo');
   await seen(fight, 'This can no longer be undone.');
   assert.equal(await button(fight, 'Undo').count(), 0, 'the Undo that does nothing is gone');
+});
+
+test('with a handout up on a phone of 320 px, the result of a change lies below the bar', { timeout: 60_000 }, async (t) => {
+  const { server, browser, client } = await room(t);
+  await client.addToken({ text: 'Kira', at: { col: 10, row: 10 }, hp: 20 });
+  await client.must({ name: 'handout.text', text: 'Letter', body: 'Come at dawn' });
+  const [letter] = await client.handouts();
+  await client.must({ name: 'handout.show', handoutId: letter?.id ?? '' });
+  const phone = await openDm(browser, server.url, NARROW);
+  await phone.bar.waitFor();
+  await phone.tab('Tokens');
+  await press(phone.tokens, /^Kira,/);
+  await press(phone.tokens, /^Hit points/);
+  await pace();
+  await press(phone.sheet, '3');
+  await press(phone.sheet, 'Damage');
+  await phone.message.waitFor();
+  const [bar, message] = [await phone.bar.boundingBox(), await phone.message.boundingBox()];
+  assert.ok(bar && message && message.y >= bar.y + bar.height, JSON.stringify({ bar, message }));
+  assert.equal(await phone.message.locator('p').evaluate((e) => getComputedStyle(e).webkitLineClamp), '8');
+  await press(phone.bar, 'Take down: Letter');
+  await phone.bar.waitFor({ state: 'hidden' });
+  assert.deepEqual(phone.problems, []);
 });

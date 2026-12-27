@@ -146,6 +146,8 @@ export function connect<R extends Role>(
     /** `lateMs`: how much longer this view was on its way than the fastest recent message. */
     onView(view: Extract<View, { role: R }>, lateMs: number): void;
     onStatus(status: ConnStatus): void;
+    /** The server's sign of life when it has nothing to say. */
+    onBeat?(): void;
   },
   env: ConnectionEnv = browserEnv(),
 ): Connection {
@@ -289,6 +291,7 @@ export function connect<R extends Role>(
       pending.delete(message.id);
     } else {
       lateness(message.now);
+      o.onBeat?.();
     }
   }
 

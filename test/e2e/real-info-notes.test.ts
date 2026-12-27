@@ -153,6 +153,13 @@ test('signing out forgets notes and drafts, saved or not, and loads the page aga
   await laptop.tab('Setup');
   const signedOut = laptop.page.waitForResponse('**/api/signout');
   await press(laptop.setup, 'Sign out this device');
+  const question = 'Sign out this device? Notes or handout changes that are not saved yet will be lost.';
+  await laptop.dialog.getByText(question, { exact: true }).waitFor();
+  await press(laptop.dialog, 'Stay signed in');
+  await laptop.dialog.waitFor({ state: 'hidden' });
+  assert.equal(await isMarked(laptop), true, 'still the same page, signed in');
+  await press(laptop.setup, 'Sign out this device');
+  await press(laptop.dialog, 'Sign out');
   await signedOut;
   const before = sent;
   await until(async () => !await isMarked(laptop).catch(() => true), 'a new page');
@@ -160,6 +167,25 @@ test('signing out forgets notes and drafts, saved or not, and loads the page aga
   assert.equal(await laptop.page.getByText('This device needs the code again.').count(), 0);
   await laptop.page.waitForTimeout(4000);
   assert.deepEqual([asked, sent - before], [0, 0]);
+});
+
+test('a sign-out whose answer is lost before the connection closes still forgets', { timeout: 60_000 }, async (t) => {
+  const { server, browser } = await room(t);
+  const laptop = await openDm(browser, server.url, LAPTOP);
+  await laptop.tab('Setup');
+  await mark(laptop);
+  // The answer goes missing first. The server signs the device out, and closes its connection, only afterwards.
+  await laptop.page.route('**/api/signout', (route) => route.abort());
+  await press(laptop.setup, 'Sign out this device');
+  await laptop.setup.getByText('Not sent. Try again.').waitFor();
+  assert.equal(await laptop.dialog.isVisible(), false, 'no question with nothing to lose');
+  await laptop.page.unroute('**/api/signout');
+  await laptop.page.evaluate(() => fetch('/api/signout', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+  }).then(() => undefined));
+  await until(async () => !await isMarked(laptop).catch(() => true), 'a new page');
+  await laptop.page.getByRole('heading', { name: 'Join as DM' }).waitFor();
+  assert.equal(await laptop.page.getByText('This device needs the code again.').count(), 0);
 });
 
 test('a sign-in that ends keeps what was typed, sends nothing meanwhile, and saves it after the next one', { timeout: 60_000 }, async (t) => {
@@ -265,7 +291,7 @@ const layer = (page: Page): Locator => page.locator('#handout');
 /** Shown at every table, as the DM reads it. */
 async function putUp(dm: Dm, name: string): Promise<void> {
   await pace();
-  await press(dm.maps, `Show ${name} at the table`);
+  await press(dm.maps, `Show at table: ${name}`);
   await until(() => dm.view().handouts.up?.name === name && dm.view().handouts.up?.state === 'shown', `${name} at the table`);
 }
 
@@ -350,9 +376,18 @@ test('a large phone photo comes upright, small enough and without its data; a cl
   assert.equal(await onTable(table.page), 'white,white,white,white');
   assert.equal((await realFetch(picture)).status, 200);
   await pace();
-  await press(phone.bar, 'Take Clear "map" down');
+  await press(phone.bar, 'Take down: Clear "map"');
   await layer(table.page).waitFor({ state: 'hidden' });
   assert.equal((await realFetch(picture)).status, 404, 'the address is dead');
+  // In the list each picture is whole, the tall one too: it lies inside its box, not cut by it.
+  await press(phone.maps, 'Handouts');
+  const thumbs = phone.maps.locator('.ho-thumb img:visible');
+  await until(() => thumbs.evaluateAll((all) => all.length === 2 && all.every((e) => e instanceof HTMLImageElement && e.complete)), 'the thumbnails');
+  assert.deepEqual(await thumbs.evaluateAll((all) => all.map((image) => {
+    const own = image.getBoundingClientRect();
+    const box = image.parentElement?.getBoundingClientRect();
+    return box !== undefined && own.height <= box.height + 0.5 && own.width <= box.width + 0.5 && getComputedStyle(image).objectFit === 'contain';
+  })), [true, true]);
   assert.deepEqual([...phone.problems, ...table.problems], []);
 });
 
@@ -580,12 +615,12 @@ async function speed(t: TestContext, delayMs: number): Promise<void> {
   for (let i = 0; i < 6; i += 1) {
     await pace();
     const up = frameWhen(table.page, 'handout', '');
-    await press(phone.maps, 'Show Scan at the table');
+    await press(phone.maps, 'Show at table: Scan');
     ups.push(await up - await tapped(phone.page));
     await phone.bar.waitFor();
     await pace();
     const down = frameWhen(table.page, 'none', '');
-    await press(phone.bar, 'Take Scan down');
+    await press(phone.bar, 'Take down: Scan');
     downs.push(await down - await tapped(phone.page));
     await phone.bar.waitFor({ state: 'hidden' });
   }

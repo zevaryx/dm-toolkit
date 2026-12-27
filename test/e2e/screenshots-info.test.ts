@@ -223,7 +223,7 @@ test('screenshots of fights, hit points, notes and handouts', { skip: dir ? fals
   await until(() => phone.view().handouts.up?.state === 'shown', 'the poster at the table');
   await shot(phone.page, '11-phone-handouts');
   await press(phone.maps, 'Open Wanted: Garrick Vane');
-  await button(phone.maps, 'Take Wanted: Garrick Vane down').or(phone.maps.getByRole('button', { name: 'Take down' })).first().waitFor();
+  await button(phone.maps, 'Take down: Wanted: Garrick Vane').or(phone.maps.getByRole('button', { name: 'Take down' })).first().waitFor();
   await shot(phone.page, '12-phone-handout-preview');
   await press(phone.maps, 'Handouts');
   await press(phone.maps, 'Add handout');

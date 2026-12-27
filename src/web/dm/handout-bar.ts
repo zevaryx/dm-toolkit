@@ -74,7 +74,7 @@ export function createHandoutBar(host: HTMLElement, ctx: DmContext): void {
       again.hidden = !failed;
       again.disabled = !ctx.live() || showBlocked(view) !== '';
       takeDown.disabled = !ctx.live();
-      takeDown.setAttribute('aria-label', `Take ${up.name} down`);
+      takeDown.setAttribute('aria-label', `Take down: ${up.name}`);
     }
     if (hadFocus && host.hidden) {
       // The pressed button is gone with the bar.

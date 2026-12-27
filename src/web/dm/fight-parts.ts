@@ -10,8 +10,10 @@ const UNSEEN = {
   'not-shown': 'Hidden from players', 'hidden-area': 'In a hidden area', 'off-map': 'Not on this map',
   'other-map': 'Its map is not at the table',
 } as const;
-/** Why players do not see it. Empty if they do, and for a line, which says so by having no picture. */
-export const whyUnseen = ({ token }: FightEntry): string => (token?.unseen ? UNSEEN[token.unseen] : '');
+/** Why players do not see it, in words. */
+export const unseenWords = (why: keyof typeof UNSEEN | null): string => (why ? UNSEEN[why] : '');
+/** Empty if they see it, and for a line, which says so by having no picture. */
+export const whyUnseen = ({ token }: FightEntry): string => unseenWords(token?.unseen ?? null);
 
 export const inFight = (fight: DmFight): FightEntry[] => fight.entries.filter((e) => !e.out);
 export const turnOf = (fight: DmFight): FightEntry | null => fight.entries.find((e) => e.id === fight.turnId) ?? null;

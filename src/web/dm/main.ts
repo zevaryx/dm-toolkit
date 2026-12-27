@@ -6,7 +6,7 @@ import type { ConnStatus, Connection } from '../common/connection.ts';
 import { createAreas } from './areas.ts';
 import { createCampaignPanel } from './campaign-panel.ts';
 import type { DmContext, Tab } from './context.ts';
-import { announce, button, el, setText, setUpDialog } from './dom.ts';
+import { announce, ask, button, el, setText, setUpDialog } from './dom.ts';
 import { createFightPanel } from './fight-panel.ts';
 import { createFit } from './fit.ts';
 import type { Ask } from './fit.ts';
@@ -35,6 +35,8 @@ const QUIET_MS = 1000;
 const OFFLINE_MS = 5000;
 const SAVED_MS = 5000;
 const NOTICE_MS = 10_000;
+const IN_FLIGHT_MS = 1000;
+const UNSAVED = 'Notes or handout changes that are not saved yet will be lost.';
 const TABS: readonly Tab[] = ['map', 'tokens', 'fight', 'sound', 'maps', 'setup'];
 
 type Link = 'live' | 'quiet' | 'reconnecting' | 'offline';
@@ -47,6 +49,8 @@ let savedTimer = 0;
 let wasFitting = false;
 let everLost = false;
 let signingOut = false;
+/** When a sign-out got no answer. The server may have done it all the same. */
+let signOutLostAt: number | null = null;
 /** The map this device wants open. The server forgets it when the connection is lost. */
 let wantedMap: string | null = null;
 let opening = false;
@@ -257,9 +261,14 @@ function render(): void {
 function onStatus(status: ConnStatus): void {
   if (status.state === 'signed-out') {
     signedOut(signingOut ? 'none' : 'expired');
+    // The answer to the sign-out was lost, and this is the first sign that it was done.
+    if (signingOut && signOutLostAt !== null) window.location.reload();
     return;
   }
-  if (status.state === 'connected') noteSheet.connected();
+  if (status.state === 'connected') {
+    noteSheet.connected();
+    stillSignedIn();
+  }
   // "connected" changes nothing yet: the picture is current only once a view arrives.
   if (status.state === 'connected') return;
   if (status.state === 'lost') output.lost(Date.now() - status.since);
@@ -289,7 +298,16 @@ function onStatus(status: ConnStatus): void {
   render();
 }
 
+/** The server still talks to this device, so a sign-out without an answer did not happen. */
+function stillSignedIn(): void {
+  // What the server sent before it closed the connection may still be on its way for a moment.
+  if (signOutLostAt === null || performance.now() - signOutLostAt < IN_FLIGHT_MS) return;
+  signOutLostAt = null;
+  signingOut = false;
+}
+
 function onView(next: DmView, lateMs = 0): void {
+  stillSignedIn();
   output.lost(null);
   output.update(next.sound.out, lateMs);
   if (wantedMap !== null && next.open.id !== wantedMap) {
@@ -343,7 +361,7 @@ function start(): void {
   showTab('map');
   link = 'quiet';
   view = null;
-  connection = connect({ role: 'dm', onView, onStatus });
+  connection = connect({ role: 'dm', onView, onStatus, onBeat: stillSignedIn });
 }
 
 function signedOut(state: 'none' | 'expired'): void {
@@ -374,13 +392,20 @@ button('try-now').addEventListener('click', () => connection?.retryNow());
 for (const name of TABS) button(`tab-${name}`).addEventListener('click', () => showTab(name));
 button('fit-open').addEventListener('click', () => void send({ name: 'fit.open' }));
 button('sign-out').addEventListener('click', async () => {
+  if ((noteSheet.unsaved() || mapsPanel.unsaved())
+    && !(await ask(`Sign out this device? ${UNSAVED}`, 'Stay signed in', 'Sign out'))) return;
   // The server closes this device's sockets as it signs out; that must not read as "expired".
   signingOut = true;
+  signOutLostAt = null;
   setText(el('signout-error'), '');
   /** The answer may be lost although the server has signed this device out and closed its connection. */
-  const failed = (): void => {
+  const lost = (): void => {
     if (!connection) window.location.reload();
-    else setText(el('signout-error'), 'Not sent. Try again.');
+    else {
+      // The connection may still be about to close: until it does, or proves live, it is a sign-out.
+      signOutLostAt = performance.now();
+      setText(el('signout-error'), 'Not sent. Try again.');
+    }
   };
   try {
     const response = await fetch('/api/signout', {
@@ -391,12 +416,12 @@ button('sign-out').addEventListener('click', async () => {
       // Nothing of the campaign stays in the page's memory for whoever has the device next.
       window.location.reload();
     } else {
-      failed();
+      signingOut = false;
+      setText(el('signout-error'), 'Not sent. Try again.');
     }
   } catch {
-    failed();
+    lost();
   }
-  signingOut = false;
 });
 
 const session = await readSession();

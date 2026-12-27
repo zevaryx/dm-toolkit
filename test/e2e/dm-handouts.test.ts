@@ -56,7 +56,7 @@ for (const [size, options] of SIZES) {
     assert.equal(await d.maps.getByRole('button', { name: 'Turn' }).isVisible(), false);
     await checkLayout(d.page, d.maps);
 
-    await press(d.maps, 'Show Old letter at the table');
+    await press(d.maps, 'Show at table: Old letter');
     await d.bar.getByText('At the table: "Old letter". It covers the map.').waitFor();
     await seen(d, 'It is at the table. Saving changes it there.');
     await checkLayout(d.page, d.bar);
@@ -72,11 +72,11 @@ for (const [size, options] of SIZES) {
     await press(d.maps, 'Handouts');
     await seen(d, 'At the table');
     await d.page.waitForTimeout(600);
-    await press(d.maps, 'Take Letter down');
+    await press(d.maps, 'Take down: Letter');
     await d.bar.waitFor({ state: 'hidden' });
     await press(d.maps, 'Open Letter');
     await d.page.waitForTimeout(600);
-    await press(d.maps, 'Show Letter at the table');
+    await press(d.maps, 'Show at table: Letter');
     await d.bar.waitFor();
     await press(d.maps, 'Delete');
     await d.dialog.getByText('Delete "Letter"? This cannot be undone. It is at the table now and will be taken down.').waitFor();
@@ -137,7 +137,7 @@ test('the bar says where the handout is, on every tab', async (t) => {
   await d.bar.getByText('At the table: "Old letter". It covers the map.').waitFor();
   assert.deepEqual(d.fake.commands.map((c) => c.name).filter((n) => n.startsWith('handout')), ['handout.show']);
   await d.page.waitForTimeout(600);
-  await press(d.bar, 'Take Old letter down');
+  await press(d.bar, 'Take down: Old letter');
   await d.bar.waitFor({ state: 'hidden' });
   assert.equal(await focused(d.page.locator('#tabs [aria-current]')), true);
 });
@@ -155,7 +155,7 @@ test('offline, buttons are off and typed text stays; a failed list can be tried 
   await press(d.maps, 'Open Old letter');
   await field(d.maps, 'Text').fill('Dear nobody');
   d.fake.down();
-  await until(() => d.maps.getByRole('button', { name: 'Show Old letter at the table' }).isDisabled(), 'the button to go off');
+  await until(() => d.maps.getByRole('button', { name: 'Show at table: Old letter' }).isDisabled(), 'the button to go off');
   assert.equal(await d.maps.getByRole('button', { name: 'Save' }).isDisabled(), true);
   assert.equal(await field(d.maps, 'Text').inputValue(), 'Dear nobody');
 });
@@ -263,7 +263,7 @@ test('the choice is remembered; fit, the load test and a missing picture stop sh
   }];
   await openHandouts(d);
   await seen(d, 'Picture missing. Delete this and add it again.');
-  assert.equal(await d.maps.getByRole('button', { name: 'Show Lost at the table' }).isDisabled(), true);
+  assert.equal(await d.maps.getByRole('button', { name: 'Show at table: Lost' }).isDisabled(), true);
   const patch = d.fake.patch;
   d.fake.patch = (view) => {
     patch?.(view);
@@ -274,7 +274,7 @@ test('the choice is remembered; fit, the load test and a missing picture stop sh
   await d.page.locator('#test-run').waitFor();
   await tab(d.page, 'Maps');
   await seen(d, 'Not available during the load test.');
-  assert.equal(await d.maps.getByRole('button', { name: 'Show Old letter at the table' }).isDisabled(), true);
+  assert.equal(await d.maps.getByRole('button', { name: 'Show at table: Old letter' }).isDisabled(), true);
   await d.page.reload();
   await tab(d.page, 'Maps');
   await d.maps.getByRole('heading', { name: 'Handouts' }).waitFor();

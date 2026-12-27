@@ -84,6 +84,8 @@ export interface NoteSheet {
   signedOut(): void;
   /** The DM has signed out: nothing of the notes stays here. */
   forget(): void;
+  /** Some of what was typed is not on the server. */
+  unsaved(): boolean;
 }
 
 export function createNoteSheet(ctx: DmContext): NoteSheet {
@@ -149,14 +151,16 @@ export function createNoteSheet(ctx: DmContext): NoteSheet {
       d.unanswered.clear();
       d.shortTries = 0;
       d.status = 'saved';
-      if (isDirty(d)) later(d, PAUSE_MS);
-      else tell(d, 'Saved.');
+      if (!isDirty(d)) tell(d, 'Saved.');
+      // A hidden page may be killed before the pause is over: what was typed meanwhile goes now.
+      else if (document.visibilityState === 'hidden') void flush(d, true);
+      else later(d, PAUSE_MS);
     } else if (result.kind === 'changed' && d.unanswered.has(result.text)) {
       // An earlier try of this page did arrive, so nobody else has changed it.
       d.base = result.version;
       d.saved = result.text;
       d.unanswered.clear();
-      void flush(d);
+      void flush(d, document.visibilityState === 'hidden');
       return;
     } else if (result.kind === 'changed') {
       d.conflict = { version: result.version, text: result.text };
@@ -391,6 +395,7 @@ export function createNoteSheet(ctx: DmContext): NoteSheet {
 
   return {
     open,
+    unsaved: () => [...drafts.values()].some(isUnsaved),
     connected() {
       signedIn = true;
       for (const d of drafts.values()) {

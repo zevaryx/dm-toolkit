@@ -2,8 +2,10 @@
 #maps .ho-what { margin-bottom: 16px; }
 #maps .ho-what legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #maps .ho > .pn-note:empty { display: none; }
-#maps .ho-thumb { display: grid; place-items: center; }
-#maps .ho-thumb img { object-fit: contain; }
+/* One cell of the box's own size, or a tall picture makes it as tall as itself and is cut. */
+#maps .ho-thumb { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
+/* The whole picture, on the thumbnail's black: a cut one may lose the faces. Beats .pn-thumb img in panels.css. */
+#maps .ho-thumb.pn-thumb img { object-fit: contain; }
 #maps .ho-thumb .pn-icon { width: 32px; height: 32px; color: var(--muted); }
 #maps .ho-thumb [hidden] { display: none; }
 #maps .ho .pn-title + .pn-button { width: 100%; }

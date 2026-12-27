@@ -2,8 +2,9 @@
 import type { DmToken } from '../../shared/protocol.ts';
 import type { DmContext } from './context.ts';
 import { announce, setText } from './dom.ts';
+import { unseenWords } from './fight-parts.ts';
 import { hpState, hpWords, lastManyChange, onHpResult, undoHitPoints } from './hp-change.ts';
-import { h, ignoreSecondPress, isOnScreen, keyedList, oneAtATime, pressButton, screenTitle, tokenArt } from './panel-ui.ts';
+import { h, icon, ignoreSecondPress, isOnScreen, keyedList, oneAtATime, pressButton, screenTitle, tokenArt } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
 import { setOff, stopOffPresses } from './sound-parts.ts';
 
@@ -34,6 +35,7 @@ export function createSeveral(ctx: DmContext, back: () => void, backTo = 'Tokens
     const art = tokenArt();
     const name = h('span', { class: 'pn-name' });
     const hp = h('span', { class: 'pn-detail' });
+    const unseen = h('span', { class: 'pn-state' });
     const halfButton = h('button', { type: 'button', class: 'pn-button several-half', 'aria-pressed': 'false' }, 'Half');
     box.addEventListener('change', () => {
       if (box.checked) ticked.add(id);
@@ -49,11 +51,14 @@ export function createSeveral(ctx: DmContext, back: () => void, backTo = 'Tokens
     });
     return {
       element: h('li', { class: 'several-row' }, h('label', {}, box, art.element,
-        h('span', { class: 'pn-row-text' }, name, hp)), halfButton),
+        h('span', { class: 'pn-row-text' }, name, hp, unseen)), halfButton),
       update(token) {
         const state = hpState(token.hp);
         box.checked = ticked.has(id);
-        art.set(token.art, token.kind, !token.shown);
+        // As the server says it for a fight: a hidden token first, then a hidden area.
+        const why = unseenWords(!token.shown ? 'not-shown' : token.inHiddenArea ? 'hidden-area' : null);
+        art.set(token.art, token.kind, why !== '');
+        if (unseen.textContent !== why) unseen.replaceChildren(...(why ? [icon('hidden'), why] : []));
         setText(name, token.name);
         setText(hp, token.hp ? `${hpWords(token.hp)}${state ? ` · ${state}` : ''}` : 'No hit points');
         halfButton.hidden = !ticked.has(id);
@@ -96,9 +101,17 @@ export function createSeveral(ctx: DmContext, back: () => void, backTo = 'Tokens
     setOff(undo, !ctx.live());
   }
   ctx.onChange(update);
-  onHpResult(() => {
+  onHpResult((changed) => {
     said = '';
+    // The ticks have done their work. The next change starts afresh.
+    const isMine = changed !== null && changed.length === ticked.size && changed.every((id) => ticked.has(id));
+    if (isMine) {
+      ticked.clear();
+      half.clear();
+    }
     update();
+    // After the small screen has closed: on a laptop it lies over this one until then.
+    if (isMine) requestAnimationFrame(() => resultBox.scrollIntoView({ block: 'nearest' }));
   });
 
   return {

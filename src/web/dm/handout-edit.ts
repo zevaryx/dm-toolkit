@@ -120,7 +120,8 @@ function textArea(): TextArea {
     input,
     fail(text) {
       setText(error, text);
-      input.toggleAttribute('aria-invalid', text !== '');
+      if (text === '') input.removeAttribute('aria-invalid');
+      else input.setAttribute('aria-invalid', 'true');
     },
   };
 }
@@ -132,7 +133,11 @@ const bodyOf = (value: string): string => cleanText(value, INFO_LIMITS.handoutTe
 
 export function createAddHandout(ctx: DmContext, o: {
   isFull(): boolean; back(): void; added(handoutId: string, name: string): void;
-}): { element: HTMLElement; open(): void; update(): void } {
+}): {
+  element: HTMLElement; open(): void; update(): void;
+  /** Something was chosen or typed and not added. */
+  unsaved(): boolean;
+} {
   const title = screenTitle('Add handout', 'Handouts', () => o.back());
   const kind = choice<'picture' | 'text'>('Kind',
     [{ value: 'picture', text: 'Picture' }, { value: 'text', text: 'Text' }], 'pn-segments', () => {
@@ -313,6 +318,7 @@ export function createAddHandout(ctx: DmContext, o: {
 
   return {
     element,
+    unsaved: () => file !== null || textName.input.value.trim() !== '' || body.input.value.trim() !== '',
     open() {
       setText(problem, '');
       update();
@@ -335,6 +341,8 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
   element: HTMLElement; open(handoutId: string): void; focus(): void; update(): void;
   /** Drops everything that was typed. */
   forget(): void;
+  /** Something typed for a handout that still exists is not saved. */
+  unsaved(): boolean;
 } {
   let id = '';
   const drafts = new Map<string, Draft>();
@@ -572,7 +580,7 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
         ? { kind: 'picture', url: picture.pictureUrl, w: picture.widthPx, h: picture.heightPx, turn: turning ?? saved.turn }
         : null);
     setText(toggle.lastElementChild ?? toggle, up ? 'Take down' : 'Show at table');
-    toggle.setAttribute('aria-label', up ? `Take ${saved.name} down` : `Show ${saved.name} at the table`);
+    toggle.setAttribute('aria-label', `${up ? 'Take down' : 'Show at table'}: ${saved.name}`);
     const why = up ? '' : showBlocked(view);
     setText(blocked, why);
     missing.hidden = !isMissing;
@@ -596,15 +604,17 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
 
   /** Of a handout that was deleted, only what is still on the screen can be copied. */
   const isLost = (handoutId: string): boolean => store.all() !== null && !store.get(handoutId);
+  const hasUnsaved = (): boolean =>
+    (isUnsaved() && (!isLost(id) || isOnScreen(element))) || ![...drafts.keys()].every(isLost);
   window.addEventListener('beforeunload', (e) => {
-    const isHere = isUnsaved() && (!isLost(id) || isOnScreen(element));
-    if (!isHere && [...drafts.keys()].every(isLost)) return;
+    if (!hasUnsaved()) return;
     e.preventDefault();
     e.returnValue = '';
   });
 
   return {
     element,
+    unsaved: hasUnsaved,
     open(handoutId) {
       // What was typed for this one and not saved is still here.
       if (handoutId !== id || !isUnsaved()) {
