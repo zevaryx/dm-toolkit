@@ -131,7 +131,7 @@ export async function fakeInfo(page: Page): Promise<InfoFake> {
           fake.handouts = fake.handouts.filter((h) => h !== handout);
           if (fake.up?.id === handout.id) fake.up = null;
         } else {
-          if (handout.text && cmd.base !== handout.text.version) return { ok: false, error: 'stale' };
+          if (handout.text && cmd.base !== handout.text.version && cmd.body !== handout.text.body) return { ok: false, error: 'stale' };
           handout.name = cmd.text;
           if (cmd.body !== null) handout.text = { body: cmd.body, version: `v${(next += 1)}` };
           if (fake.up?.id === handout.id) fake.up.name = cmd.text;
@@ -190,6 +190,7 @@ export async function fakeInfo(page: Page): Promise<InfoFake> {
     }
     const { text, base } = route.request().postDataJSON() as { text: string; base: string | null };
     fake.posts.push({ place, text, base });
+    if ([...text].length > 5000) return route.fulfill({ status: 400, json: { error: 'bad-text' } });
     running += 1;
     fake.most = Math.max(fake.most, running);
     if (fake.noteFault === 'hold') await new Promise<void>((resolve) => held.push(resolve));

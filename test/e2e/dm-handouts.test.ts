@@ -176,6 +176,85 @@ test('a text changed on another device is never written over unseen', async (t) 
   await until(() => d.fake.handouts[0]?.text?.body === 'Mine', 'mine to be saved');
 });
 
+test('what was typed for one handout is still there after another was opened, and the page warns', async (t) => {
+  const d = await openDmWithFake(t, LAPTOP);
+  d.fake.handouts = [textHandout('a', 'Old letter', 'Dear all'), textHandout('b', 'Map text', 'Go north')];
+  const warns = (): Promise<boolean> => d.page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  const open = async (name: string): Promise<void> => {
+    await press(d.maps, 'Handouts');
+    await press(d.maps, `Open ${name}`);
+  };
+  await openHandouts(d);
+  await press(d.maps, 'Open Old letter');
+  assert.equal(await warns(), false);
+  await field(d.maps, 'Name').fill('Letter');
+  await field(d.maps, 'Text').fill('Dear nobody');
+  await open('Map text');
+  assert.equal(await field(d.maps, 'Text').inputValue(), 'Go north');
+  assert.equal(await warns(), true);
+  await field(d.maps, 'Text').fill('Go south');
+  await open('Old letter');
+  assert.deepEqual([await field(d.maps, 'Name').inputValue(), await field(d.maps, 'Text').inputValue()], ['Letter', 'Dear nobody']);
+  await press(d.maps, 'Save');
+  await seen(d, 'Saved.');
+  assert.equal(await warns(), true, 'the other one is not saved yet');
+
+  // Changed elsewhere meanwhile: it asks when it is opened again.
+  d.fake.handouts = d.fake.handouts.map((x) => (x.id === 'b' ? { ...x, text: { body: 'Go east', version: 'other' } } : x));
+  d.fake.changed();
+  await open('Map text');
+  await seen(d, 'This handout was changed on another device.');
+  assert.equal(await field(d.maps, 'Text').inputValue(), 'Go south');
+  await press(d.maps, 'Keep mine');
+  await until(() => d.fake.handouts[1]?.text?.body === 'Go south', 'mine to be saved');
+  await until(async () => !await warns(), 'the warning to go');
+
+  // Deleted elsewhere: nothing can be done about its text any more, so it does not warn for ever.
+  await field(d.maps, 'Text').fill('Go west');
+  await open('Letter');
+  assert.equal(await warns(), true);
+  d.fake.handouts = d.fake.handouts.filter((x) => x.id !== 'b');
+  d.fake.changed();
+  await until(async () => !await warns(), 'the warning to go');
+  assert.deepEqual(d.problems, []);
+});
+
+test('a save whose answer comes after another handout was opened leaves nothing unsaved', async (t) => {
+  const d = await openDmWithFake(t, LAPTOP);
+  d.fake.handouts = [textHandout('a', 'Old letter', 'Dear all'), textHandout('b', 'Map text', 'Go north')];
+  await openHandouts(d);
+  await press(d.maps, 'Open Old letter');
+  await field(d.maps, 'Text').fill('Dear nobody');
+  // Both presses in one step of the page, so before any answer.
+  await d.maps.evaluate((host) => {
+    const press = (name: string): void => [...host.querySelectorAll('button')]
+      .find((b) => b.getClientRects().length > 0 && (b.getAttribute('aria-label') ?? b.textContent) === name)?.click();
+    for (const name of ['Save', 'Handouts', 'Open Map text']) press(name);
+  });
+  await until(() => d.fake.handouts[0]?.text?.body === 'Dear nobody', 'the save');
+  assert.equal(await field(d.maps, 'Text').inputValue(), 'Go north');
+  await until(() => d.page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), 'no warning');
+  await press(d.maps, 'Handouts');
+  await press(d.maps, 'Open Old letter');
+  assert.equal(await field(d.maps, 'Text').inputValue(), 'Dear nobody');
+  assert.equal(await d.maps.getByText('This handout was changed on another device.').isVisible(), false);
+});
+
+test('a handout list that never comes is given up, and can be tried again', async (t) => {
+  const d = await openDmWithFake(t, LAPTOP);
+  d.fake.listAnswer = () => new Promise(() => undefined);
+  await openHandouts(d);
+  await seen(d, 'Loading handouts…');
+  await d.maps.getByText('The handouts did not load.').filter({ visible: true }).waitFor({ timeout: 15_000 });
+  d.fake.listAnswer = null;
+  await press(d.maps, 'Try again');
+  await seen(d, 'No handouts yet. Add a picture or a text to show at the table.');
+});
+
 test('the choice is remembered; fit, the load test and a missing picture stop showing', async (t) => {
   const d = await openDmWithFake(t, LAPTOP);
   d.fake.handouts = [textHandout('a', 'Old letter', 'Dear all'), {

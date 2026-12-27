@@ -5,6 +5,7 @@ import type { DmContext } from './context.ts';
 import { setText } from './dom.ts';
 import { MISSING, showBlocked, showOrHide } from './handout-bar.ts';
 import { createAddHandout, createHandoutPage, TOO_MANY_HANDOUTS } from './handout-edit.ts';
+import { GIVE_UP_MS } from './notes.ts';
 import {
   createNote, errorLine, h, icon, isOnScreen, keyedList, oneAtATime, pressButton, uid,
 } from './panel-ui.ts';
@@ -42,7 +43,7 @@ function createStore(ctx: DmContext, onChange: () => void): HandoutStore {
     wanted = false;
     asked = ctx.view()?.handouts.list;
     try {
-      const response = await fetch('/api/handouts');
+      const response = await fetch('/api/handouts', { signal: AbortSignal.timeout(GIVE_UP_MS) });
       const answer = response.ok ? readList(await response.json()) : null;
       if (!answer) throw new Error('No list');
       handouts = answer.handouts;
@@ -71,7 +72,11 @@ function createStore(ctx: DmContext, onChange: () => void): HandoutStore {
 /** `onList` says whether the list is the screen that shows, rather than one that leads back to it. */
 export function createHandouts(
   ctx: DmContext, onList?: (isList: boolean) => void,
-): { element: HTMLElement; shown(): void } {
+): {
+  element: HTMLElement; shown(): void;
+  /** The DM has signed out: nothing that was typed stays here. */
+  forget(): void;
+} {
   const element = h('div', { class: 'ho' });
   const store = createStore(ctx, () => update());
   const note = createNote(element);
@@ -223,5 +228,5 @@ export function createHandouts(
     if (entries.some((e) => e.isIntersecting)) update();
   }).observe(element);
   ctx.onChange(update);
-  return { element, shown: update };
+  return { element, shown: update, forget: page.forget };
 }

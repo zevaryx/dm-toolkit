@@ -16,13 +16,13 @@ export function createSeveral(ctx: DmContext, back: () => void, backTo = 'Tokens
   const undo = pressButton('Undo', { icon: 'undo' }, oneAtATime(async () => {
     const last = lastManyChange();
     if (!last || !ctx.live()) return;
-    const words = await undoHitPoints(ctx, last.id, last.tokenIds);
-    said = words;
-    announce(words);
+    const { text } = await undoHitPoints(ctx, last.id, last.tokenIds);
+    said = text;
+    announce(text);
     if (element.contains(document.activeElement) || document.activeElement === document.body) title.heading.focus();
     update();
   }));
-  /** What an undo from here did. Until the next change. */
+  /** What an undo from here did, or why it did not. Until the next change. */
   let said = '';
   const resultBox = h('div', { class: 'pn-note several-result' }, result, undo);
   const empty = h('p', { class: 'pn-empty' });
@@ -90,14 +90,16 @@ export function createSeveral(ctx: DmContext, back: () => void, backTo = 'Tokens
     setText(go.lastElementChild ?? go, ticked.size === 0 ? 'Hit points' : `Hit points for ${ticked.size}`);
     setOff(go, ticked.size === 0 || !ctx.live());
     const last = lastManyChange();
-    if (last) said = '';
-    setText(result, last?.text ?? said);
+    setText(result, said || (last?.text ?? ''));
     resultBox.hidden = result.textContent === '';
     undo.hidden = !last;
     setOff(undo, !ctx.live());
   }
   ctx.onChange(update);
-  onHpResult(update);
+  onHpResult(() => {
+    said = '';
+    update();
+  });
 
   return {
     element,

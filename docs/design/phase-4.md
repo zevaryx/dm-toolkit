@@ -160,7 +160,7 @@ All new commands have role `['dm']`. Except `fight.make` and `fight.add`, they w
 | `{ name: 'hp.undo'; changeId: string }` | Result `count` is how many were put back; none: `stale` |
 | `{ name: 'campaign.bloodied'; shown: boolean }` | |
 | `{ name: 'handout.text'; text: string; body: string }` | Adds a text handout named `text`. Result `id` |
-| `{ name: 'handout.edit'; handoutId: string; text: string; body: string \| null; base: string \| null }` | `body` and `base` are null for a picture. `stale` if `base` is not the saved version |
+| `{ name: 'handout.edit'; handoutId: string; text: string; body: string \| null; base: string \| null }` | `body` and `base` are null for a picture. `stale` if `base` is not the saved version, unless `body` is the saved text |
 | `{ name: 'handout.turn'; handoutId: string; turn: QuarterTurn }` | Pictures only. The final value, not a step |
 | `{ name: 'handout.show'; handoutId: string }` | Also for **Try again**. `busy` during fit or the load test |
 | `{ name: 'handout.hide'; handoutId: string }` | `stale` if another is up; ok if none is |
@@ -372,10 +372,11 @@ The request guard checks `Origin` only for POST. **Every write here is therefore
 | Case | Result |
 |---|---|
 | Both press Next at once | One step. The second gets `stale` and sees the new turn |
+| One presses Next or Previous within 1000 ms after the other did | `stale`, since the press was most likely meant for the turn before. Counted from the last step that Next or Previous made, in memory only. The device that made that step is not held up |
 | Both deal damage to one token | Both count |
 | Undo after a newer change to some of the tokens | Those stay, the others go back |
 | Both type in one note | The second gets 409 with the other text and chooses. **Keep mine** saves on the new version |
-| Answer to a note lost, sent again | The same text counts as saved, so there is no false conflict |
+| Answer to a note or a handout's text lost, sent again | The same text counts as saved, so there is no false conflict |
 | A takes down X as B shows Y | `stale`, Y stays |
 | Both make a fight | The second gets `stale` and sees the first |
 | Answer to a command lost | Never sent again by itself. The next view shows whether it counted |
@@ -444,9 +445,11 @@ export function saveNote(at: NotePlace, text: string, base: string | null): Prom
   { kind: 'saved'; version: string | null } | { kind: 'changed'; version: string | null; text: string } | { kind: 'gone' | 'failed' }>;
 ```
 - **First lines of a note.** The fight list calls `noteText` for the current entry only, and token details for the open token. A version always means the same text, so it is fetched once. Nothing is shown until it is there.
-- **Saving a note.** One save at a time, 1 s after typing stops. The next uses the version just returned. Failures are tried again every 3 s, and `beforeunload` warns while something is unsaved.
+- **Saving a note.** One save at a time, 1 s after typing stops. The next uses the version just returned. Failures are tried again every 3 s, and at once when the connection returns, which also gives up a save that still hangs. The browser may hold up to six connections that died with the network, so the first six tries after that are given up after 1 s instead of 10 s. A text that is too long is not tried again until it is changed. After a 401 nothing is sent until the DM has signed in again. `beforeunload` warns while something is unsaved.
 - **Result messages** come from the new view: every token whose `lastHpChange.id` is the result's `id` was changed, the rest were left out.
 - **Preview** uses `pictureBox`, `textBoxes` and `fitText` for the table's screen, else the saved fit's, else 1920 x 1080, with the corner of a video at the table. `Too long to read` appears if `fitText` gives less than `minLetterPx`, and then **Add** and **Save** are off.
+- **A handout's unsaved text and name** stay in memory by handout until they are saved, and `beforeunload` warns about them too.
+- **Signing out** forgets notes, drafts and cached texts, and loads the page again. When a sign-in only expires, the drafts stay.
 - **The handout list** is fetched when `handouts.list` changes and the list is on screen, one request at a time.
 
 ## 12. Work packages

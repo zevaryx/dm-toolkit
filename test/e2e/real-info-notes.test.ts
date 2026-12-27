@@ -1,5 +1,7 @@
 /** Notes and handouts on the real server, with a phone, a laptop and a table, and how fast a fight and a handout reach the table. */
 import assert from 'node:assert/strict';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Locator, Page } from 'playwright';
@@ -10,7 +12,7 @@ import {
 } from './info-rig.ts';
 import type { Dm, Table } from './info-rig.ts';
 import { fakeYouTube } from './helpers.ts';
-import { openPage, startBrowser, startDmClient, startProxy, startServer, until } from './real-helpers.ts';
+import { joinAsDm, openPage, sleep, startBrowser, startDmClient, startProxy, startServer, until } from './real-helpers.ts';
 
 // The app asks YouTube whether a video may be embedded. No test needs the internet.
 const realFetch = globalThis.fetch;
@@ -92,6 +94,101 @@ test('a note typed while the network is away and while the server restarts is sa
   assert.equal(await text(phone).inputValue(), 'Typed during the restart');
   assert.equal(await readBack(client, server.url, kira), 'Typed during the restart');
   assert.deepEqual(phone.problems, []);
+});
+
+test('a save that hangs is given up when the connection is back, and the note is saved within seconds', { timeout: 90_000 }, async (t) => {
+  const { server, browser, client } = await room(t);
+  const kira = await client.addToken({ text: 'Kira', at: { col: 10, row: 10 } });
+  const proxy = await startProxy(t, server.port);
+  const phone = await openDm(browser, proxy.url, PHONE);
+  await openNote(phone, 'Kira');
+  let tries = 0;
+  phone.page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().includes('/api/notes/')) tries += 1;
+  });
+  proxy.block();
+  await text(phone).fill('Typed as the network hung');
+  // The first try is given up after 10 s. The network is back just after the second one was sent.
+  await until(() => tries === 2, 'the second try', 20_000);
+  const back = Date.now();
+  proxy.unblock('discard');
+  await phone.page.locator('#status-text').getByText('Connected', { exact: true }).waitFor();
+  const connected = Date.now();
+  await until(async () => await readBack(client, server.url, kira) === 'Typed as the network hung', 'the save', 30_000);
+  t.diagnostic(`connected after ${connected - back} ms, saved ${Date.now() - connected} ms later`);
+  // One second for each dead connection that the browser still holds.
+  assert.ok(Date.now() - connected < 8000, `saved ${Date.now() - connected} ms after the connection was back`);
+  await seen(phone.sheet, 'Saved.');
+  assert.deepEqual(phone.problems, []);
+});
+
+/** Whether the page is still the one that this marked. */
+const mark = (dm: Dm): Promise<void> => dm.page.evaluate(() => void Object.assign(window, { marked: true }));
+const isMarked = (dm: Dm): Promise<boolean> => dm.page.evaluate(() => 'marked' in window);
+
+test('signing out forgets notes and drafts, saved or not, and loads the page again', { timeout: 60_000 }, async (t) => {
+  const { server, browser, client } = await room(t);
+  await client.addToken({ text: 'Kira', at: { col: 10, row: 10 } });
+  const laptop = await openDm(browser, server.url, LAPTOP);
+  await client.must({ name: 'handout.text', text: 'Letter', body: 'Come at dawn' });
+  await openHandouts(laptop);
+  await press(laptop.maps, 'Open Letter');
+  await field(laptop.maps, 'Text').fill('Not saved');
+  let sent = 0;
+  await laptop.page.route('**/api/notes/**', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    sent += 1;
+    return route.abort();
+  });
+  await openNote(laptop, 'Kira');
+  await text(laptop).fill('Secret of this DM');
+  await seen(laptop.sheet, 'Not saved yet. Trying again.');
+  await mark(laptop);
+  // A question before leaving would keep the page. There must be none.
+  let asked = 0;
+  laptop.page.on('dialog', (dialog) => {
+    asked += 1;
+    void dialog.dismiss();
+  });
+  await laptop.tab('Setup');
+  const signedOut = laptop.page.waitForResponse('**/api/signout');
+  await press(laptop.setup, 'Sign out this device');
+  await signedOut;
+  const before = sent;
+  await until(async () => !await isMarked(laptop).catch(() => true), 'a new page');
+  await laptop.page.getByRole('heading', { name: 'Join as DM' }).waitFor();
+  assert.equal(await laptop.page.getByText('This device needs the code again.').count(), 0);
+  await laptop.page.waitForTimeout(4000);
+  assert.deepEqual([asked, sent - before], [0, 0]);
+});
+
+test('a sign-in that ends keeps what was typed, sends nothing meanwhile, and saves it after the next one', { timeout: 60_000 }, async (t) => {
+  const { server, browser, client } = await room(t);
+  const kira = await client.addToken({ text: 'Kira', at: { col: 10, row: 10 } });
+  const phone = await openDm(browser, server.url, PHONE);
+  await openNote(phone, 'Kira');
+  const statuses: number[] = [];
+  phone.page.on('response', (r) => {
+    if (r.request().method() === 'POST' && r.url().includes('/api/notes/')) statuses.push(r.status());
+  });
+  await mark(phone);
+  // The server forgets its signed-in devices while the note waits.
+  await server.stop();
+  await text(phone).fill('Typed before the code was asked for');
+  await seen(phone.sheet, 'Not saved yet. Trying again.');
+  await rm(join(server.dataDir, 'devices.json'));
+  await server.start();
+  await phone.page.getByText('This device needs the code again.').waitFor();
+  await sleep(500);
+  const before = statuses.length;
+  await sleep(7000);
+  assert.equal(statuses.length, before, 'nothing is sent while signed out');
+  assert.ok(before <= 1 && statuses.every((status) => status === 401), statuses.join());
+
+  await joinAsDm(phone.page);
+  const other = await startDmClient(t, server.url);
+  await until(async () => await readBack(other, server.url, kira) === 'Typed before the code was asked for', 'the save');
+  assert.equal(await isMarked(phone), true, 'the same page');
 });
 
 test('a note of 5,000 emoji is kept whole, and one more is not taken', { timeout: 60_000 }, async (t) => {

@@ -23,6 +23,8 @@ export function createHpSheet(ctx: DmContext): {
   let current: Open | null = null;
   let sending = false;
   let undone = '';
+  /** A change that the server would not undo. */
+  let dead = '';
 
   const now = h('p', { class: 'hp-now' });
   const temporary = h('p', { class: 'hp-temp' });
@@ -62,10 +64,15 @@ export function createHpSheet(ctx: DmContext): {
     const mine = current;
     const one = only();
     if (!mine || !one?.lastHpChange || !ctx.live()) return;
-    const words = await undoHitPoints(ctx, one.lastHpChange.id, [one.id]);
-    announce(words);
+    const { id } = one.lastHpChange;
+    setText(error, '');
+    const { kind, text } = await undoHitPoints(ctx, id, [one.id]);
+    if (kind === 'dead') dead = id;
+    if (kind === 'done') announce(text);
+    else if (current !== mine) ctx.message(text);
     if (current !== mine) return;
-    undone = words;
+    if (kind === 'done') undone = text;
+    else setText(error, text);
     render();
     number.focus({ preventScroll: true });
   }));
@@ -174,7 +181,7 @@ export function createHpSheet(ctx: DmContext): {
     if (!live && amount !== null) setText(error, 'Not connected. Trying again.');
     else if (live && error.textContent === 'Not connected. Trying again.') setText(error, '');
 
-    const before = one?.lastHpChange ?? null;
+    const before = one?.lastHpChange && one.lastHpChange.id !== dead ? one.lastHpChange : null;
     lastRow.hidden = !before && undone === '';
     setText(last, before ? `Last change: ${changeWords(before)}.` : undone);
     undo.hidden = !before;

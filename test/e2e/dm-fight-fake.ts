@@ -321,7 +321,10 @@ export async function fakeFight(page: Page): Promise<FightFake> {
           server.send(data);
           return;
         }
-        const result = error ? no(error) : run(cmd);
+        // Only the tokens of the open map can be added. Lines have nothing to do with a map.
+        const isElsewhere = cmd.name === 'fight.add' && cmd.groups.length > 0
+          && cmd.fightId === fake.fight?.id && fake.fight.mapId !== latestDm()?.open.id;
+        const result = error ? no(error) : isElsewhere ? no('stale') : run(cmd);
         // As the real server does: the view first, then the answer.
         if (result.ok) fake.push();
         toPage?.({ t: 'result', id, result });

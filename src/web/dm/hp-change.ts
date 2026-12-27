@@ -99,17 +99,27 @@ export async function changeHitPoints(
   }
   if (found.length > 0) {
     const ids = found.map((one) => one.id);
-    actions.push({ text: 'Undo', icon: 'undo', run: () => void undoHitPoints(ctx, id, ids).then((words) => ctx.message(words)) });
+    actions.push({ text: 'Undo', icon: 'undo', run: () => void undoHitPoints(ctx, id, ids).then((undone) => ctx.message(undone.text)) });
   }
   ctx.message(text, actions);
   return null;
 }
 
-/** Puts back what this change did, but for tokens that were changed again since. Returns the result in words. */
-export async function undoHitPoints(ctx: DmContext, changeId: string, tokenIds: readonly string[]): Promise<string> {
+export interface Undone {
+  /** `dead`: there is nothing left to undo, now or later. */
+  kind: 'done' | 'dead' | 'failed';
+  text: string;
+}
+/** Puts back what this change did, but for tokens that were changed again since. */
+export async function undoHitPoints(ctx: DmContext, changeId: string, tokenIds: readonly string[]): Promise<Undone> {
   const before = tokenIds.map((id) => creature(ctx.view(), id)).filter((one) => one !== null);
   const result = await ctx.send({ name: 'hp.undo', changeId });
-  if (!result.ok) return result.error === 'stale' ? 'Not undone. The hit points were changed again since.' : errorText(result.error);
+  if (!result.ok && result.error !== 'stale') return { kind: 'failed', text: errorText(result.error) };
+  if (!result.ok) {
+    // Changed again since, or forgotten by the server, which does not say which.
+    if (manyChange?.id === changeId) setMany(null);
+    return { kind: 'dead', text: 'This can no longer be undone.' };
+  }
   const back = before.filter((one) => one.lastHpChange?.id === changeId);
   const newer = before.filter((one) => one.lastHpChange?.id !== changeId).map(({ name }) => name);
   setMany(null);
@@ -118,6 +128,7 @@ export async function undoHitPoints(ctx: DmContext, changeId: string, tokenIds: 
   const done = tokenIds.length === 1 && first
     ? `${first.name}: undone. ${now?.hp ? `${hpWords(now.hp)} now.` : 'No hit points.'}`
     : `Undone for ${result.count ?? back.length} ${(result.count ?? back.length) === 1 ? 'token' : 'tokens'}.`;
-  return newer.length === 0 ? done
+  const text = newer.length === 0 ? done
     : `${done} ${nameList(newer)} ${newer.length === 1 ? 'was changed again since and stays as it is' : 'were changed again since and stay as they are'}.`;
+  return { kind: 'done', text };
 }

@@ -123,6 +123,10 @@ test('a text is added, edited and shown; the table gets no name', async (t) => {
   assert.equal(r.view().handouts.up?.name, 'Old letter');
   assert.notEqual(r.view().handouts.list, list);
   await fails(r.dm({ name: 'handout.edit', handoutId: id, text: 'x', body: 'x', base: version }), 'stale');
+  // Sent again after a lost answer.
+  const second = row()?.text?.version;
+  await ok(r.dm({ name: 'handout.edit', handoutId: id, text: 'Old letter', body: 'Do not come.', base: version }));
+  assert.deepEqual(row()?.text, { body: 'Do not come.', version: second });
   await fails(r.dm({ name: 'handout.edit', handoutId: id, text: 'x', body: null, base: null }), 'not-allowed');
   await fails(r.dm({ name: 'handout.edit', handoutId: id, text: 'x', body: ' ', base: row()?.text?.version ?? '' }), 'bad-text');
   await fails(r.dm({ name: 'handout.turn', handoutId: id, turn: 90 }), 'not-allowed');

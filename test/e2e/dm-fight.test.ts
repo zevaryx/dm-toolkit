@@ -532,6 +532,32 @@ test('no hit points yet, a new maximum, temporary ones, and Undo in the screen',
   assert.ok(await sheet.isHidden());
 });
 
+test('an Undo that fails says so in the screen, and goes if it can never work', async (t) => {
+  const d = await dm(t);
+  const { fake, page, sheet, tokens } = d;
+  await party(d);
+  fake.setHp('Goblin 1', 20, 30);
+  fake.other({ name: 'hp.change', what: 'damage', amount: 3, targets: [{ id: fake.id('Goblin 1'), half: false }] });
+  await tab(page, 'Tokens');
+  await button(tokens, /^Goblin 1,/).click();
+  await button(tokens, /^Hit points 17 of 30/).click();
+  await ready(sheet);
+  fake.failNext('hp.undo', 'save-failed');
+  await press(sheet, 'Undo');
+  await until(async () => await sheet.getByRole('alert').textContent() !== '', 'the reason');
+  await seen(sheet, 'Last change: 3 damage.');
+  fake.failNext('hp.undo', 'stale');
+  await press(sheet, 'Undo');
+  await seen(sheet, 'This can no longer be undone.');
+  assert.equal(await button(sheet, 'Undo').count(), 0);
+  // A newer change has its own.
+  fake.other({ name: 'hp.change', what: 'heal', amount: 1, targets: [{ id: fake.id('Goblin 1'), half: false }] });
+  await seen(sheet, 'Last change: 1 healed.');
+  await press(sheet, 'Undo');
+  await seen(sheet, 'Goblin 1: undone. 17 of 30 now.');
+  assert.deepEqual(d.problems, []);
+});
+
 test('what fails or is offline sends nothing later, and the number stays', async (t) => {
   const d = await dm(t, PHONE);
   const { fake, fight, page, sheet } = d;

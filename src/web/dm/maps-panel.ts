@@ -42,7 +42,10 @@ function remember(value: What): void {
 
 const squares = ({ cols, rows }: { cols: number; rows: number }): string => `${cols} x ${rows} squares`;
 
-export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: DmContext): void {
+export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: DmContext): {
+  /** The DM has signed out: nothing that was typed for a handout stays here. */
+  forget(): void;
+} {
   const note = createNote(host);
   const problem = errorLine();
   const say = (text: string): void => {
@@ -462,4 +465,5 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
   showWhat(remembered());
   onWidth(update);
   ctx.onChange(update);
+  return { forget: handouts.forget };
 }

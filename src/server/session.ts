@@ -42,6 +42,8 @@ export type { Urgency } from './setup.ts';
 
 /** The view lists the newest ones only. */
 const BACKUPS_LISTED = 50;
+/** For this long after Next or Previous on one device, a press on another was meant for the turn before. */
+const TURN_GAP_MS = 1000;
 
 export interface Session {
   handle(actor: Actor, cmd: Command): Promise<Result>;
@@ -123,6 +125,8 @@ export function createSession(o: SessionOptions): Session {
   /** Uploads, image jobs and backups. A restore waits for none of them: it is refused. */
   let jobs = 0;
   let restoring = false;
+  /** The last step by Next or Previous. */
+  let lastStep: { clientId: string; at: number } | null = null;
   let state: CampaignState = db.change((sql) => readState(sql, []));
   const desk = createSoundDesk({
     db, files: o.soundFiles, now: o.now, checkVideo: o.checkVideo,
@@ -311,7 +315,8 @@ export function createSession(o: SessionOptions): Session {
 
   function addFighters(actor: Actor, cmd: Named<'fight.add'>): Result {
     const { fight } = state;
-    if (fight?.id === cmd.fightId) openMap(actor, fight.mapId); // only its tokens are in the view
+    // Only the tokens of the open map are in the view. Lines have nothing to do with a map.
+    if (cmd.groups.length > 0 && fight?.id === cmd.fightId) openMap(actor, fight.mapId);
     return save((sql) => addToFight(sql, cmd, roll));
   }
 
@@ -320,6 +325,17 @@ export function createSession(o: SessionOptions): Session {
       if (fight.id !== fightId) throw new Refused('stale');
       return fights.start(fight);
     });
+  }
+
+  function stepTurn(actor: Actor, step: (fight: fights.Fight) => fights.Fight): Result {
+    const result = save((sql) => changeFight(sql, (fight) => {
+      if (lastStep && lastStep.clientId !== actor.clientId && o.now() - lastStep.at <= TURN_GAP_MS) {
+        throw new Refused('stale');
+      }
+      return step(fight);
+    }));
+    lastStep = { clientId: actor.clientId, at: o.now() };
+    return result;
   }
 
   function changeHitPoints(cmd: Named<'hp.change'>): Result {
@@ -402,6 +418,7 @@ export function createSession(o: SessionOptions): Session {
     await o.soundFiles.look();
     history.clear();
     hpHistory.clear();
+    lastStep = null;
     presence.follow(null);
     presence.dropMeasure();
     handouts.reload(); // reads the state too
@@ -509,8 +526,8 @@ export function createSession(o: SessionOptions): Session {
         return save((sql) => makeFight(sql, cmd, roll));
       case 'fight.add': return addFighters(actor, cmd);
       case 'fight.start': return save((sql) => startFight(sql, cmd.fightId));
-      case 'fight.next': return save((sql) => changeFight(sql, (f) => fights.next(f, cmd.seen)));
-      case 'fight.previous': return save((sql) => changeFight(sql, (f) => fights.previous(f, cmd.seen)));
+      case 'fight.next': return stepTurn(actor, (f) => fights.next(f, cmd.seen));
+      case 'fight.previous': return stepTurn(actor, (f) => fights.previous(f, cmd.seen));
       case 'fight.score': return save((sql) => changeFight(sql, (f) => fights.setScore(f, cmd.entryId, cmd.score)));
       case 'fight.move': return save((sql) => changeFight(sql, (f) => fights.moveBefore(f, cmd.entryId, cmd.beforeId)));
       case 'fight.out': return save((sql) => changeFight(sql, (f) => fights.setOut(f, cmd.entryId, cmd.out)));

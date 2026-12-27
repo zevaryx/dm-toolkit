@@ -13,7 +13,7 @@ import { MISSING, showBlocked, showOrHide } from './handout-bar.ts';
 import type { HandoutStore } from './handouts.ts';
 import { limitText } from './notes.ts';
 import {
-  choice, errorLine, errorText, h, icon, oneAtATime, pressButton, screenTitle, textField, tidy, uid,
+  choice, errorLine, errorText, h, icon, isOnScreen, oneAtATime, pressButton, screenTitle, textField, tidy, uid,
 } from './panel-ui.ts';
 import { checkFile, nameFromFile, NO_NAME, startHandoutUpload, TOO_MANY_HANDOUTS } from './upload.ts';
 import type { HandoutUpload } from './upload.ts';
@@ -326,10 +326,18 @@ export function createAddHandout(ctx: DmContext, o: {
 
 // ---- One handout
 
+/** What was typed for a handout that is not on the screen, and not saved. */
+interface Draft { saved: HandoutInfo; conflict: HandoutInfo | null; name: string; body: string }
+
 export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
   back(handoutId: string): void; deleted(name: string): void;
-}): { element: HTMLElement; open(handoutId: string): void; focus(): void; update(): void } {
+}): {
+  element: HTMLElement; open(handoutId: string): void; focus(): void; update(): void;
+  /** Drops everything that was typed. */
+  forget(): void;
+} {
   let id = '';
+  const drafts = new Map<string, Draft>();
   /** What the server last said, which the fields started from. Null until the list has it. */
   let saved: HandoutInfo | null = null;
   /** The other device's text, while this one has typed something else. */
@@ -415,8 +423,12 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
       return;
     }
     store.load(true);
-    saved = null;
-    id = '';
+    drafts.delete(handoutId);
+    // Another one may have been opened since.
+    if (id === handoutId) {
+      saved = null;
+      id = '';
+    }
     o.deleted(was);
   }));
 
@@ -426,6 +438,7 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
 
   const nameChanged = (): boolean => saved !== null && tidy(name.input.value) !== saved.name;
   const bodyChanged = (): boolean => !!saved?.text && bodyOf(body.input.value) !== saved.text.body;
+  const isUnsaved = (): boolean => nameChanged() || bodyChanged();
 
   function fill(from: HandoutInfo): void {
     saved = from;
@@ -436,6 +449,35 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
     body.fail('');
   }
 
+  /** Leaves this handout. What was typed and not saved is kept for when it is opened again. */
+  function keep(): void {
+    if (saved && isUnsaved()) drafts.set(id, { saved, conflict, name: name.input.value, body: body.input.value });
+    saved = null;
+    conflict = null;
+    turning = null;
+    followed = null;
+    name.input.value = '';
+    body.input.value = '';
+  }
+  function restore(): void {
+    const draft = drafts.get(id);
+    if (!draft) return;
+    drafts.delete(id);
+    fill(draft.saved);
+    conflict = draft.conflict;
+    name.input.value = draft.name;
+    body.input.value = draft.body;
+  }
+  /** A save was answered after its handout had left the screen. */
+  function settle(handoutId: string, newName: string, words: string | null): void {
+    const draft = drafts.get(handoutId);
+    if (!draft) return;
+    const { text } = draft.saved;
+    // The new version comes with the list, once it is opened again.
+    draft.saved = { ...draft.saved, name: newName, text: text && words !== null ? { ...text, body: words } : text };
+    if (tidy(draft.name) === newName && (words === null || bodyOf(draft.body) === words)) drafts.delete(handoutId);
+  }
+
   /** Takes what has changed elsewhere into the fields that were not typed in. */
   function follow(now: HandoutInfo): void {
     if (!saved) {
@@ -444,7 +486,9 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
     }
     const keepBody = bodyChanged();
     if (!nameChanged()) name.input.value = now.name;
-    if (keepBody && now.text && saved.text && now.text.body !== saved.text.body) {
+    // What the server has may be what was typed here, saved by a try whose answer was lost.
+    const isMine = now.text?.body === bodyOf(body.input.value);
+    if (keepBody && !isMine && now.text && saved.text && now.text.body !== saved.text.body) {
       // The base stays, so that Save cannot go over a text that was not seen.
       conflict = now;
       saved = { ...now, text: saved.text };
@@ -474,7 +518,10 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
     const result = await ctx.send({
       name: 'handout.edit', handoutId, text: newName, body: words, base: saved.text?.version ?? null,
     });
-    if (handoutId !== id) return;
+    if (handoutId !== id) {
+      if (result.ok) settle(handoutId, newName, words);
+      return;
+    }
     if (!result.ok) {
       if (result.error === 'stale') store.load(true);
       setText(problem, result.error === 'stale' ? CHANGED : errorText(result.error, { 'bad-name': NO_NAME }));
@@ -547,16 +594,23 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
     remove.disabled = !live;
   }
 
+  /** Of a handout that was deleted, only what is still on the screen can be copied. */
+  const isLost = (handoutId: string): boolean => store.all() !== null && !store.get(handoutId);
+  window.addEventListener('beforeunload', (e) => {
+    const isHere = isUnsaved() && (!isLost(id) || isOnScreen(element));
+    if (!isHere && [...drafts.keys()].every(isLost)) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
+
   return {
     element,
     open(handoutId) {
       // What was typed for this one and not saved is still here.
-      if (handoutId !== id || (!nameChanged() && !bodyChanged())) {
+      if (handoutId !== id || !isUnsaved()) {
+        keep();
         id = handoutId;
-        saved = null;
-        followed = null;
-        conflict = null;
-        turning = null;
+        restore();
         setText(title.heading, store.get(id)?.name ?? 'Handout');
       }
       setText(problem, '');
@@ -565,5 +619,11 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
     },
     focus: () => title.heading.focus(),
     update,
+    forget() {
+      drafts.clear();
+      id = '';
+      saved = null;
+      keep();
+    },
   };
 }

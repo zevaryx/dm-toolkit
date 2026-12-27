@@ -100,6 +100,7 @@ Opens from a row, a selected token or the token's details. It fits on a common p
 - **No hit points yet:** `No hit points yet. Type the maximum.` and **Set maximum** is the main button. The first time, current becomes the maximum. Later, current only drops if it is above the new maximum.
 - **Damage** takes temporary hit points first and stops at 0. **Heal** stops at the maximum. **Temporary** replaces the old number; 0 removes them.
 - After a press the sheet closes and a message at the top says `Goblin 1: 8 damage. 4 of 12 left.` with **Undo**, for 10 s. With temporary ones: `8 damage, 5 of it temporary. 9 of 12 left.` Undo stays in the Hit points screen, one change per token.
+- When there is nothing left to undo, as after a newer change or a restart: `This can no longer be undone.`, on the screen where Undo was pressed, and that Undo goes.
 - Failed: the sheet stays open with the number, and `Not sent. Try again.` A held Enter counts once.
 
 **At 0** nothing happens by itself. The message is `Goblin 1 is at 0 hit points.` with **Take out of the fight** (only for a monster in the fight) and **Undo**. The row says `0 of 12` and `Down`. A player at 0 keeps their turn, because they may roll death saves.

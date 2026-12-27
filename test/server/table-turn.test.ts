@@ -1,6 +1,7 @@
 /** The fight in the session: its commands, and the turn that players see (docs/design/phase-4.md, section 7). */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { TestContext } from 'node:test';
 import type { DmFight, FightEntry, FightGroup } from '../../src/shared/protocol.ts';
 import { campaignRig, DM2, fails, ok, TABLE } from './campaign-rig.ts';
@@ -127,6 +128,39 @@ test('two devices press Next at once: one step', async (t) => {
   const results = await Promise.all([r.dm({ name: 'fight.next', seen }), r.dm2({ name: 'fight.next', seen })]);
   assert.deepEqual(results, [{ ok: true }, { ok: false, error: 'stale' }]);
   assert.equal(r.now(), 'Kira');
+});
+
+test('Next or Previous on another device within a second of the last step is stale; the same device goes on', async (t) => {
+  const r = await fightRig(t);
+  await start(r);
+  r.session.dmJoined(DM2.connId, DM2.clientId);
+  const seen = (): { round: number; entryId: string } => ({ round: r.fight().round, entryId: r.fight().turnId ?? '' });
+  for (const [step, name] of [['next', 'Kira'], ['next', 'Lair'], ['previous', 'Kira']] as const) {
+    await ok(r.dm({ name: `fight.${step}`, seen: seen() }));
+    assert.equal(r.now(), name);
+    for (const other of ['fight.next', 'fight.previous'] as const) await fails(r.dm2({ name: other, seen: seen() }), 'stale');
+    assert.equal(r.now(), name);
+  }
+  // A press that was refused does not make the wait longer, nor hold up the first device.
+  await sleep(1050);
+  await ok(r.dm2({ name: 'fight.next', seen: seen() }));
+  await fails(r.dm({ name: 'fight.next', seen: seen() }), 'stale');
+  await ok(r.dm2({ name: 'fight.next', seen: seen() }));
+  assert.equal(r.now(), 'big rat');
+  await ok(r.dm({ name: 'fight.end', fightId: r.fight().id }));
+  await fails(r.dm({ name: 'fight.next', seen: { round: 1, entryId: 'none' } }), 'no-fight');
+});
+
+test('a line is added whichever map is open; tokens need the map of the fight', async (t) => {
+  const r = await fightRig(t);
+  const fightId = r.fight().id;
+  const extra = await r.add({ kind: 'monster', name: 'Bat' });
+  const cave = await ok(r.dm({ name: 'map.starter', starterId: 'cave' }));
+  await ok(r.dm({ name: 'map.open', mapId: cave }));
+  await ok(r.dm({ name: 'fight.add', fightId, groups: [], lines: [{ text: 'Flood', score: 1 }] }));
+  assert.equal(r.fight().entries.at(-1)?.name, 'Flood');
+  await fails(r.dm({ name: 'fight.add', fightId, groups: [group([extra.id], 3)], lines: [{ text: 'Fire', score: 1 }] }), 'stale');
+  await fails(r.dm({ name: 'fight.add', fightId: 'none', groups: [], lines: [{ text: 'Fire', score: 1 }] }), 'stale');
 });
 
 test('the order, deleted tokens and maps', async (t) => {

@@ -63,14 +63,15 @@ export function addHandout(sql: DatabaseSync, handout: NewHandout): string {
   return id;
 }
 
+/** The same text as saved is no conflict, so that an edit sent again after a lost answer is accepted. */
 export function editHandout(sql: DatabaseSync, cmd: CommandOf<'handout.edit'>): void {
   const { text: saved } = need(sql, cmd.handoutId);
   const name = goodName(cmd.text);
   if ((saved === null) !== (cmd.body === null)) throw new Refused('not-allowed');
   if (saved !== null && cmd.body !== null) {
-    if (cmd.base !== saved.version) throw new Refused('stale');
     const body = goodBody(cmd.body);
     if (body !== saved.body) {
+      if (cmd.base !== saved.version) throw new Refused('stale');
       sql.prepare('UPDATE handout SET body = ?, version = ? WHERE id = ?').run(body, newId(), cmd.handoutId);
     }
   }

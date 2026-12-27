@@ -362,9 +362,8 @@ test('two devices press Next at the same time, twice each: nobody is skipped', {
   assert.equal(turn(client), '2 Ann');
 });
 
-// Bug: the page takes a press as meant for the turn it shows, however new that is. When both devices are pressed for
-// the same creature 0.1 to 0.2 s apart, the second page has just changed, and the next creature is passed over.
-test('Next pressed on a second device just after the first one skips nobody', { timeout: 60_000, todo: 'the second press goes on a turn' }, async (t) => {
+// The page takes a press as meant for the turn it shows, however new that is, so the server holds up the second device.
+test('Next pressed on a second device just after the first one skips nobody', { timeout: 60_000 }, async (t) => {
   const { server, browser, client } = await room(t);
   for (const [i, text] of ['Ann', 'Bob', 'Cid'].entries()) await client.addToken({ text, at: { col: 8 + i * 2, row: 10 } });
   await startFight(client, { Ann: 20, Bob: 19, Cid: 18 });
@@ -501,6 +500,13 @@ test('a fight goes on while other maps are open and at the table, and ends with 
   await until(() => phone.view().open.id === cave, 'the cave');
   await phone.tab('Initiative');
   await seen(phone.fight, 'This fight is on "Sample map".');
+  await press(phone.fight, 'More');
+  await press(phone.fight, 'Add to fight');
+  await press(phone.fight, 'Add a line');
+  await field(phone.fight, 'Name').fill('Flood');
+  await field(phone.fight, 'Number').fill('1');
+  await press(phone.fight, 'Add');
+  await until(() => order(phone).at(-1) === 'Flood', 'the line, from another map');
   assert.equal(await table.words(), "Kira's turn");
   await change(phone, 'Goblin 1', '12', 'Damage');
   await phone.message.getByText('Goblin 1 is at 0 hit points.').waitFor();
@@ -533,9 +539,7 @@ test('Bloodied reaches the table only while the setting is on', { timeout: 60_00
   assert.deepEqual([...phone.problems, ...table.problems], []);
 });
 
-// Bug: undoHitPoints returns the reason, but Several tokens keeps showing the last change, so only a screen reader
-// is told. The reason is wrong too after a restart: nothing was changed since, the app has forgotten the change.
-test('Undo in Several tokens says on the screen when it could not undo', { timeout: 60_000, todo: 'the press seems to do nothing' }, async (t) => {
+test('Undo in Several tokens says on the screen when it could not undo', { timeout: 60_000 }, async (t) => {
   const { server, browser, client } = await room(t);
   await client.addToken({ text: 'Kira', at: { col: 10, row: 10 }, hp: 30 });
   await client.addToken({ text: 'Tom', at: { col: 12, row: 10 }, hp: 30 });
@@ -551,6 +555,6 @@ test('Undo in Several tokens says on the screen when it could not undo', { timeo
   // Another device changes both, so that there is nothing left to undo.
   for (const name of ['Kira', 'Tom']) await client.must({ name: 'hp.change', what: 'heal', amount: 1, targets: [{ id: client.tokenId(name), half: false }] });
   await press(fight, 'Undo');
-  await until(async () => (await laptop.page.locator('#live').textContent())?.includes('Not undone.') ?? false, 'the answer');
-  assert.ok(await fight.getByText(/^Not undone\./).isVisible(), 'the reason is on the screen');
+  await seen(fight, 'This can no longer be undone.');
+  assert.equal(await button(fight, 'Undo').count(), 0, 'the Undo that does nothing is gone');
 });

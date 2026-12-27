@@ -70,6 +70,23 @@ test('saves go one at a time, each from the version before', async (t) => {
   assert.equal(d.fake.notes.get(place(d))?.text, 'one two');
 });
 
+test('a save that is on its way when the page is left is sent once more, so that it outlives the page', async (t) => {
+  const d = await openDmWithFake(t, LAPTOP);
+  await openMapNote(d);
+  d.fake.noteFault = 'hold';
+  await box(d).fill('Last words');
+  await until(() => d.fake.posts.length === 1, 'the save');
+  await d.page.evaluate(() => {
+    for (let i = 0; i < 2; i += 1) window.dispatchEvent(new Event('pagehide'));
+  });
+  await until(() => d.fake.posts.length === 2, 'the copy');
+  assert.deepEqual(d.fake.posts[1], d.fake.posts[0]);
+  d.fake.release();
+  await state(d, 'Saved.');
+  assert.equal(d.fake.posts.length, 2);
+  assert.equal(await d.sheet.getByText('This note was changed on another device.').isVisible(), false);
+});
+
 test('offline, the text stays, the page warns, and it is sent when the connection returns', async (t) => {
   const d = await openDmWithFake(t, PHONE);
   await openMapNote(d);
@@ -188,6 +205,29 @@ test('a full note says so, and the screen fits a narrow phone with large text', 
   await d.page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%'));
   await box(d).scrollIntoViewIfNeeded();
   await checkLayout(d.page, d.sheet);
+});
+
+test('a keyboard that composes: what is cut at the end leaves the draft too, and a text too long is not sent again', async (t) => {
+  const d = await openDmWithFake(t, PHONE);
+  await openMapNote(d);
+  const full = 'This note is full. 5,000 characters is the most.';
+  // As such a keyboard does it: no input event comes after the end.
+  await box(d).evaluate((e: HTMLTextAreaElement) => {
+    e.focus();
+    e.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    e.value = 'a'.repeat(5003);
+    e.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+  });
+  await d.sheet.getByText(full).filter({ visible: true }).first().waitFor();
+  await d.page.waitForTimeout(4500);
+  assert.deepEqual(d.fake.posts.map((p) => p.text.length), [5003], 'sent once');
+  assert.equal(await d.sheet.getByText('Not saved yet. Trying again.').isVisible(), false);
+  assert.equal(await warns(d.page), true);
+  await box(d).evaluate((e) => e.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
+  await state(d, 'Saved.');
+  assert.equal((await box(d).inputValue()).length, 5000);
+  assert.deepEqual(d.fake.posts.map((p) => p.text.length), [5003, 5000]);
+  assert.equal(await d.sheet.getByText(full).filter({ visible: true }).count(), 1);
 });
 
 test('a map with a note says that it is deleted too, and that the fight on it ends', async (t) => {

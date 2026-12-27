@@ -121,7 +121,7 @@ const output = createOutput({
   room: WIDE,
 });
 const soundPanel = createSoundPanel(el('sound'), ctx, output);
-createMapsPanel(el('maps'), el('grid-steps'), ctx);
+const mapsPanel = createMapsPanel(el('maps'), el('grid-steps'), ctx);
 createCampaignPanel(el('campaign'), el('backups'), ctx);
 const setup = createSetup(send, () => {
   showTab('setup');
@@ -259,6 +259,7 @@ function onStatus(status: ConnStatus): void {
     signedOut(signingOut ? 'none' : 'expired');
     return;
   }
+  if (status.state === 'connected') noteSheet.connected();
   // "connected" changes nothing yet: the picture is current only once a view arrives.
   if (status.state === 'connected') return;
   if (status.state === 'lost') output.lost(Date.now() - status.since);
@@ -347,6 +348,12 @@ function start(): void {
 
 function signedOut(state: 'none' | 'expired'): void {
   window.clearTimeout(linkTimer);
+  if (state === 'none') {
+    noteSheet.forget();
+    mapsPanel.forget();
+  } else {
+    noteSheet.signedOut();
+  }
   closeSheet();
   const old = connection;
   connection = null;
@@ -370,13 +377,22 @@ button('sign-out').addEventListener('click', async () => {
   // The server closes this device's sockets as it signs out; that must not read as "expired".
   signingOut = true;
   setText(el('signout-error'), '');
-  const failed = (): void => setText(el('signout-error'), 'Not sent. Try again.');
+  /** The answer may be lost although the server has signed this device out and closed its connection. */
+  const failed = (): void => {
+    if (!connection) window.location.reload();
+    else setText(el('signout-error'), 'Not sent. Try again.');
+  };
   try {
     const response = await fetch('/api/signout', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
     });
-    if (response.ok) signedOut('none');
-    else failed();
+    if (response.ok) {
+      signedOut('none');
+      // Nothing of the campaign stays in the page's memory for whoever has the device next.
+      window.location.reload();
+    } else {
+      failed();
+    }
   } catch {
     failed();
   }
