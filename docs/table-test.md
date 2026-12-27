@@ -1,6 +1,6 @@
 # Table test
 
-Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase 2, and steps 13 to 20 try phase 3 (sound). Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
+Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase 2, steps 13 to 20 try phase 3 (sound), and steps 21 to 27 try phase 4 (fights, handouts and notes). Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
 
 **Before you start**
 
@@ -10,6 +10,7 @@ Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase
 - Steps 2 to 6 need a token. If the map has none, open **Tokens** on the DM page and add a player.
 - For steps 8 to 12, also have a mouse on the table computer, and a large map picture on the laptop and on a phone.
 - For steps 13 to 20, also have internet access, a YouTube link added on the **Sound** tab (**Add sound**), and the speakers you play with, if you use any.
+- For steps 21 to 27, also have a revealed map at the table with two players and two monsters on it, and a YouTube link added on the **Sound** tab.
 
 ## 1. Laptop and phones open the app
 
@@ -196,6 +197,62 @@ Nobody has yet judged by ear whether these are good enough.
 
 **If it fails, write down:** the name of each sound to replace or change, and why.
 
+## 21. A fight run from the phone
+
+**Do:** Use only a phone. Show both monsters to players. Open **Initiative**, press **New fight**, type the players' totals, press **Make the order**, then **Start round 1**. Go through two rounds with **Next turn**, from the **Initiative** and **Map** tabs. Give a monster hit points with **Set maximum**, then use **Damage**, **Heal** and **Undo**. Use **Several tokens** with one **Half**.
+
+**Expect:** You can do it all one-handed without losing your place. The table shows each new turn at once, and never shows a hit point number.
+
+**If it fails, write down:** which phone, the step, what you pressed and what happened.
+
+## 22. The turn words and arrowheads from all sides
+
+**Do:** With the fight running, sit where each player sits. Look at the turn words and the four arrowheads. Try a token on a light and a dark part of the map, and at 1 inch and at smaller squares.
+
+**Expect:** From every seat you can tell whose turn it is and which token it is. You can read the words at one of the two long edges.
+
+**If it fails, write down:** which seat, the scale, and what was hard to see or read.
+
+## 23. A hidden creature's turn
+
+**Do:** End any fight. Hide one monster. Start a new fight with that monster ticked, and type numbers so that its turn comes between two others. Press **Next turn** to reach it and watch the table. Press **Next turn** again.
+
+**Expect:** On the hidden monster's turn, nothing at the table changes. The last turn stays, and your list says the table still shows it. The next press moves the mark as usual. Nobody watching the table can tell that a turn was there.
+
+**If it fails, write down:** what changed at the table, and when.
+
+## 24. A text handout from both long sides
+
+**Do:** In **Maps**, choose **Handouts**, add a **Text** handout of a few sentences and press **Show at table**. Read it from each long side, then from each short end. Try a second one close to the 600 character limit.
+
+**Expect:** Everyone on a long side reads it the right way up without leaning in. Take note of how it reads from the short ends.
+
+**If it fails, write down:** which seat, how long the text was, and what was hard to read.
+
+## 25. A photo from a phone
+
+**Do:** On each phone, add a picture handout with **Take a photo**. Take one with the phone upright and one with it on its side. Show each at the table and press **Turn**.
+
+**Expect:** The photo appears the right way up, whole, within about a second. **Turn** moves it a quarter turn. **Take down** brings the map back at once.
+
+**If it fails, write down:** which phone, how you held it, what the table showed and any message.
+
+## 26. A handout with a YouTube video up
+
+**Do:** Play your video with **Show on the table** ticked. Show a text handout, then a picture handout. Press **Move video** four times for each. Watch for a few minutes.
+
+**Expect:** The video keeps playing and never covers the handout. Both stay readable in every corner.
+
+**If it fails, write down:** which handout and corner, what was covered or too small, and whether the video stuttered.
+
+## 27. Notes from two devices
+
+**Do:** Open the same token's note on the laptop and on a phone. Type on one and wait for `Saved.` Then type on both at nearly the same time.
+
+**Expect:** The other device shows the first change. After typing on both, one device says `This note was changed on another device.` **Use that one** and **Keep mine** each do what they say. No note reaches the table.
+
+**If it fails, write down:** which device, what you typed, what each showed and what was lost.
+
 ## Results
 
 Copy this and fill it in.
@@ -232,6 +289,14 @@ iPhone and browser:
 18. Projector or speaker sound:      pass / fail -
 19. Wi-Fi drop with sound:           pass / fail -
 20. Starter sounds good enough:      yes / no - which to change
+21. Fight run from the phone:        pass / fail -
+22. Turn words and arrowheads:       pass / fail - seat
+23. Hidden creature's turn:          pass / fail -
+24. Text handout from long sides:    pass / fail -
+    from the short ends:             
+25. Photo from a phone:              pass / fail - Android    iPhone
+26. Handout with a video up:         pass / fail -
+27. Notes from two devices:          pass / fail -
 
 Notes:
 ```
