@@ -1,0 +1,154 @@
+/** The handout at the table: black over the whole map, flat to the screen, clear of the video. */
+import type { Size } from '../../shared/camera.ts';
+import { pictureBox, textBoxes } from '../../shared/handout-box.ts';
+import type { Box } from '../../shared/handout-box.ts';
+import type { ScreenCorner, TableHandout, TableStatus } from '../../shared/protocol.ts';
+import { fitText } from '../common/fit-text.ts';
+import { wait } from './board.ts';
+
+const RETRY_MS = 3000;
+
+export interface HandoutLayer {
+  /** `corner`: where the video is. `canShow`: false during fit and the load test. */
+  update(handout: TableHandout | null, corner: ScreenCorner | null, canShow: boolean): void;
+  status(): TableStatus['handout'];
+  /** It covers the map now. */
+  isUp(): boolean;
+}
+
+type TextHandout = Extract<TableHandout, { kind: 'text' }>;
+type PictureHandout = Extract<TableHandout, { kind: 'picture' }>;
+/** What is on the layer, or goes there when it can be shown. */
+type Content = TextHandout | (PictureHandout & { image: HTMLImageElement });
+
+interface Loading { handout: PictureHandout; stop: AbortController; failed: boolean }
+
+function lay(element: HTMLElement, { left, top, w, h }: Box): void {
+  element.style.left = `${left}px`;
+  element.style.top = `${top}px`;
+  element.style.width = `${w}px`;
+  element.style.height = `${h}px`;
+}
+
+/** `onChange`: a picture has arrived or failed. */
+export function createHandoutLayer(host: HTMLElement, onChange: () => void): HandoutLayer {
+  let wanted: string | null = null;
+  let content: Content | null = null;
+  /** The old content stays until this has loaded. */
+  let loading: Loading | null = null;
+  let isShowing = false;
+  let painted = '';
+
+  function setContent(next: Content | null): void {
+    if (content?.kind === 'picture') URL.revokeObjectURL(content.image.src);
+    content = next;
+    painted = '';
+    if (!next) host.replaceChildren();
+  }
+
+  function cancel(): void {
+    loading?.stop.abort();
+    loading = null;
+  }
+
+  async function load(job: Loading): Promise<void> {
+    const { signal } = job.stop;
+    const fail = (): void => {
+      if (job.failed) return;
+      job.failed = true;
+      onChange();
+    };
+    while (!signal.aborted) {
+      const image = document.createElement('img');
+      try {
+        const response = await fetch(`/handout/${job.handout.id}`, { signal, cache: 'no-store' });
+        // The address is dead, and will stay so.
+        if (response.status === 404) return fail();
+        if (!response.ok) throw new Error(`Handout: ${response.status}`);
+        image.src = URL.createObjectURL(await response.blob());
+        image.alt = 'Handout';
+        await image.decode();
+        if (!signal.aborted) {
+          loading = null;
+          setContent({ ...job.handout, image });
+          onChange();
+          return;
+        }
+      } catch {
+        if (!signal.aborted) fail();
+      }
+      URL.revokeObjectURL(image.src);
+      await wait(RETRY_MS, signal);
+    }
+  }
+
+  function paintPicture(shown: Extract<Content, { kind: 'picture' }>, screen: Size, corner: ScreenCorner | null): void {
+    const { image, turn } = shown;
+    const box = pictureBox(screen, shown, turn, corner);
+    // The box is for the picture as it lies; the element is turned about its own middle.
+    const quarter = turn === 90 || turn === 270;
+    const [w, h] = quarter ? [box.h, box.w] : [box.w, box.h];
+    lay(image, { left: box.left + (box.w - w) / 2, top: box.top + (box.h - h) / 2, w, h });
+    image.style.transform = `rotate(${turn}deg)`;
+    host.replaceChildren(image);
+  }
+
+  /** Twice, the upper one turned, for both long sides. The layer must not be hidden: it is measured. */
+  function paintText({ text }: TextHandout, screen: Size, corner: ScreenCorner | null): void {
+    const { upper, lower } = textBoxes(screen, corner);
+    const size = fitText(host, text, upper);
+    host.replaceChildren(...([['handout-text turned', upper], ['handout-text', lower]] as const).map(([name, box]) => {
+      const block = document.createElement('div');
+      block.className = name;
+      lay(block, box);
+      const words = document.createElement('p');
+      words.dir = 'auto';
+      words.style.fontSize = `${size}px`;
+      words.textContent = text;
+      block.append(words);
+      return block;
+    }));
+  }
+
+  function paint(corner: ScreenCorner | null): void {
+    host.hidden = !isShowing;
+    if (!content || !isShowing) return;
+    const screen = { w: window.innerWidth, h: window.innerHeight };
+    const key = JSON.stringify([content.id, content.kind === 'text' ? content.text : content.turn, corner, screen]);
+    if (key === painted) return;
+    painted = key;
+    if (content.kind === 'text') paintText(content, screen, corner);
+    else paintPicture(content, screen, corner);
+  }
+
+  return {
+    update(handout, corner, canShow) {
+      wanted = handout?.id ?? null;
+      if (!handout) {
+        cancel();
+        setContent(null);
+      } else if (handout.kind === 'text') {
+        cancel();
+        if (content?.kind === 'picture') setContent(handout);
+        else content = handout;
+      } else if (content?.kind === 'picture' && content.id === handout.id) {
+        cancel();
+        content = { ...handout, image: content.image };
+      } else if (loading?.handout.id === handout.id) {
+        loading.handout = handout; // turned before it arrived
+      } else {
+        cancel();
+        loading = { handout, stop: new AbortController(), failed: false };
+        load(loading).catch((error: unknown) => console.error(error));
+      }
+      isShowing = canShow && content !== null;
+      paint(corner);
+    },
+    status() {
+      if (wanted === null) return null;
+      const state = isShowing && content?.id === wanted ? 'shown' : loading?.failed ? 'failed' : 'loading';
+      return { id: wanted, state };
+    },
+    isUp: () => isShowing,
+  };
+}
