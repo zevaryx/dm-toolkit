@@ -11,8 +11,8 @@ const MAX_SIDE_PX = 4096;
 /** Canvas pixels per projector pixel. More would only cost memory. */
 const DETAIL = 1.25;
 const HOLD_MS = 2000;
-/** The server lets one address have 8 waiting. */
-const MAX_JOBS = 6;
+/** The server lets one address have 8 waiting. A browser's sixth connection stays free for a handout. */
+const MAX_JOBS = 5;
 const BUSY_RETRY_MS = 500;
 const FAILED_RETRY_MS = 3000;
 const SLACK = 1e-6;
@@ -105,7 +105,7 @@ function isSameLayout(a: Layout, b: Layout): boolean {
     a.needed.length === b.needed.length && a.needed.every((index, i) => index === b.needed[i]);
 }
 
-function wait(ms: number, signal: AbortSignal): Promise<void> {
+export function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const end = (): void => {
       window.clearTimeout(timer);
