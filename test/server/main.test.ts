@@ -43,14 +43,21 @@ function run(t: TestContext, root: string, ...args: string[]): Run {
   return { child, out: () => out, err: () => err, exit: once(child, 'close').then(([code]) => code) };
 }
 
+/** Free, and so is the next one. */
 async function freePort(): Promise<number> {
-  const server = createServer().listen(0);
-  await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
-  server.close();
-  await once(server, 'close');
-  return address.port;
+  for (;;) {
+    const server = createServer().listen(0);
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address !== null && typeof address === 'object');
+    const next = createServer().listen(address.port + 1);
+    const isFree = await once(next, 'listening').then(() => true, () => false);
+    for (const open of [server, next].filter((s) => s.listening)) {
+      open.close();
+      await once(open, 'close');
+    }
+    if (isFree) return address.port;
+  }
 }
 
 test('the terminal text matches the design', () => {
@@ -80,8 +87,11 @@ test('flags', () => {
   assert.deepEqual(readFlags([]), { show: null, port: 3000, tls: null });
   assert.deepEqual(readFlags(['-p', '3001', '--cert', 'c', '--key', 'k']),
     { show: null, port: 3001, tls: { cert: 'c', key: 'k' } });
+  assert.deepEqual(readFlags(['--port', '65534']), { show: null, port: 65534, tls: null });
+  assert.deepEqual(readFlags(['--port', '65091', '--cert', 'c', '--key', 'k']),
+    { show: null, port: 65091, tls: { cert: 'c', key: 'k' } });
   assert.deepEqual(readFlags(['-h']), { show: 'help' });
-  for (const args of [['--port', '0'], ['--port', '65536'], ['--port', 'x'], ['--port', '1e3'], ['--port', '']]) {
+  for (const args of [['--port', '0'], ['--port', '65535'], ['--port', '65092', '--cert', 'c', '--key', 'k'], ['--port', 'x'], ['--port', '1e3'], ['--port', '']]) {
     assert.throws(() => readFlags(args), /The port must be a number/, args.join(' '));
   }
   assert.deepEqual(readFlags(['--restore', 'latest']), { show: 'restore', which: 'latest' });
@@ -100,8 +110,13 @@ test('start, busy port, Ctrl+C, and going back to a backup', { skip: process.pla
 
   const second = run(t, await copyApp(t), '--port', String(port));
   assert.equal(await second.exit, 1);
-  assert.equal(second.err(), `Port ${port} is already in use. The app may already be open in another window. ` +
-    `Close it, or start with --port ${port + 1}.\n`);
+  const advice = (base: number, used: number): string =>
+    `The app needs ports ${base} and ${base + 1}. Port ${used} is already in use. ` +
+    `The app may already be open in another window. Close it, or start with --port ${base + 10}.\n`;
+  assert.equal(second.err(), advice(port, port));
+  const between = run(t, await copyApp(t), '--port', String(port - 1)); // its second port is the first one's
+  assert.equal(await between.exit, 1);
+  assert.equal(between.err(), advice(port - 1, port));
 
   const cookie = cookieOf(await post(port, '/api/join', { code: `${code[1]}${code[2]}`, remember: true }));
   const dm = await openDm(port, cookie);

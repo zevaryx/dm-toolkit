@@ -238,20 +238,17 @@ test('what stops a load test from starting', async () => {
   const r = rig();
   await fails(r.dm({ name: 'test.start', url: 'https://example.com' }), 'bad-link');
   await fails(r.dm({ name: 'test.start', url: null }), 'no-table');
-  let signedIn = true;
-  r.setup.tableJoined('t1', () => signedIn);
+  r.setup.tableJoined('t1');
   await ok(r.table({ name: 'table.status', status: { ...FULL_HD, audioReady: false } }));
   await fails(r.dm({ name: 'test.start', url: null }), 'sound-locked');
   await ok(r.table({ name: 'table.status', status: FULL_HD }));
-  await fails(r.dm({ name: 'test.start', url: VIDEO }), 'table-signed-in');
   await ok(r.dm({ name: 'fit.open' }));
   await fails(r.dm({ name: 'test.start', url: null }), 'busy');
   await ok(r.dm({ name: 'fit.cancel' }));
-  await ok(r.dm({ name: 'test.start', url: null })); // no video, so the sign-in does not matter
+  await ok(r.dm({ name: 'test.start', url: null }));
   await fails(r.dm({ name: 'test.start', url: null }), 'busy');
   await fails(r.dm({ name: 'fit.open' }), 'busy');
   await ok(r.dm({ name: 'test.stop' }));
-  signedIn = false;
   await ok(r.dm({ name: 'test.start', url: VIDEO }));
 });
 
@@ -396,6 +393,31 @@ test('the light is known from a table or a saved fit, and only from those', asyn
   const lit = r.dmView().lit?.map(({ x, y }) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
   assert.deepEqual(lit, [[-24, -13.5], [24, -13.5], [24, 13.5], [-24, 13.5]]);
   assert.ok(rig(savedFit()).dmView().lit);
+});
+
+test('the place of the video is known while one table shows its screen', async () => {
+  const r = rig();
+  assert.equal(r.setup.videoArea('top-left'), null);
+  r.setup.tableJoined('t1');
+  await ok(r.table({ name: 'table.status', status: FULL_HD }));
+  const area = r.setup.videoArea('bottom-right')?.map(({ x, y }) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
+  assert.deepEqual(area, [[14.7, 8.1], [23.6, 8.1], [23.6, 13.1], [14.7, 13.1]]);
+  r.setup.tableJoined('t2');
+  assert.equal(r.setup.videoArea('bottom-right'), null);
+});
+
+test('opening fit or the load test is told before the views are sent, and only if it was accepted', async () => {
+  const r = await withTable();
+  const heard: string[] = [];
+  r.setup.onOpen((kind) => heard.push(kind));
+  r.setup.onChange(() => heard.push('views'));
+  await fails(r.dm({ name: 'test.start', url: 'nothing' }), 'bad-link');
+  assert.deepEqual(heard, []);
+  await ok(r.dm({ name: 'fit.open' }));
+  await ok(r.dm({ name: 'fit.open' })); // joins the open one
+  await ok(r.dm({ name: 'fit.cancel' }));
+  await ok(r.dm({ name: 'test.start', url: null }));
+  assert.deepEqual(heard, ['fit', 'views', 'views', 'test', 'views']);
 });
 
 test('only fit, test and status commands belong here', () => {

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { homography, project } from '../../src/shared/fit.ts';
 import type { Corners, Point } from '../../src/shared/protocol.ts';
 import {
-  fitsTable, litArea, snapCentre, squareToTable, tableToSquare, viewOrigin,
+  fitsTable, litArea, snapCentre, squareToTable, tableToSquare, videoArea, viewOrigin,
 } from '../../src/shared/table-view.ts';
 import { generator } from './random.ts';
 
@@ -51,6 +51,21 @@ test('lit area of vector 1', () => {
   const lit = litArea({ screen, corners: vector1, widthIn: 44, heightIn: 24 });
   corners([-24, -13.5], [24, -13.5], [24, 13.5], [-24, 13.5])
     .forEach((p, i) => closePoint(lit[i] ?? { x: NaN, y: NaN }, p));
+});
+
+test('video area in each corner of vector 1', () => {
+  const fit = { screen, corners: vector1, widthIn: 44, heightIn: 24 };
+  const close = (actual: Corners, [left, top, right, bottom]: number[]): void => {
+    assert.ok(left !== undefined && top !== undefined && right !== undefined && bottom !== undefined);
+    corners([left, top], [right, top], [right, bottom], [left, bottom])
+      .forEach((p, i) => closePoint(actual[i] ?? { x: NaN, y: NaN }, p, 0.05));
+  };
+  close(videoArea(fit, 1, 'bottom-right'), [14.7, 8.1, 23.6, 13.1]);
+  close(videoArea(fit, 1, 'bottom-left'), [-23.6, 8.1, -14.7, 13.1]);
+  close(videoArea(fit, 1, 'top-right'), [14.7, -13.1, 23.6, -8.1]);
+  close(videoArea(fit, 1, 'top-left'), [-23.6, -13.1, -14.7, -8.1]);
+  // Twice the projector pixels for each CSS pixel.
+  close(videoArea(fit, 2, 'top-left'), [-23.2, -12.7, -5.4, -2.7]);
 });
 
 test('fitsTable', () => {

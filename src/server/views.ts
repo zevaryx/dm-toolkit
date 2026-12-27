@@ -3,8 +3,8 @@
  * field added to the state later stays private until someone names it here.
  */
 import type {
-  BackupInfo, Corners, DmActivity, DmToken, DmView, Fit, FitDraft, Grid, MapSummary, Measure, OpenMap,
-  Point, Square, TableActivity, TableStatus, TableToken, TableView, TestResult,
+  BackupInfo, Corners, DmActivity, DmSound, DmToken, DmView, Fit, FitDraft, Grid, MapSummary, Measure,
+  OpenMap, Point, SoundOut, Square, TableActivity, TableStatus, TableToken, TableView, TestResult,
 } from '../shared/protocol.ts';
 import { countSquares, encodeSet, hasSquare } from '../shared/squares.ts';
 import { inHiddenArea } from './campaign.ts';
@@ -61,6 +61,14 @@ function dmActivity(a: DmActivity): DmActivity {
   }
 }
 
+/** For a device that makes no sound. The same whatever plays elsewhere. */
+export function silentOut(): SoundOut {
+  return {
+    volumes: { music: 50, ambience: 40, effect: 60 },
+    music: null, ambience: [], effects: [], video: null, warm: [],
+  };
+}
+
 // ---- The table
 
 export interface TableParts {
@@ -73,6 +81,8 @@ export interface TableParts {
   /** On the map at the table, or null. */
   measure: Measure | null;
   playersMayMove: boolean; fit: Fit | null; activity: TableActivity;
+  /** From the sound desk, which builds it from named fields. */
+  sound: SoundOut;
 }
 
 const tableToken = (id: string, t: TokenRow): TableToken => ({
@@ -105,6 +115,7 @@ export function tableView(p: TableParts): TableView {
     playersMayMove: p.playersMayMove,
     fit: p.fit && fit(p.fit),
     activity: tableActivity(p.activity),
+    sound: p.sound,
   };
 }
 
@@ -134,6 +145,8 @@ export interface DmParts {
   joinCode: string; tableUrl: string; otherDmCount: number; tableCount: number;
   table: TableStatus | null; fitState: DmView['fitState'];
   activity: DmActivity; lastTest: TestResult | null;
+  /** From the sound desk, which builds it from named fields. */
+  sound: DmSound;
 }
 
 export function dmView(p: DmParts): DmView {
@@ -171,5 +184,6 @@ export function dmView(p: DmParts): DmView {
     fitState: p.fitState,
     activity: dmActivity(p.activity),
     lastTest: p.lastTest && testResult(p.lastTest),
+    sound: p.sound,
   };
 }

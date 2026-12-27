@@ -1,8 +1,10 @@
 /** Runs the load test the server asks for and reports one sample per second. */
 import type { Command, TableActivity } from '../../shared/protocol.ts';
+import { createPlayerFrame } from '../common/player-frame.ts';
+import type { PlayerFrame } from '../common/player-frame.ts';
+import type { FromPlayer } from '../common/video-messages.ts';
 import { byId, el } from './dom.ts';
 import { playTone, testMapUrl } from './test-media.ts';
-import { createPlayer, scriptLoaded, YT_STATE } from './youtube-player.ts';
 
 const SECONDS = 120;
 /** The last sample goes slightly early, so it arrives before the server ends the test. */
@@ -12,6 +14,7 @@ const LOOP_GRACE_MS = 3000;
 /** The server gives up after 20 s; this only stops the noise if the server is gone. */
 const START_LIMIT_MS = 30_000;
 const MARKER_PX = 80;
+const VIDEO_VOLUME = 50;
 
 type TestActivity = Extract<TableActivity, { kind: 'test' }>;
 
@@ -38,19 +41,21 @@ const clock = (ms: number): string => {
 function start(activity: TestActivity, deps: LoadTestDeps): Run {
   const layer = el('test-layer');
   const marker = el('marker');
-  const video = el('video');
+  const video = el('test-video');
+  const { videoId } = activity;
   const audio = deps.audio();
   const audioStart = audio?.currentTime ?? 0;
   const began = performance.now();
 
   let stopped = false;
   let announced = false;
+  let hasFailed = false;
   let startedAt: number | null = null;
   let bucket = 0;
   let frames = 0;
   let lastAudio = audioStart;
   let playing = false;
-  let lastState = -1;
+  let isBuffering = false;
   let loopedAt = -LOOP_GRACE_MS;
   let stalls = 0;
   let fps = '';
@@ -73,26 +78,26 @@ function start(activity: TestActivity, deps: LoadTestDeps): Run {
     layer.prepend(picture);
   }).catch((error: unknown) => console.error(error)); // the server's start timeout reports it
 
-  let removePlayer: (() => void) | null = null;
-  if (activity.videoId !== null) {
-    video.hidden = false;
-    removePlayer = createPlayer(video, activity.videoId, {
-      onFailed: () => {
-        if (!announced) deps.send({ name: 'test.failed', reason: 'video-not-loaded' });
-      },
-      onState: (state, player) => {
-        const now = performance.now();
-        if (state === YT_STATE.playing) playing = true;
-        if (state === YT_STATE.ended) {
-          loopedAt = now;
-          player.seekTo(0, true);
-          player.playVideo();
-        }
-        const counts = startedAt !== null && now - startedAt >= IGNORED_MS && now - loopedAt > LOOP_GRACE_MS;
-        if (state === YT_STATE.buffering && lastState !== YT_STATE.buffering && counts) stalls += 1;
-        lastState = state;
-      },
-    });
+  let player: PlayerFrame | null = null;
+
+  function onPlayer(message: FromPlayer): void {
+    if (message.t === 'ready' && videoId !== null) {
+      player?.send({ t: 'load', videoId, atSec: 0, loop: true });
+      player?.send({ t: 'volume', to: VIDEO_VOLUME, ms: 0 });
+      return;
+    }
+    if (message.t !== 'state') {
+      if (announced || hasFailed) return;
+      hasFailed = true;
+      deps.send({ name: 'test.failed', reason: 'video-not-loaded' });
+      return;
+    }
+    const now = performance.now();
+    if (message.state === 'playing') playing = true;
+    if (message.state === 'looped') loopedAt = now;
+    const counts = startedAt !== null && now - startedAt >= IGNORED_MS && now - loopedAt > LOOP_GRACE_MS;
+    if (message.state === 'buffering' && !isBuffering && counts) stalls += 1;
+    isBuffering = message.state === 'buffering';
   }
 
   function sample(soundOk: boolean, count: number): void {
@@ -130,6 +135,11 @@ function start(activity: TestActivity, deps: LoadTestDeps): Run {
   function frame(): void {
     if (stopped) return;
     const now = performance.now();
+    // Two players never run at once: one that played before the test may still be fading out.
+    if (videoId !== null && !player && el('youtube').hidden) {
+      video.hidden = false;
+      player = createPlayerFrame(video, onPlayer);
+    }
     if (picture) {
       // A slow loop across the test map.
       const t = now / 1000;
@@ -139,7 +149,7 @@ function start(activity: TestActivity, deps: LoadTestDeps): Run {
     }
     if (!announced) {
       const soundPlaying = audio !== null && audio.currentTime > audioStart;
-      if (picture && soundPlaying && (activity.videoId === null || playing)) {
+      if (picture && soundPlaying && (videoId === null || playing)) {
         announced = true;
         startedAt = now;
         lastAudio = audio.currentTime;
@@ -166,7 +176,7 @@ function start(activity: TestActivity, deps: LoadTestDeps): Run {
     stopped = true;
     window.cancelAnimationFrame(request);
     stopTone?.();
-    removePlayer?.();
+    player?.remove();
     video.hidden = true;
     layer.hidden = true;
     picture?.remove();
@@ -187,8 +197,6 @@ export function createLoadTest(deps: LoadTestDeps): LoadTest {
         run?.stop();
         run = null;
         seen = false;
-        // YouTube's script stays in the page until a reload.
-        if (scriptLoaded()) window.location.reload();
         return;
       }
       if (activity.phase === 'asking') {

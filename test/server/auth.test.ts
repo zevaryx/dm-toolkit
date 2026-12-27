@@ -109,3 +109,14 @@ test('only hashes of remembered devices go to the file, and they work after a re
   assert.ok('id' in restarted.check(kept, true));
   assert.deepEqual(restarted.check(session, false), { reason: 'expired' });
 });
+
+test('cookies that another port has added do not hide the sign-in, within limits', () => {
+  const auth = createAuth(CODE, null);
+  const joined = auth.join({ address: 'x', own: true, code: CODE, remember: false, secure: false });
+  assert.ok(joined.ok);
+  const cookie = joined.cookie.split(';')[0] ?? '';
+  const junk = (count: number): string => Array.from({ length: count }, () => `dmtk=${'x'.repeat(43)}`).join('; ');
+  assert.ok('id' in auth.check(`dmtk=; ${junk(8)}; ${cookie}`, false));
+  assert.ok('id' in auth.check(`${cookie}; ${junk(20)}`, false));
+  assert.deepEqual(auth.check(`${junk(10)}; ${cookie}`, false), { reason: 'expired' });
+});

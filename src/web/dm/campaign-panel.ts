@@ -64,7 +64,7 @@ export function createCampaignPanel(campaignHost: HTMLElement, backupsHost: HTML
     note.clear();
     setText(problem, '');
     const question = `Go back to ${backupTime(backup.madeAt)}? Maps, tokens and hidden areas return to that time, `
-      + 'and the table may show a different map. A backup of now is made first.';
+      + 'and the table may show a different map. Sound stops. A backup of now is made first.';
     if (!(await ask(question, 'Keep current', 'Restore'))) return;
     restoring = backup.id;
     update();

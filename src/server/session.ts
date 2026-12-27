@@ -1,7 +1,7 @@
 /** Role check, dispatch, per-connection state and views. The database is the state. */
 import { isGoodGrid } from '../shared/grid.ts';
 import { COMMAND_ROLES, LIMITS } from '../shared/protocol.ts';
-import type { Command, ErrorCode, Grid, Result, View } from '../shared/protocol.ts';
+import type { Command, ErrorCode, Grid, Result, Role, SoundCommand, View } from '../shared/protocol.ts';
 import { decodeSet } from '../shared/squares.ts';
 import { STARTER_MAPS } from '../shared/starters.ts';
 import { createAreaHistory } from './area-history.ts';
@@ -16,6 +16,10 @@ import type { Images, PreparedPicture } from './images.ts';
 import { createPresence } from './presence.ts';
 import { isSetupCommand } from './setup.ts';
 import type { Setup, SetupCommand, Urgency } from './setup.ts';
+import { createSoundDesk } from './sound-desk.ts';
+import type { SoundDesk, VideoCheck } from './sound-desk.ts';
+import type { SoundFiles } from './sound-files.ts';
+import type { NewSound } from './sound-library.ts';
 import { messageOf } from './store.ts';
 import { createTableFeed, tableMapOf } from './table-feed.ts';
 import type { Tiles } from './tiles.ts';
@@ -31,8 +35,7 @@ export interface Session {
   handle(actor: Actor, cmd: Command): Promise<Result>;
   dmJoined(connId: string, clientId: string): void;
   dmLeft(connId: string): void;
-  /** `isSignedIn` tells whether the table's browser holds a valid DM credential. */
-  tableJoined(connId: string, isSignedIn?: () => boolean): void;
+  tableJoined(connId: string, clientId: string, address: string): void;
   tableLeft(connId: string): void;
   viewFor(actor: Actor): View;
   onChange(listener: (urgency: Urgency) => void): void;
@@ -40,6 +43,10 @@ export interface Session {
   addMap(picture: PreparedPicture, name: string): { mapId: string };
   /** False at the limit. */
   canAddMap(): boolean;
+  /** Adds an uploaded sound and returns its id. Throws SaveFailed or Refused. */
+  addSound(sound: NewSound): string;
+  /** To read from. Changes go through `handle`. */
+  readonly sounds: Pick<SoundDesk, 'library' | 'byAddress' | 'byId'>;
   /** True for pictures of maps in the live database. */
   isLivePicture(pictureId: string): boolean;
   /** Call before an upload; the result ends it. Null while a backup is being restored. */
@@ -52,6 +59,11 @@ export interface SessionOptions {
   db: Db;
   images: Pick<Images, 'prepare' | 'cut' | 'remove'>;
   tiles: Tiles;
+  /** `look` has been called. */
+  soundFiles: SoundFiles;
+  checkVideo(videoId: string): Promise<VideoCheck>;
+  /** The clock that clients are told, in ms. */
+  now(): number;
   setup: Setup;
   joinCode: string;
   /** A function, because the port is known only once the server listens. */
@@ -63,11 +75,12 @@ export interface SessionOptions {
   onStorageLost(error: Error): void;
 }
 
-type DmCommand = Exclude<Command, SetupCommand>;
+type DmCommand = Exclude<Command, SetupCommand | SoundCommand>;
 type Named<K extends DmCommand['name']> = Extract<DmCommand, { name: K }>;
 
 const OK: Result = { ok: true };
 const no = (error: ErrorCode): Result => ({ ok: false, error });
+const isSoundCommand = (cmd: Command): cmd is SoundCommand => cmd.name.startsWith('sound.');
 
 export function createSession(o: SessionOptions): Session {
   const { db, images, setup } = o;
@@ -82,6 +95,10 @@ export function createSession(o: SessionOptions): Session {
   let jobs = 0;
   let restoring = false;
   let state: CampaignState = db.change((sql) => readState(sql, []));
+  const desk = createSoundDesk({
+    db, files: o.soundFiles, now: o.now, checkVideo: o.checkVideo,
+    isBusy: () => restoring || setup.tableActivity().kind === 'test', videoArea: setup.videoArea,
+  });
 
   /**
    * Every change goes through here. The new state is read in the same transaction, so a change is
@@ -107,7 +124,7 @@ export function createSession(o: SessionOptions): Session {
   function updateTable(): void {
     feed.update({
       state, measure: presence.measureOn(state.campaign.tableMapId),
-      fit: setup.fit, activity: setup.tableActivity(),
+      fit: setup.fit, activity: setup.tableActivity(), sounding: desk.tableOut(),
     });
   }
   function changed(urgency: Urgency = 'now'): void {
@@ -313,11 +330,13 @@ export function createSession(o: SessionOptions): Session {
   }
 
   /** Forgets what belonged to the database before, and reads the one that is open now. */
-  function startOver(): void {
+  async function startOver(): Promise<void> {
+    await o.soundFiles.look();
     history.clear();
     presence.follow(null);
     presence.dropMeasure();
     store.change(() => undefined); // reads the state
+    desk.reload();
     presence.leaveMissing((mapId) => mapById(mapId) !== undefined, state.campaign.tableMapId);
     feed.forget();
   }
@@ -333,6 +352,7 @@ export function createSession(o: SessionOptions): Session {
     if (jobs > 0 || setup.isOpen) return no('busy');
     if (!db.backups().some((b) => b.id === id)) return no('stale');
     restoring = true;
+    desk.interrupt('restore');
     const before = db.sql;
     let result = OK;
     try {
@@ -345,7 +365,7 @@ export function createSession(o: SessionOptions): Session {
     }
     if (db.sql !== before) {
       try {
-        startOver();
+        await startOver();
       } catch (error) {
         return lost(new StorageLost(
           'The saved campaign could not be read after a restore. Nothing was deleted. Start the app again.',
@@ -424,11 +444,17 @@ export function createSession(o: SessionOptions): Session {
     return setup.run(actor.connId, cmd);
   }
 
+  function runSound(actor: Actor, cmd: SoundCommand): Result | Promise<Result> {
+    // The only one that waits, for an answer from the internet. A restore must not begin meanwhile.
+    return cmd.name === 'sound.youtube' ? withJob(async () => desk.run(actor, cmd)) : desk.run(actor, cmd);
+  }
+
   async function handle(actor: Actor, cmd: Command): Promise<Result> {
     if (!COMMAND_ROLES[cmd.name].includes(actor.role)) return no('not-allowed');
     // The table says this once, and a restore does not touch it.
-    if (restoring && cmd.name !== 'table.status') return no('busy');
+    if (restoring && cmd.name !== 'table.status' && cmd.name !== 'sound.status') return no('busy');
     try {
+      if (isSoundCommand(cmd)) return await runSound(actor, cmd);
       return await (isSetupCommand(cmd) ? runSetup(actor, cmd) : run(actor, cmd));
     } catch (error) {
       if (error instanceof Refused) return no(error.code);
@@ -439,7 +465,11 @@ export function createSession(o: SessionOptions): Session {
     }
   }
 
+  const screen = (role: Role, connId: string, clientId: string): Actor => ({ kind: 'screen', role, connId, clientId });
+
   setup.onChange(changed);
+  setup.onOpen(desk.interrupt);
+  desk.onChange(changed);
   updateTable();
 
   return {
@@ -451,15 +481,25 @@ export function createSession(o: SessionOptions): Session {
     },
     dmJoined(connId, clientId) {
       presence.join(connId, clientId, state.campaign.tableMapId);
+      desk.joined(screen('dm', connId, clientId));
       changed('soon');
     },
     dmLeft(connId) {
+      desk.left(connId);
       if (presence.leave(connId)) changed('soon');
     },
-    tableJoined: setup.tableJoined,
-    tableLeft: setup.tableLeft,
+    tableJoined(connId, clientId, address) {
+      desk.joined(screen('table', connId, clientId), address);
+      setup.tableJoined(connId);
+    },
+    tableLeft(connId) {
+      desk.left(connId);
+      setup.tableLeft(connId);
+    },
     viewFor(actor) {
-      if (actor.role !== 'dm') return feed.view(setup.tableActivity());
+      if (actor.role !== 'dm') {
+        return feed.view(setup.tableActivity(), desk.isTableOutput(actor.connId) ? desk.outFor(actor) : null);
+      }
       const tableMap = tableMapOf(state);
       const open = mapById(presence.openMapOf(actor.connId) ?? '') ?? tableMap;
       return dmView({
@@ -470,7 +510,7 @@ export function createSession(o: SessionOptions): Session {
         backups: backups.slice(0, BACKUPS_LISTED), storageFailed: db.storageFailed,
         joinCode: o.joinCode, tableUrl: o.tableUrl(),
         otherDmCount: Math.max(0, presence.count() - 1),
-        ...setup.dmPart(),
+        ...setup.dmPart(), sound: desk.dmPart(actor),
       });
     },
     onChange(listener) {
@@ -485,6 +525,16 @@ export function createSession(o: SessionOptions): Session {
       }
     },
     canAddMap: () => state.maps.length < LIMITS.maps,
+    addSound(sound) {
+      if (restoring) throw new Refused('busy');
+      try {
+        return desk.add(sound);
+      } catch (error) {
+        changed(); // the DM pages show that saving fails
+        throw error;
+      }
+    },
+    sounds: desk,
     isLivePicture: (id) => state.maps.some(({ picture }) => picture.pictureId === id),
     beginUpload() {
       if (restoring) return null;
@@ -498,6 +548,7 @@ export function createSession(o: SessionOptions): Session {
     async close() {
       setup.close();
       presence.close();
+      desk.close();
       while (running.size > 0) await Promise.all(running);
     },
   };

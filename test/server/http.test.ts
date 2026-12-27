@@ -8,10 +8,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { createAuth } from '../../src/server/auth.ts';
 import { SERVER_TIMEOUTS, answerText, createHttp, giveBodyTime, staticFile } from '../../src/server/http.ts';
-import type { PictureRoutes } from '../../src/server/pictures-http.ts';
 import { CODE, send, startServer } from './pictures-helpers.ts';
-
-const noPictures: PictureRoutes = { handle: async () => false };
 
 /** Sends raw text and keeps what comes back. */
 function raw(t: TestContext, port: number, text: string): { socket: Socket; got(): string; closed: Promise<number> } {
@@ -34,18 +31,18 @@ function trickle(t: TestContext, socket: Socket): void {
 const head = (method: string, path: string, extra: string[] = []): string =>
   [`${method} ${path} HTTP/1.1`, 'Host: 127.0.0.1', ...extra, '', ''].join('\r\n');
 
-test('the guard runs before the picture routes, and they run before everything else', async (t) => {
+test('the guard runs before the routes of other parts, and they run before everything else', async (t) => {
   const seen: string[] = [];
   const { port, origin } = await startServer(t, {
     files: new Map([['/', staticFile('text/plain', Buffer.from('page'))]]),
-    pictures: {
+    routes: [{
       async handle(req, res) {
         seen.push(req.url ?? '');
         if (req.url !== '/mine') return false;
         answerText(req, res, 200, 'picture');
         return true;
       },
-    },
+    }],
   });
   assert.equal((await send(port, 'GET', '/mine', { headers: { host: 'evil.test' } })).status, 403);
   assert.equal((await send(port, 'POST', '/mine')).status, 403);
@@ -64,13 +61,13 @@ test('isDm needs a sign-in, and with HTTPS on it needs HTTPS or the own computer
   const http = createHttp({
     files: new Map(), auth, saveDevices: async () => undefined, closeDevice: () => undefined,
     tlsPort: () => tlsPort, log: () => undefined,
-    pictures: {
+    routes: [{
       async handle(req, res, isDm) {
         answers.push(isDm());
         answerText(req, res, 200, '');
         return true;
       },
-    },
+    }],
   });
   const cookieFor = (secure: boolean): string => {
     const joined = auth.join({ address: 'x', own: true, code: CODE, remember: false, secure });
@@ -126,7 +123,7 @@ test('Node cuts off an upload at requestTimeout even while data flows, so it mus
 test('a body that never ends is cut off after 10 s, except for an accepted upload', { timeout: 30_000 }, async (t) => {
   const { port, origin } = await startServer(t, {
     files: new Map([['/', staticFile('text/plain', Buffer.from('page'))]]),
-    pictures: {
+    routes: [{
       async handle(req, res) {
         if (req.url !== '/accepted') return false;
         giveBodyTime(req, 13_000);
@@ -134,7 +131,7 @@ test('a body that never ends is cut off after 10 s, except for an accepted uploa
         answerText(req, res, 200, 'done');
         return true;
       },
-    },
+    }],
   });
   const length = 'Content-Length: 1000';
   const from = `Origin: ${origin}`;
@@ -162,7 +159,7 @@ test('a body that never ends is cut off after 10 s, except for an accepted uploa
 });
 
 test('a refusal is readable while the client is still sending, and normal requests keep the connection', async (t) => {
-  const { port, origin } = await startServer(t, { pictures: noPictures });
+  const { port, origin } = await startServer(t, { routes: [] });
   const body = Buffer.alloc(3 * 1024 * 1024);
   const big = await send(port, 'POST', '/api/join', { headers: { origin }, body });
   assert.deepEqual([big.status, big.headers.connection], [413, 'close']);

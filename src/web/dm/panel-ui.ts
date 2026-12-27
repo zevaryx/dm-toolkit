@@ -21,6 +21,17 @@ const ERRORS: Errors = {
   'no-grid': 'Set the grid of this map first.',
   'save-failed': STORAGE_FAILED,
   busy: BUSY,
+  'unknown-sound': 'This sound was deleted.',
+  'no-output': 'The device that plays sound is not ready. Nothing can be heard.',
+  late: NOT_SENT,
+  'ambience-full': '6 ambience sounds are playing. Stop one first.',
+  'quick-full': 'There are 9 quick effects. Turn one off first.',
+  'too-long': 'An effect can be 1 minute at most. Choose Music or Ambience.',
+  'file-missing': 'File missing. Delete this and upload it again.',
+  'video-no-embed': 'YouTube does not allow this video in other apps. Choose another video.',
+  'video-gone': 'This video is private or was removed.',
+  'no-laptop': 'Open this app on your laptop to play YouTube, or tick Show on the table.',
+  'laptop-blocked': 'YouTube needs a tap on your laptop. Open the app there and press Turn on sound.',
 };
 
 export function errorText(error: ErrorCode | 'lost', special: Errors = {}): string {
@@ -70,6 +81,13 @@ const ICONS = {
   warn: 'M12 4L2.5 20h19zM12 10v4.5M12 17.3v.2',
   backup: 'M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5M12 8v4.5l3 2',
   cave: 'M3 20V13C3 7 7 4 12 4s9 3 9 9v7h-5v-4a4 4 0 0 0-8 0v4z',
+  play: 'M7 4.5l12 7.5-12 7.5z',
+  stop: 'M6 6h12v12H6z',
+  minus: 'M5 12h14',
+  speaker: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11',
+  again: 'M20 12a8 8 0 1 1-2.5-5.8M20 4v5h-5',
+  corners: 'M3 5h18v14H3zM12.5 12.5H21V19h-8.5z',
+  link: 'M14 4h6v6M20 4l-9 9M10 5H4v15h15v-6',
   road: 'M9 4L4 20M15 4l5 16M12 5v2M12 11v2.5M12 17.5V20',
   temple: 'M3 9l9-5 9 5zM5 9v9M10 9v9M14 9v9M19 9v9M3 20h18',
 } as const;
@@ -80,6 +98,11 @@ export function icon(name: IconName): SVGSVGElement {
     d: ICONS[name], fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
     'stroke-linecap': 'round', 'stroke-linejoin': 'round',
   }));
+}
+
+/** Changes the picture of an icon that is already in the page. */
+export function setIcon(element: SVGSVGElement, name: IconName): void {
+  element.firstElementChild?.setAttribute('d', ICONS[name]);
 }
 
 let lastId = 0;
@@ -159,29 +182,42 @@ export function textField(label: string, hint: string, attributes: Attributes = 
 export const tidy = (text: string): string => text.replace(/[\p{Cc}\p{Cs}]/gu, ' ').trim();
 
 export interface Choice<T extends string> {
-  element: HTMLFieldSetElement; inputs: HTMLInputElement[]; value(): T; set(value: T): void;
+  element: HTMLFieldSetElement; inputs: HTMLInputElement[]; value(): T;
+  /** Null marks none. `value` then stays what it was. */
+  set(value: T | null): void;
 }
 
-/** Radio buttons drawn as one control. `draw` adds a picture above the words. */
+/**
+ * Radio buttons drawn as one control. `draw` adds a picture above the words. With `on` as 'click',
+ * a tap on the option that is already chosen is a pick too.
+ */
 export function choice<T extends string>(
   legend: string, options: readonly { value: T; text: string; picture?: Node }[], look: string,
-  onPick: (value: T) => void,
+  onPick: (value: T) => void, on: 'change' | 'click' = 'change',
 ): Choice<T> {
   const name = uid();
   const [first] = options;
   if (!first) throw new Error('No options');
   let current = first.value;
   const inputs = options.map(({ value }) => h('input', { type: 'radio', name, value }));
-  const set = (value: T): void => {
-    current = value;
+  const set = (value: T | null): void => {
+    current = value ?? current;
     inputs.forEach((input, i) => (input.checked = options[i]?.value === value));
   };
   const labels = options.map(({ value, text, picture }, i) => {
     const input = inputs[i] ?? null;
-    input?.addEventListener('change', () => {
+    input?.addEventListener(on, () => {
       current = value;
       onPick(value);
     });
+    if (on === 'click') {
+      // Browsers send no click for the space bar on an option that is already chosen.
+      input?.addEventListener('keydown', (e) => {
+        if (e.key !== ' ' || e.repeat || !input.checked) return;
+        e.preventDefault();
+        input.click();
+      });
+    }
     return h('label', {}, input, picture ?? null, h('span', {}, text));
   });
   set(first.value);
@@ -285,7 +321,7 @@ export function tokenArt(): Art {
   };
 }
 
-const wide = window.matchMedia('(min-width: 900px)');
-/** The panel and the map are side by side. */
-export const isWide = (): boolean => wide.matches;
-export const onWidth = (run: () => void): void => wide.addEventListener('change', run);
+/** The panel and the map are side by side, and there is room for the YouTube player. */
+export const WIDE = window.matchMedia('(min-width: 900px)');
+export const isWide = (): boolean => WIDE.matches;
+export const onWidth = (run: () => void): void => WIDE.addEventListener('change', run);

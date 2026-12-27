@@ -1,11 +1,19 @@
-import { CONDITIONS, LIMITS, SCALES, TOKEN_SIZES } from './protocol.ts';
+import { CONDITIONS, LIMITS, SCALES, SOUND_LIMITS, TOKEN_SIZES } from './protocol.ts';
 import type {
-  ClientMessage, Command, CommandName, CornerIndex, Grid, Point, Square, TableStatus,
-  TestSample,
+  ClientMessage, Command, CommandName, CornerIndex, Grid, ItemStatus, PlayProblem, PlayState, Point,
+  ScreenCorner, SoundGroup, SoundStatus, Square, TableStatus, TestSample,
 } from './protocol.ts';
 import { STARTER_MAPS, STARTER_TOKENS } from './starters.ts';
 
 const MAX_LINK_LENGTH = 500;
+/** One piece of music and the ambience loops. */
+const MAX_STATUS_ITEMS = 1 + SOUND_LIMITS.ambience;
+const MIN_OWN_VOLUME = 10;
+const SOUND_GROUPS: readonly SoundGroup[] = ['music', 'ambience', 'effect'];
+const CORNERS: readonly ScreenCorner[] = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
+const PLAY_STATES: readonly PlayState[] = ['starting', 'playing', 'paused', 'waiting', 'blocked', 'failed'];
+const PLAY_PROBLEMS: readonly PlayProblem[] = ['cannot-play', 'missing', 'no-embed', 'gone',
+  'no-internet', 'no-player', 'not-started', 'stuck', 'player-error'];
 const MAX_NUDGE = 20;
 const LAST_SECOND = 119;
 const MIN_SCREEN = 200;
@@ -128,6 +136,50 @@ function parseSample(v: unknown): TestSample | null {
   if (!isIntIn(frames, 0, MAX_SAMPLE_COUNT) || !isIntIn(videoStalls, 0, MAX_SAMPLE_COUNT)) return null;
   if (typeof soundOk !== 'boolean') return null;
   return { second, frames, videoStalls, soundOk };
+}
+
+/** Trimmed, without repeats ignoring case. Null if one is not usable or there are too many. */
+export function cleanTags(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null;
+  const tags = new Map<string, string>();
+  for (const item of v) {
+    const tag = cleanName(item, SOUND_LIMITS.tag);
+    if (tag === null) return null;
+    const key = tag.toLowerCase();
+    if (!tags.has(key)) tags.set(key, tag);
+    if (tags.size > SOUND_LIMITS.tags) return null;
+  }
+  return [...tags.values()];
+}
+
+function parseItemStatus(v: unknown): ItemStatus | null {
+  if (!isFields(v)) return null;
+  const { playId, state, why } = v;
+  if (!isId(playId) || !oneOf(PLAY_STATES, state)) return null;
+  if (why !== null && !oneOf(PLAY_PROBLEMS, why)) return null;
+  return { playId, state, why };
+}
+
+function parseVideoStatus(v: unknown): SoundStatus['video'] {
+  const item = parseItemStatus(v);
+  if (!item || !isFields(v)) return null;
+  const { atMs, ended } = v;
+  return isNumIn(atMs, 0, Number.MAX_SAFE_INTEGER) && isBool(ended) ? { ...item, atMs, ended } : null;
+}
+
+function parseSoundStatus(v: unknown): SoundStatus | null {
+  if (!isFields(v)) return null;
+  const { ready, hasRoom, items } = v;
+  if (!isBool(ready) || !isBool(hasRoom) || !Array.isArray(items) || items.length > MAX_STATUS_ITEMS) return null;
+  const parsed: ItemStatus[] = [];
+  for (const item of items) {
+    const status = parseItemStatus(item);
+    if (!status) return null;
+    parsed.push(status);
+  }
+  const video = v.video === null ? null : parseVideoStatus(v.video);
+  if (v.video !== null && !video) return null;
+  return { ready, hasRoom, items: parsed, video };
 }
 
 /** One parser per command. Each builds a new object from named fields only. */
@@ -268,6 +320,54 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
     typeof backupId === 'string' && BACKUP_ID.test(backupId)
       ? { name: 'backup.restore', backupId }
       : null,
+  'sound.play': ({ soundId, at }) =>
+    isId(soundId) && isNum(at) ? { name: 'sound.play', soundId, at } : null,
+  'sound.stop': ({ playId }) => (isId(playId) ? { name: 'sound.stop', playId } : null),
+  'sound.stopEffects': () => ({ name: 'sound.stopEffects' }),
+  'sound.stopAll': () => ({ name: 'sound.stopAll' }),
+  'sound.back': () => ({ name: 'sound.back' }),
+  'sound.starters': () => ({ name: 'sound.starters' }),
+  'sound.volume': ({ group, volume }) =>
+    oneOf(SOUND_GROUPS, group) && isIntIn(volume, 0, 100) && volume % 10 === 0
+      ? { name: 'sound.volume', group, volume }
+      : null,
+  'sound.output': ({ to }) => (to === 'table' || to === 'here' ? { name: 'sound.output', to } : null),
+  'sound.laptop': () => ({ name: 'sound.laptop' }),
+  'sound.again': () => ({ name: 'sound.again' }),
+  'sound.corner': ({ corner }) =>
+    oneOf(CORNERS, corner) ? { name: 'sound.corner', corner } : null,
+  'sound.edit': (c) => {
+    const { soundId, group } = c;
+    const text = cleanName(c.text, SOUND_LIMITS.name);
+    const tags = cleanTags(c.tags);
+    return isId(soundId) && text !== null && oneOf(SOUND_GROUPS, group) && tags
+      ? { name: 'sound.edit', soundId, text, group, tags }
+      : null;
+  },
+  'sound.own': ({ soundId, volume }) =>
+    isId(soundId) && isIntIn(volume, MIN_OWN_VOLUME, 100)
+      ? { name: 'sound.own', soundId, volume }
+      : null,
+  'sound.loop': ({ soundId, loop }) =>
+    isId(soundId) && isBool(loop) ? { name: 'sound.loop', soundId, loop } : null,
+  'sound.quick': ({ soundId, on }) =>
+    isId(soundId) && isBool(on) ? { name: 'sound.quick', soundId, on } : null,
+  'sound.onTable': ({ soundId, on }) =>
+    isId(soundId) && isBool(on) ? { name: 'sound.onTable', soundId, on } : null,
+  'sound.delete': ({ soundId }) => (isId(soundId) ? { name: 'sound.delete', soundId } : null),
+  'sound.youtube': (c) => {
+    // Whether it is a YouTube link is for the server to answer, with 'bad-link'.
+    const { url, group, onTable } = c;
+    const text = cleanName(c.text, SOUND_LIMITS.name);
+    const tags = cleanTags(c.tags);
+    if (typeof url !== 'string' || url.length > MAX_LINK_LENGTH) return null;
+    if (text === null || (group !== 'music' && group !== 'ambience') || !tags || !isBool(onTable)) return null;
+    return { name: 'sound.youtube', url, text, group, tags, onTable };
+  },
+  'sound.status': (c) => {
+    const status = parseSoundStatus(c.status);
+    return status && { name: 'sound.status', status };
+  },
 };
 
 function isCommandName(v: unknown): v is CommandName {

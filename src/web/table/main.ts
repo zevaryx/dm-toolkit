@@ -5,11 +5,12 @@ import {
 } from '../../shared/fit.ts';
 import type { Mat3 } from '../../shared/fit.ts';
 import type {
-  Command, Corners, ErrorCode, FitDraft, Point, Screen, TableMap, TableStatus, TableView,
+  Command, Corners, ErrorCode, FitDraft, Point, Screen, ScreenCorner, TableMap, TableStatus, TableView,
 } from '../../shared/protocol.ts';
 import { litArea, squareToTable, tableToSquare, viewOrigin } from '../../shared/table-view.ts';
 import { connect } from '../common/connection.ts';
 import type { ConnStatus } from '../common/connection.ts';
+import { createOutput } from '../common/output.ts';
 import { loadArt } from './art.ts';
 import { createBoard } from './board.ts';
 import type { Light, TableCamera } from './board.ts';
@@ -26,7 +27,6 @@ const MIN_SCREEN_PX = 200;
 const MAX_SCREEN_PX = 16384;
 const LOST_AFTER_MS = 3000;
 const IDLE_MS = 3000;
-const SOUND_CHECK_MS = 500;
 const RESIZE_SETTLE_MS = 200;
 const FIT_ERROR_MS = 4000;
 const MOVE_MESSAGE_MS = 3000;
@@ -43,13 +43,13 @@ const testLayer = el('test-layer');
 const fitLayer = byId('fit-layer', SVGSVGElement);
 const measureLayer = byId('measure', SVGSVGElement);
 const landing = el('landing');
+const videoHost = el('youtube');
 
 let view: TableView | null = null;
 let status: ConnStatus['state'] = 'connecting';
 let lost = false;
 let lostTimer = 0;
-let audio: AudioContext | null = null;
-let audioReady = false;
+let videoCorner: ScreenCorner = 'bottom-right';
 let soundChecked = false;
 let slowKey = '';
 let loadingKey = '';
@@ -257,7 +257,7 @@ function sendStatus(settled = false): void {
   if (status !== 'connected') return;
   const screen = screenSize();
   const size = JSON.stringify(screen);
-  const urgent = sentStatus === null || sentStatus.audioReady !== audioReady || sentStatus.map !== picture.state();
+  const urgent = sentStatus === null || sentStatus.audioReady !== output.ready() || sentStatus.map !== picture.state();
   // A window squashed this small (or an enormous wall of screens) cannot be described to the server.
   const sendable = [screen.w, screen.h].every((n) => n >= MIN_SCREEN_PX && n <= MAX_SCREEN_PX);
   const resized = sentStatus !== null && size !== JSON.stringify(sentStatus.screen);
@@ -271,17 +271,31 @@ function sendStatus(settled = false): void {
   window.clearTimeout(resizeTimer);
   settling = '';
   if (!sendable || (!urgent && !resized)) return;
-  sentStatus = { screen, audioReady, map: picture.state() };
+  sentStatus = { screen, audioReady: output.ready(), map: picture.state() };
   send({ name: 'table.status', status: sentStatus });
 }
 
+/** Everything else keeps clear of the corner with the video. */
+function drawVideo(): void {
+  // A video that is fading out stays where it was.
+  videoCorner = view?.sound.video?.corner ?? videoCorner;
+  if (videoHost.hidden) delete document.body.dataset['video'];
+  else document.body.dataset['video'] = videoCorner;
+}
+
+function isOverVideo(x: number, y: number): boolean {
+  const { left, top, right, bottom } = videoHost.getBoundingClientRect();
+  return x >= left && x < right && y >= top && y < bottom;
+}
+
 function render(): void {
+  drawVideo();
   drawBoard();
   drawMessages();
   drawLost();
   // Fit and the load test need to be seen; otherwise the button stays until sound is allowed.
   const wasHidden = el('start').hidden;
-  el('start').hidden = !soundChecked || audioReady || (view !== null && view.activity.kind !== 'play');
+  el('start').hidden = !soundChecked || output.ready() || (view !== null && view.activity.kind !== 'play');
   if (wasHidden && !el('start').hidden) el('start-button').focus();
   sendStatus();
 }
@@ -302,7 +316,8 @@ const cornerControl = createCornerControl({
 const hold = createHold({
   view: () => (view?.activity.kind === 'play' && !mapLayer.hidden && el('start').hidden ? view : null),
   isConnected: () => status === 'connected',
-  toSquare,
+  // A token that is dragged over the video cannot be put down under it.
+  toSquare: (x, y) => (isOverVideo(x, y) ? null : toSquare(x, y)),
   tokenAt(x, y) {
     const p = toSquare(x, y);
     const beside = toSquare(x + 1, y);
@@ -315,9 +330,15 @@ const hold = createHold({
   redraw: () => drawBoard(),
 });
 
+const output = createOutput({
+  videoHost,
+  send: (sound) => send({ name: 'sound.status', status: sound }),
+  onChange: () => render(),
+});
+
 const connection = connect({
   role: 'table',
-  onView(next) {
+  onView(next, lateMs) {
     hold.update(next);
     view = next;
     window.clearTimeout(lostTimer);
@@ -326,6 +347,7 @@ const connection = connect({
     const draft = draftOf(next);
     if (draft?.step !== 2) cornerControl.letGo();
     picture.update(next.map, light());
+    output.update(next.sound, lateMs);
     render();
     loadTest.update(next.activity);
   },
@@ -333,6 +355,7 @@ const connection = connect({
     status = next.state;
     if (next.state === 'connected') sentStatus = null;
     if (next.state === 'lost') {
+      output.lost(Date.now() - next.since);
       cornerControl.letGo();
       hold.end();
       window.clearTimeout(lostTimer);
@@ -343,6 +366,7 @@ const connection = connect({
     }
     // A table needs no sign-in, so it just tries again.
     if (next.state === 'replaced' || next.state === 'signed-out') {
+      output.lost(0);
       window.setTimeout(() => connection.retryNow(), LOST_AFTER_MS);
     }
     // "connecting" is reported inside connect(), before `connection` and the rest exist.
@@ -374,7 +398,7 @@ function say(text: string, ms: number): void {
 
 const loadTest = createLoadTest({
   send,
-  audio: () => audio,
+  audio: () => output.audio(),
   show(time, fps) {
     if (time === testTime && fps === testFps) return;
     testTime = time;
@@ -383,23 +407,10 @@ const loadTest = createLoadTest({
   },
 });
 
-function soundChanged(): void {
-  audioReady = audio?.state === 'running';
-  render();
-}
-
 async function unlockSound(): Promise<void> {
-  if (!audio) {
-    audio = new AudioContext();
-    audio.addEventListener('statechange', soundChanged);
-  }
-  // While sound is blocked, resume() stays pending until a press.
-  await Promise.race([
-    audio.resume(),
-    new Promise((resolve) => window.setTimeout(resolve, SOUND_CHECK_MS)),
-  ]).catch((error: unknown) => console.error(error));
+  await output.unlock();
   soundChecked = true;
-  soundChanged();
+  render();
 }
 el('start-button').addEventListener('click', () => void unlockSound());
 

@@ -9,11 +9,12 @@ import {
   putInPlace, removeDatabase, writeBackup,
 } from './backup-files.ts';
 import type { BackupReason, Paths } from './backup-files.ts';
-import { checkCampaign, quickCheck } from './campaign-check.ts';
+import { checkCampaign, checkSounds, quickCheck } from './campaign-check.ts';
 import { flushFile } from './files.ts';
 import { Unreadable } from './rows.ts';
-import { hasCampaign, migrate, MIGRATIONS, versionOf } from './schema.ts';
+import { hasCampaign, hasSounds, migrate, MIGRATIONS, versionOf } from './schema.ts';
 import type { Migration } from './schema.ts';
+import { copySounds } from './sound-library.ts';
 
 export type { BackupReason } from './backup-files.ts';
 
@@ -25,6 +26,8 @@ export class StorageLost extends Error {}
 /** For tests: called after each step of a restore. */
 export type RestoreStep = 'copied' | 'checked' | 'backed-up' | 'closed' | 'replaced';
 type OnStep = (step: RestoreStep) => void;
+
+export interface FilesInUse { pictureIds: Set<string>; gridIds: Set<string>; soundIds: Set<string> }
 
 export interface Db {
   /** The open database. Replaced by restore, so never keep a reference. */
@@ -39,7 +42,7 @@ export interface Db {
   /** `id` must be in backups(). Even when it rejects, `sql` may be a new one. */
   restore(id: string): Promise<void>;
   /** Files named by the live data or any backup. Null if one of them cannot be read. */
-  filesInUse(): { pictureIds: Set<string>; gridIds: Set<string> } | null;
+  filesInUse(): FilesInUse | null;
   close(): void;
 }
 
@@ -204,7 +207,7 @@ function createDb(
   async function restore(id: string): Promise<void> {
     if (!listBackups(paths).some((b) => b.id === id)) throw new Error('There is no such backup.');
     try {
-      await prepareNext(paths, id, migrations, onStep);
+      await prepareNext(paths, id, sql, migrations, onStep);
       await backup('before-restore');
       onStep('backed-up');
       if (!checkpoint(sql)) throw new SaveFailed('The current data could not be written.');
@@ -245,18 +248,21 @@ function createDb(
   };
 }
 
-function filesInUse(
-  live: DatabaseSync, paths: Paths,
-): { pictureIds: Set<string>; gridIds: Set<string> } | null {
+function filesInUse(live: DatabaseSync, paths: Paths): FilesInUse | null {
   const pictureIds = new Set<string>();
   const gridIds = new Set<string>();
+  const soundIds = new Set<string>();
   function addFrom(sql: DatabaseSync): void {
     for (const row of sql.prepare('SELECT picture_id, grid_id FROM map').all()) {
       if (typeof row.picture_id === 'string') pictureIds.add(row.picture_id);
       if (typeof row.grid_id === 'string') gridIds.add(row.grid_id);
     }
+    if (!hasSounds(sql)) return;
+    for (const { ref } of sql.prepare("SELECT ref FROM sound WHERE source = 'file'").all()) {
+      if (typeof ref === 'string') soundIds.add(ref);
+    }
   }
-  if (hasOldDatabases(paths)) return null; // nobody knows which pictures those name
+  if (hasOldDatabases(paths)) return null; // nobody knows which files those name
   try {
     addFrom(live);
     for (const name of backupFiles(paths)) {
@@ -268,16 +274,39 @@ function filesInUse(
       }
     }
   } catch {
-    return null; // a file that cannot be read may name any picture
+    return null; // a file that cannot be read may name any file
   }
-  return { pictureIds, gridIds };
+  return { pictureIds, gridIds, soundIds };
 }
 
 // ---- Restoring
 
-/** Step 1: a checked, updated and flushed copy of the backup, all in one file. */
+/**
+ * With --restore the live data may still be of version 2. It is only read, so a temporary table
+ * stands in front of its sounds, with the column that version 3 adds.
+ */
+function readAsNewest(sql: DatabaseSync): void {
+  if (versionOf(sql) !== 2) return;
+  sql.exec(`PRAGMA temp_store = MEMORY;
+    CREATE TEMP TABLE sound AS SELECT *, 0 AS on_table FROM main.sound ORDER BY rowid`);
+}
+
+function hasGoodSounds(sql: DatabaseSync): boolean {
+  try {
+    readAsNewest(sql);
+    checkSounds(sql);
+    return true;
+  } catch {
+    return false; // damaged, or from before there were sounds
+  }
+}
+
+/**
+ * Step 1: a checked, updated and flushed copy of the backup, all in one file. The sounds belong to
+ * the app, not to the campaign, so those in `live` replace the backup's if they can be read.
+ */
 async function prepareNext(
-  paths: Paths, id: string, migrations: readonly Migration[], onStep: OnStep,
+  paths: Paths, id: string, live: DatabaseSync | null, migrations: readonly Migration[], onStep: OnStep,
 ): Promise<void> {
   await removeDatabase(paths.next);
   await copyFile(join(paths.backups, id), paths.next);
@@ -288,6 +317,7 @@ async function prepareNext(
     sql.exec('PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF');
     if (versionOf(sql) > migrations.length) throw new Error(NEWER);
     migrate(sql, migrations);
+    if (live && hasGoodSounds(live)) copySounds(live, sql);
     await checkCampaign(sql, paths.dataDir);
     if (!checkpoint(sql)) throw new Error('The copy of the backup could not be written.');
     sql.exec('PRAGMA journal_mode = DELETE');
@@ -341,7 +371,7 @@ export async function restoreOffline(
   }
   let sql = openForRestore(paths);
   try {
-    await prepareNext(paths, chosen.id, MIGRATIONS, onStep);
+    await prepareNext(paths, chosen.id, sql, MIGRATIONS, onStep);
     const isSafe = sql !== null && (await backUpCurrent(sql, paths));
     sql?.close();
     sql = null;

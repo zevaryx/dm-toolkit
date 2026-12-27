@@ -13,6 +13,8 @@ export interface Connection {
   request(cmd: Command): Promise<Result | { ok: false; error: 'lost' }>;
   retryNow(): void;
   close(): void;
+  /** The server's clock, as in the `now` of its messages. */
+  serverNow(): number;
 }
 
 export interface Socket {
@@ -24,6 +26,8 @@ export interface Socket {
 export interface ConnectionEnv {
   openSocket(url: string, on: { message(data: unknown): void; close(code: number): void }): Socket;
   now(): number;
+  /** A clock in ms that is not set or corrected while the page is open. */
+  steadyNow(): number;
   /** Returns a function that cancels the timer. */
   after(ms: number, run: () => void): () => void;
   random(): number;
@@ -37,6 +41,9 @@ export interface ConnectionEnv {
 }
 
 const RELOADED_KEY = 'dmtk-reloaded-build';
+const CLIENT_KEY = 'dmtk-client';
+/** The fastest of this many messages shows how far the two clocks are apart. */
+const CLOCK_SAMPLES = 30;
 const JITTER = 0.2;
 /** A connection that lasts this long was a good one: the next loss is retried quickly again. */
 const STABLE_MS = 5000;
@@ -50,6 +57,7 @@ function browserEnv(): ConnectionEnv {
       return { send: (data) => ws.send(data), close: () => ws.close() };
     },
     now: () => Date.now(),
+    steadyNow: () => performance.now(),
     after(ms, run) {
       const timer = window.setTimeout(run, ms);
       return () => window.clearTimeout(timer);
@@ -90,9 +98,10 @@ function isServerMessage(v: unknown): v is ServerMessage {
   if (!isObject(v)) return false;
   switch (v.t) {
     case 'welcome': return typeof v.build === 'string';
-    case 'view': return isObject(v.view) && typeof v.view.rev === 'number';
+    case 'view':
+      return isObject(v.view) && typeof v.view.rev === 'number' && typeof v.now === 'number';
     case 'result': return typeof v.id === 'number' && isObject(v.result);
-    case 'beat': return true;
+    case 'beat': return typeof v.now === 'number';
     default: return false;
   }
 }
@@ -117,16 +126,31 @@ function randomId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** This tab's id for one role. It survives a reload, so the server knows the device again. */
+function clientId(role: Role, storage: ConnectionEnv['storage'], fresh = false): string {
+  const key = `${CLIENT_KEY}-${role}`;
+  const made = randomId();
+  try {
+    const kept = fresh ? null : storage.getItem(key);
+    if (kept !== null) return kept;
+    storage.setItem(key, made);
+  } catch {
+    // Storage is blocked: the id lasts until the page is closed.
+  }
+  return made;
+}
+
 export function connect<R extends Role>(
   o: {
     role: R;
-    onView(view: Extract<View, { role: R }>): void;
+    /** `lateMs`: how much longer this view was on its way than the fastest recent message. */
+    onView(view: Extract<View, { role: R }>, lateMs: number): void;
     onStatus(status: ConnStatus): void;
   },
   env: ConnectionEnv = browserEnv(),
 ): Connection {
   const scheme = env.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${scheme}//${env.location.host}/ws?role=${o.role}&client=${randomId()}`;
+  let client = clientId(o.role, env.storage);
   const pending = new Map<number, (r: Result | { ok: false; error: 'lost' }) => void>();
 
   let state: ConnStatus['state'] = 'connecting';
@@ -139,6 +163,9 @@ export function connect<R extends Role>(
   let lastHeard = env.now();
   let lastRev = -1;
   let nextId = 1;
+  /** This page's clock minus the server's, for the newest messages, and the smallest of them. */
+  let clockGaps: number[] = [];
+  let clockOffset = 0;
   let cancelRetry: (() => void) | null = null;
   let cancelDeadline: (() => void) | null = null;
 
@@ -189,6 +216,7 @@ export function connect<R extends Role>(
   function open(): void {
     drop();
     attemptStarted = env.now();
+    const url = `${scheme}//${env.location.host}/ws?role=${o.role}&client=${client}`;
     const mine: Socket = env.openSocket(url, {
       message: (data) => {
         if (socket === mine) receive(data);
@@ -197,6 +225,9 @@ export function connect<R extends Role>(
         if (socket !== mine) return;
         if (code === CLOSE.signedOut || code === CLOSE.replaced) {
           drop();
+          // A duplicated tab took this id. A table retries by itself, so with the same id the two
+          // would push each other out for ever.
+          if (code === CLOSE.replaced && o.role === 'table') client = clientId(o.role, env.storage, true);
           setStatus({ state: code === CLOSE.signedOut ? 'signed-out' : 'replaced' });
         } else {
           fail();
@@ -220,6 +251,14 @@ export function connect<R extends Role>(
     return true;
   }
 
+  /** Learns from a message's `now` and returns how late the message is. */
+  function lateness(serverTime: number): number {
+    const gap = env.steadyNow() - serverTime;
+    clockGaps = [...clockGaps, gap].slice(-CLOCK_SAMPLES);
+    clockOffset = Math.min(...clockGaps);
+    return gap - clockOffset;
+  }
+
   function receive(data: unknown): void {
     const message = parseServerMessage(data);
     if (!message) return;
@@ -232,6 +271,7 @@ export function connect<R extends Role>(
       welcomed = true;
       welcomedAt = env.now();
       lastRev = -1;
+      clockGaps = [];
       setDeadline(TIMING.clientDeadMs);
       setStatus({ state: 'connected' });
       return;
@@ -239,13 +279,16 @@ export function connect<R extends Role>(
     if (!welcomed) return;
     setDeadline(TIMING.clientDeadMs);
     if (message.t === 'view') {
+      const lateMs = lateness(message.now);
       const { view } = message;
       if (view.rev < lastRev || !isViewFor(view, o.role)) return;
       lastRev = view.rev;
-      o.onView(view);
+      o.onView(view, lateMs);
     } else if (message.t === 'result') {
       pending.get(message.id)?.(message.result);
       pending.delete(message.id);
+    } else {
+      lateness(message.now);
     }
   }
 
@@ -291,5 +334,6 @@ export function connect<R extends Role>(
     close() {
       if (!closed) shutDown();
     },
+    serverNow: () => env.steadyNow() - clockOffset,
   };
 }

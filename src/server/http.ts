@@ -1,16 +1,16 @@
 /** Request guard, headers, static files and the join API. */
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { originAt } from '../shared/player-origin.ts';
 import { clearedCookie } from './auth.ts';
 import type { Auth } from './auth.ts';
 import { callerOf, isAllowedHost } from './network.ts';
 import type { Caller } from './network.ts';
-import type { PictureRoutes } from './pictures-http.ts';
 import { messageOf } from './store.ts';
 
 const MAX_BODY_BYTES = 1024;
 /** For the whole body of any request. An accepted upload gets more, through giveBodyTime. */
-const BODY_TIME_MS = 10_000;
+export const BODY_TIME_MS = 10_000;
 /** How long a refused client may go on sending, so that it can read the answer. */
 const LINGER_MS = 1000;
 
@@ -24,12 +24,17 @@ export const SERVER_TIMEOUTS = {
 } as const;
 
 export interface StaticFile { type: string; body: Buffer; etag: string }
+/** A part of the app that answers some of the paths. */
+export interface Routes {
+  /** False if the path is not one of its own. */
+  handle(req: IncomingMessage, res: ServerResponse, isDm: () => boolean): Promise<boolean>;
+}
 export interface HttpOptions {
   /** By request path. Nothing outside this list is served. */
   files: ReadonlyMap<string, StaticFile>;
   auth: Auth;
-  /** Asked first, right after the request guard. */
-  pictures: PictureRoutes;
+  /** Asked first and in this order, right after the request guard. */
+  routes: readonly Routes[];
   saveDevices(): Promise<void>;
   /** Closes the sockets signed in with this credential. */
   closeDevice(id: string): void;
@@ -63,24 +68,24 @@ export function splitUrl(req: IncomingMessage): { path: string; query: string } 
   return { path, query };
 }
 
-function setPageHeaders(res: ServerResponse, path: string, host: string, secure: boolean): void {
-  const isTable = path === '/table';
-  const youtube = 'https://www.youtube.com';
+function setPageHeaders(res: ServerResponse, host: string, secure: boolean): void {
   const csp = [
     "default-src 'none'",
-    `script-src 'self'${isTable ? ` ${youtube}` : ''}`,
+    "script-src 'self'",
     "style-src 'self'",
     "img-src 'self' blob:",
     // Older Safari does not count WebSockets as 'self'.
     `connect-src 'self' ${secure ? 'wss' : 'ws'}://${host}`,
-    `frame-src ${isTable ? youtube : "'none'"}`,
+    "media-src 'self' blob:",
+    // Only the page around YouTube's player, which has an origin of its own.
+    `frame-src ${originAt(secure ? 'https:' : 'http:', host, 1)}`,
     "base-uri 'none'",
     "form-action 'self'",
     "frame-ancestors 'none'",
   ];
   res.setHeader('Content-Security-Policy', csp.join('; '));
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin'); // YouTube needs it
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
 }
 
 const bodyTimers = new WeakMap<IncomingMessage, NodeJS.Timeout>();
@@ -238,12 +243,12 @@ export function createHttp(o: HttpOptions): {
     if (!passesGuard(req, secure, false)) return answerText(req, res, 403, 'Forbidden');
     const { path } = splitUrl(req);
     const host = req.headers.host ?? '';
-    setPageHeaders(res, path, host, secure);
+    setPageHeaders(res, host, secure);
 
     const tlsPort = o.tlsPort();
     const dmAllowed = mayActAsDm(caller, secure, tlsPort !== null);
     const isDm = (): boolean => dmAllowed && 'id' in o.auth.check(req.headers.cookie, secure);
-    if (await o.pictures.handle(req, res, isDm)) return;
+    for (const routes of o.routes) if (await routes.handle(req, res, isDm)) return;
     if (path === '/api/join' || path === '/api/signout') {
       if (req.method !== 'POST') return answerText(req, res, 405, 'Method not allowed');
       if (!dmAllowed) return answerText(req, res, 403, 'Use the https address');

@@ -243,7 +243,7 @@ test('setup: screens, banners, and disabled fit and test', async (t) => {
   const video = page.getByLabel('Include YouTube video');
   await video.uncheck();
   await page.getByText('Plays a large map and sound together for 2 minutes.').waitFor();
-  assert.ok(await page.getByLabel('YouTube link').isDisabled());
+  assert.ok(await page.locator('#setup').getByLabel('YouTube link').isDisabled());
 
 });
 

@@ -82,8 +82,9 @@ export function createConnectionLimit(max: number, maxPerAddress: number): Conne
 
 /** Names a request's Host may use: localhost, any IPv4 address, or this computer's own name. */
 export function isAllowedHost(host: string, ownName: string = hostname()): boolean {
-  const name = /^([A-Za-z0-9._-]+)(?::\d{1,5})?$/.exec(host)?.[1]?.toLowerCase();
-  if (name === undefined) return false;
+  const [, found, port = '0'] = /^([A-Za-z0-9._-]+)(?::(\d{1,5}))?$/.exec(host) ?? [];
+  if (found === undefined || Number(port) > 65_535) return false;
+  const name = found.toLowerCase();
   const own = ownName.toLowerCase().replace(/\.local$/, '');
   return name === 'localhost' || isIPv4(name) || name === own || name === `${own}.local`;
 }

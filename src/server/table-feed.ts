@@ -1,20 +1,25 @@
 /** What the table was last told: tile addresses, public token ids, and whether anything changed. */
-import type { Fit, Measure, TableActivity, TableView } from '../shared/protocol.ts';
+import type { Fit, Measure, SoundOut, TableActivity, TableView } from '../shared/protocol.ts';
 import { emptySet } from '../shared/squares.ts';
 import { isVisible, newId } from './campaign.ts';
 import type { CampaignState, MapRow } from './campaign.ts';
 import type { ShownMap, Tiles } from './tiles.ts';
-import { tableView } from './views.ts';
+import { silentOut, tableView } from './views.ts';
 import type { TableParts } from './views.ts';
 
 export interface TableInput {
   state: CampaignState; measure: Measure | null; fit: Fit | null; activity: TableActivity;
+  /** The table that plays, and what it hears. */
+  sounding: { clientId: string | null; out: SoundOut };
 }
 export interface TableFeed {
   /** Call after every change, before any view is sent. Old tile addresses are dead afterwards. */
   update(input: TableInput): void;
-  /** Its `rev` rises only when the content changes, passing time not counted. */
-  view(activity: TableActivity): TableView;
+  /**
+   * `sound` is null for a table that does not play. `rev` rises only when the content for that kind
+   * of table changes, passing time not counted.
+   */
+  view(activity: TableActivity, sound: SoundOut | null): TableView;
   /** Only ids in the latest view are known. */
   tokenIdOf(publicId: string): string | null;
   /** Makes the next update a map switch, even for the same map. */
@@ -32,13 +37,29 @@ const NOTHING: ShownMap = {
   mapId: '', pictureId: '', gridId: '', cols: 1, rows: 1, tilePx: 8, revealed: emptySet(1, 1),
 };
 
+/** Without the positions, which move by themselves. */
+function timelessSound(out: SoundOut): SoundOut {
+  return {
+    ...out,
+    music: out.music && { ...out.music, atMs: 0 },
+    ambience: out.ambience.map((item) => ({ ...item, atMs: 0 })),
+    effects: out.effects.map((effect) => ({ ...effect, ageMs: 0 })),
+    video: out.video && { ...out.video, atMs: 0 },
+  };
+}
+
 export function createTableFeed(tiles: Tiles): TableFeed {
   let publicIds = new Map<string, string>();
   let gridId = '';
   let shown: { key: string; tiles: (string | null)[] } = { key: '', tiles: [] };
-  let parts: TableParts | null = null;
-  let content = '';
-  let rev = 0;
+  let parts: Omit<TableParts, 'rev' | 'sound'> | null = null;
+  /**
+   * One for the table that plays, one for all others. They share the counter, and a table that takes
+   * over gets a new number, so nobody sees `rev` stay or go down when the content changes.
+   */
+  const versions = { sounding: { content: '', rev: 0 }, silent: { content: '', rev: 0 } };
+  let lastRev = 0;
+  let player: string | null = null;
 
   function showTiles(map: MapRow): void {
     if (!map.play) throw new Error('The map at the table has no grid.');
@@ -60,22 +81,34 @@ export function createTableFeed(tiles: Tiles): TableFeed {
   }
 
   return {
-    update({ state, measure, fit, activity }) {
+    update({ state, measure, fit, activity, sounding }) {
       const map = tableMapOf(state);
       if (parts?.map !== map) showTiles(map); // the state is read again after each commit
-      parts = {
-        rev: 0, map, key: shown.key, tiles: shown.tiles, tokens: nameTokens(state, map), measure,
+      const base = {
+        map, key: shown.key, tiles: shown.tiles, tokens: nameTokens(state, map), measure,
         playersMayMove: state.campaign.playersMayMove, fit, activity,
       };
+      parts = base;
       const timeless = activity.kind === 'test' ? { ...activity, endsInMs: 0 } : activity;
-      const next = JSON.stringify(tableView({ ...parts, activity: timeless }));
-      if (next === content) return;
-      content = next;
-      rev += 1;
+      const contentWith = (sound: SoundOut): string =>
+        JSON.stringify(tableView({ ...base, rev: 0, activity: timeless, sound }));
+      const isNewPlayer = player !== sounding.clientId;
+      player = sounding.clientId;
+      const next = lastRev + 1;
+      for (const [version, content] of [
+        [versions.silent, contentWith(silentOut())],
+        [versions.sounding, contentWith(timelessSound(sounding.out))],
+      ] as const) {
+        if (content === version.content && !(isNewPlayer && version === versions.sounding)) continue;
+        version.content = content;
+        version.rev = next;
+        lastRev = next;
+      }
     },
-    view(activity) {
+    view(activity, sound) {
       if (!parts) throw new Error('Nothing is at the table yet.');
-      return tableView({ ...parts, rev, activity });
+      const { rev } = sound ? versions.sounding : versions.silent;
+      return tableView({ ...parts, rev, activity, sound: sound ?? silentOut() });
     },
     tokenIdOf(publicId) {
       for (const [id, known] of publicIds) if (known === publicId) return id;

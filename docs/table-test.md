@@ -1,6 +1,6 @@
 # Table test
 
-Run this on your real table. Steps 1 to 7 close phase 1, and steps 8 to 12 try phase 2. Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
+Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase 2, and steps 13 to 20 try phase 3 (sound). Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
 
 **Before you start**
 
@@ -9,6 +9,7 @@ Run this on your real table. Steps 1 to 7 close phase 1, and steps 8 to 12 try p
 - Start the app with `npm start` and keep that window open.
 - Steps 2 to 6 need a token. If the map has none, open **Tokens** on the DM page and add a player.
 - For steps 8 to 12, also have a mouse on the table computer, and a large map picture on the laptop and on a phone.
+- For steps 13 to 20, also have internet access, a YouTube link added on the **Sound** tab (**Add sound**), and the speakers you play with, if you use any.
 
 ## 1. Laptop and phones open the app
 
@@ -81,7 +82,7 @@ The test plays a large map, sound and a YouTube video for 2 minutes.
 
 **Then, only if it failed:** untick **Include YouTube video** and run the test again. Write down the average and lowest numbers for this run too.
 
-- **Only the run without YouTube passes:** YouTube will play from the laptop in a later phase. No new hardware is needed.
+- **Only the run without YouTube passes:** leave **Show on the table** unticked for your videos, so that they play on your laptop. Connect the laptop to your speakers. No new computer is needed.
 - **Both fail:** check the Pi's cooling and Wi-Fi, and run again. If they still fail, report both results.
 - **`Not finished`:** the test did not measure anything. Fix the reason shown (for example, no internet) and run it again.
 
@@ -125,6 +126,76 @@ The test plays a large map, sound and a YouTube video for 2 minutes.
 
 **If it fails, write down:** which phone and browser, the file type and size, and the exact message.
 
+## 13. Music, ambience and an effect together
+
+**Do:** On a phone, open **Sound**. Play a piece of music, then an ambience sound, then tap a quick effect. Change each of the three volumes.
+
+**Expect:** You hear all three from the table at once. Each volume changes only its own group.
+
+**If it fails, write down:** which sounds, what you heard, and any message.
+
+## 14. The phone locks and sound goes on
+
+**Do:** With music and ambience playing at the table, lock the phone for two minutes. Then unlock it. Do this on both phones.
+
+**Expect:** The sound goes on without a break. The phone shows what is playing.
+
+**If it fails, write down:** which phone, what stopped and when, and what the phone showed.
+
+## 15. An effect feels instant
+
+**Do:** Tap several quick effects from a phone, each a few times, while music plays.
+
+**Expect:** Each sound starts as you tap, with no delay you notice. The very first play of an effect may be a little later.
+
+**If it fails, write down:** which effect, roughly how long the delay was, and whether it was the first play.
+
+## 16. YouTube from the laptop, then at the table
+
+**Do:**
+
+1. Open the DM page on the laptop, in a wide window, and connect the laptop to your speakers. **Show on the table** must be unticked for your video (check under **Edit**).
+2. On a phone, play some ambience, then your YouTube video. If the phone says `YouTube needs a tap on your laptop.`, press **Turn on sound** on the laptop, then tap the video again. Listen for one minute.
+3. In the video's row under **Playing**, tick **Show on the table**. Watch and listen at the table for five minutes.
+
+**Expect:** At first the video plays on the laptop, the table shows no video, and the ambience comes from the table. After the tick, the video plays at the table from about the same place, smoothly and with sound.
+
+**If it fails, write down:** whether the video was black, stuttered or silent, after how long, any message, and whether ads appeared. Note the laptop and the table separately.
+
+## 17. The small video's corner
+
+**Do:** With the video still playing at the table, press **Move video** four times and look at the table each time. Leave it in the corner you like best.
+
+**Expect:** The video moves to the next corner without starting again. It is all on the table, and the DM's map shows where it is with an outline marked `Video`.
+
+**If it fails, write down:** which corner, what was cut off or covered, and whether the video restarted. Then press **Stop all**.
+
+## 18. Sound through the projector or speakers
+
+**Do:** Press **Stop all**, then untick **Show on the table** for your video (under **Edit**). Play music, ambience and effects at the volume you would play with. Then play the video, which comes from the laptop. Sit where each player sits.
+
+**Expect:** Everyone can hear it and still talk over it. There is no crackle, and the sound comes from the projector or speakers you chose.
+
+**If it fails, write down:** the projector or speakers, how they and the laptop are connected, and what was wrong.
+
+## 19. Wi-Fi drop with sound
+
+**Do:** With music and ambience playing at the table, cut the Pi's Wi-Fi for 15 seconds, then turn it back on. Then cut it for 90 seconds. See the warning in step 5 about how to cut it.
+
+**Expect:** In the short cut, the sound goes on without a break. In the long cut, it fades out after about a minute, and fades in again after the Wi-Fi returns.
+
+**If it fails, write down:** which cut, what you heard and when, and whether you had to press anything.
+
+## 20. Listen to the starter sounds
+
+Nobody has yet judged by ear whether these are good enough.
+
+**Do:** Play each of the 27 starter sounds at the table. Let each piece of music and each ambience loop run long enough to hear it start over. The longest piece is about 4 minutes.
+
+**Expect:** Every sound fits its name, sounds clean, is about as loud as the others, and loops without an obvious jump.
+
+**If it fails, write down:** the name of each sound to replace or change, and why.
+
 ## Results
 
 Copy this and fill it in.
@@ -152,6 +223,15 @@ iPhone and browser:
 10. Player moves with the mouse:     pass / fail -
 11. Large map at 1/4 scale:          pass / fail -
 12. Upload from a phone:             pass / fail - Android    iPhone
+13. Music, ambience, effect at once: pass / fail -
+14. Phone locks, sound goes on:      pass / fail - Android    iPhone
+15. Effect feels instant:            pass / fail -
+16. YouTube from the laptop:         pass / fail -
+    YouTube at the table, 5 minutes: pass / fail -
+17. Small video's corner:            pass / fail - corner you chose
+18. Projector or speaker sound:      pass / fail -
+19. Wi-Fi drop with sound:           pass / fail -
+20. Starter sounds good enough:      yes / no - which to change
 
 Notes:
 ```

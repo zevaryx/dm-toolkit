@@ -9,6 +9,8 @@ import type { Actor, Session, Urgency } from '../../src/server/session.ts';
 import { createSession } from '../../src/server/session.ts';
 import { createSetup } from '../../src/server/setup.ts';
 import type { Setup } from '../../src/server/setup.ts';
+import type { VideoCheck } from '../../src/server/sound-desk.ts';
+import { createSoundFiles } from '../../src/server/sound-files.ts';
 import { createTiles } from '../../src/server/tiles.ts';
 import type {
   Command, DmToken, DmView, ErrorCode, Grid, Result, Square, TableStatus, TableView, TokenSize,
@@ -47,6 +49,8 @@ export function box(grid: Grid, from: Square, to: Square): string {
 export interface CampaignRig {
   session: Session; setup: Setup; db: Db; images: FakeImages; dataDir: string; lines: string[];
   heard: Urgency[]; lost: Error[];
+  /** What the check of a YouTube link says. */
+  video: { verdict: VideoCheck | Promise<VideoCheck> };
   dm(cmd: Command): Promise<Result>; dm2(cmd: Command): Promise<Result>;
   table(cmd: Command): Promise<Result>;
   view(actor?: Actor): DmView; tableView(): TableView;
@@ -84,22 +88,25 @@ export async function campaignRig(t: TestContext, dir?: string): Promise<Campaig
     saveSoon: () => undefined,
     saveNow: (_fit, commit) => Promise.resolve(commit()),
   });
+  const soundFiles = createSoundFiles(dataDir, join(dataDir, '..', 'assets'));
+  await soundFiles.look();
+  const video: CampaignRig['video'] = { verdict: 'ok' };
   const session = createSession({
-    db, images, setup, tiles: createTiles(images), joinCode: '918273',
+    db, images, setup, soundFiles, checkVideo: async () => video.verdict, now: () => Math.round(performance.now()), tiles: createTiles(images), joinCode: '918273',
     tableUrl: () => 'http://192.168.1.20:3000/table',
     starterFile: (id) => `${id}.png`, log: (line) => lines.push(line),
     onStorageLost: (error) => lost.push(error),
   });
   session.onChange((urgency) => heard.push(urgency));
   session.dmJoined(DM.connId, DM.clientId);
-  session.tableJoined(TABLE.connId);
+  session.tableJoined(TABLE.connId, TABLE.clientId, '192.168.1.30');
   await session.handle(TABLE, { name: 'table.status', status: FULL_HD });
   t.after(async () => {
     await session.close();
     db.close();
   });
   const r: CampaignRig = {
-    session, setup, db, images, dataDir, lines, heard, lost,
+    session, setup, db, images, dataDir, lines, heard, lost, video,
     dm: (cmd) => session.handle(DM, cmd),
     dm2: (cmd) => session.handle(DM2, cmd),
     table: (cmd) => session.handle(TABLE, cmd),

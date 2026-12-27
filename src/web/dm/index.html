@@ -38,6 +38,10 @@
   <p id="notice-storage" class="notice warn page-notice" role="alert" hidden></p>
   <p id="notice-saved" class="notice page-notice" hidden>Table fit saved.</p>
   <p id="notice-map" class="notice page-notice" hidden></p>
+  <div id="notice-sound" class="notice warn page-notice" hidden>
+    <span id="sound-off-text"></span>
+    <button id="sound-on" type="button" class="primary">Turn on sound</button>
+  </div>
   <div id="notice-other" class="notice page-notice" hidden>
     <span><span id="other-text"></span> <span id="other-why" class="hint"></span></span>
     <button id="show-at-table" type="button" aria-describedby="other-why">Show at table</button>
@@ -64,6 +68,7 @@
         <div id="token-layer"></div>
         <svg id="marks" aria-hidden="true"></svg>
         <span id="frame-label" class="map-label" aria-hidden="true" hidden>Table</span>
+        <span id="video-label" class="map-label" aria-hidden="true" hidden></span>
         <span id="measure-label" class="map-label" aria-hidden="true" hidden></span>
         <span id="drag-label" class="map-label" aria-hidden="true" hidden></span>
         <div id="dim" hidden></div>
@@ -135,6 +140,7 @@
     <nav id="tabs" aria-label="Views">
       <button id="tab-map" type="button" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/></svg> Map</button>
       <button id="tab-tokens" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 3.5-7 8-7s8 2 8 7"/></svg> Tokens</button>
+      <button id="tab-sound" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg> Sound</button>
       <button id="tab-maps" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h14v14H7zM17 7V3H3v14h4"/></svg> Maps</button>
       <button id="tab-setup" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg> Setup</button>
     </nav>
@@ -142,6 +148,7 @@
     <section id="grid-steps" aria-label="Grid" hidden></section>
     <div id="panel">
       <section id="tokens" aria-label="Tokens" hidden></section>
+      <section id="sound" aria-label="Sound" hidden></section>
       <section id="maps" aria-label="Maps" hidden></section>
       <section id="setup" aria-labelledby="setup-heading" hidden>
       <h2 id="setup-heading">Setup</h2>
@@ -267,6 +274,7 @@
       </div>
     </section>
   </main>
+  <div id="youtube"></div>
 </div>
 
 <p id="live" class="sr" aria-live="polite"></p>

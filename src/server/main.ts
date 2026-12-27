@@ -13,7 +13,10 @@ import { messageOf } from './store.ts';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const DEFAULT_PORT = 3000;
 const TLS_PORT_OFFSET = 443;
-const MAX_PORT = 65535;
+/** The page around YouTube's player is on the port after each of the others. */
+const MAX_PORT = 65535 - 1;
+/** Far enough to miss all ports of another copy of the app. */
+const NEXT_TRY = 10;
 
 const HELP = `D&D DM Toolkit
 
@@ -27,7 +30,8 @@ Usage: npm start -- [options]
   -h, --help           Show this help
   -v, --version        Show the version
 
-HTTPS uses the port plus ${TLS_PORT_OFFSET}, which is ${DEFAULT_PORT + TLS_PORT_OFFSET} by default.`;
+HTTPS uses the port plus ${TLS_PORT_OFFSET}, which is ${DEFAULT_PORT + TLS_PORT_OFFSET} by default.
+YouTube videos need the port after each of these: ${DEFAULT_PORT + 1}, and ${DEFAULT_PORT + TLS_PORT_OFFSET + 1} with HTTPS.`;
 
 export interface BannerInfo {
   port: number; tlsPort: number | null; joinCode: string;
@@ -114,12 +118,16 @@ async function readVersion(): Promise<string> {
   return typeof info === 'object' && info !== null && 'version' in info ? String(info.version) : 'unknown';
 }
 
-function startError(error: unknown, basePort: number): string {
+function startError(error: unknown, basePort: number, tlsOn: boolean): string {
   if (error instanceof Error && 'code' in error) {
     const port = 'port' in error && typeof error.port === 'number' ? error.port : basePort;
-    const next = basePort < MAX_PORT - TLS_PORT_OFFSET ? basePort + 1 : DEFAULT_PORT;
+    const next = basePort + NEXT_TRY <= MAX_PORT - TLS_PORT_OFFSET ? basePort + NEXT_TRY : DEFAULT_PORT;
     if (error.code === 'EADDRINUSE') {
-      return `Port ${port} is already in use. The app may already be open in another window. ` +
+      const tlsPort = basePort + TLS_PORT_OFFSET;
+      const needed = tlsOn ? `${basePort}, ${basePort + 1}, ${tlsPort} and ${tlsPort + 1}`
+        : `${basePort} and ${basePort + 1}`;
+      return `The app needs ports ${needed}. Port ${port} is already in use. ` +
+        'The app may already be open in another window. ' +
         `Close it, or start with --port ${next}.`;
     }
     if (error.code === 'EACCES' && 'port' in error) {
@@ -155,7 +163,7 @@ async function main(): Promise<void> {
     };
   }
   const app = await createApp(options).catch((error: unknown) => {
-    throw new Error(startError(error, flags.port), { cause: error });
+    throw new Error(startError(error, flags.port, flags.tls !== null), { cause: error });
   });
 
   let stopping = false;

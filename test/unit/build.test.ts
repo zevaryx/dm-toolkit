@@ -9,7 +9,7 @@ import { buildWeb } from '../../scripts/build.ts';
 async function project(t: TestContext): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'dmtk-build-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const page of ['dm', 'table']) {
+  for (const page of ['dm', 'table', 'player']) {
     const dir = join(root, 'src', 'web', page);
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'index.html'), `<p>${page}</p>`);
@@ -28,7 +28,7 @@ test('writes the pages with the same hash in build.txt and each bundle', async (
   const id = await buildWeb(root);
   assert.match(id, /^[0-9a-f]{16}$/);
   assert.equal(await out('build.txt'), id);
-  for (const page of ['dm', 'table']) {
+  for (const page of ['dm', 'table', 'player']) {
     assert.ok((await out(`${page}.js`)).includes(`"${id}"`));
     assert.equal(await out(`${page}.html`), `<p>${page}</p>`);
     assert.equal(await out(`${page}.css`), 'p {}');

@@ -12,6 +12,7 @@ import type { Images, PreparedPicture } from '../../src/server/images.ts';
 import { createPictureRoutes, loadArt } from '../../src/server/pictures-http.ts';
 import type { PictureRoutesOptions } from '../../src/server/pictures-http.ts';
 import type { Tiles } from '../../src/server/tiles.ts';
+import { createUploads } from '../../src/server/upload-http.ts';
 import { LIMITS } from '../../src/shared/protocol.ts';
 import { STARTER_TOKENS } from '../../src/shared/starters.ts';
 import {
@@ -29,24 +30,24 @@ const deadTiles: Tiles = { show: () => ({ key: '', tiles: [] }), get: async () =
 
 async function start(
   t: TestContext,
-  o: Partial<PictureRoutesOptions> & { tlsPort?: () => number | null } = {},
+  o: Partial<PictureRoutesOptions> & { tlsPort?: () => number | null; beginUpload?: () => (() => void) | null } = {},
 ): Promise<TestRoutes> {
   const dataDir = join(await tempDir(t), 'data');
   const images = createImages(dataDir);
   t.after(() => images.close());
   const added: TestRoutes['added'] = [];
   const pictures = createPictureRoutes({
-    dataDir, images, tiles: deadTiles, art: new Map(),
+    images, tiles: deadTiles, art: new Map(),
+    uploads: createUploads({ dataDir, beginUpload: o.beginUpload ?? (() => () => undefined) }),
     addMap: (picture, name) => {
       added.push({ picture, name });
       return { mapId: 'new-map' };
     },
     canAddMap: () => true,
-    beginUpload: () => () => undefined,
     isLivePicture: (id) => added.some(({ picture }) => picture.pictureId === id),
     ...o,
   });
-  const server = await startServer(t, { pictures, ...(o.tlsPort ? { tlsPort: o.tlsPort } : {}) });
+  const server = await startServer(t, { routes: [pictures], ...(o.tlsPort ? { tlsPort: o.tlsPort } : {}) });
   return { ...server, dataDir, images, added };
 }
 
@@ -181,8 +182,8 @@ test('signing out during the upload stops it', async (t) => {
   t.after(() => images.close());
   const added: TestRoutes['added'] = [];
   const pictures = createPictureRoutes({
-    dataDir, tiles: deadTiles, art: new Map(), canAddMap: () => true, isLivePicture: () => false,
-    beginUpload: () => () => undefined,
+    tiles: deadTiles, art: new Map(), canAddMap: () => true, isLivePicture: () => false,
+    uploads: createUploads({ dataDir, beginUpload: () => () => undefined }),
     addMap: () => { throw new Error('must not be called'); },
     images: {
       ...images,
@@ -194,7 +195,7 @@ test('signing out during the upload stops it', async (t) => {
     },
   });
   const server = await startServer(t, {
-    pictures: { handle: (req, res, isDm) => pictures.handle(req, res, () => signedIn && isDm()) },
+    routes: [{ handle: (req, res, isDm) => pictures.handle(req, res, () => signedIn && isDm()) }],
   });
   assertRefused(await upload(server, png), 401, { error: 'signed-out' });
   await assertNoFiles({ ...server, dataDir, images, added });

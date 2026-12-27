@@ -1,6 +1,6 @@
 /** Table tool: which part of the map the table shows, at what scale, following and the lock. */
 import { SCALES } from '../../shared/protocol.ts';
-import type { Point, Scale } from '../../shared/protocol.ts';
+import type { Corners, Point, Scale } from '../../shared/protocol.ts';
 import { snapCentre, tableToSquare } from '../../shared/table-view.ts';
 import type { DmContext } from './context.ts';
 import { announce, ask, button, el, focusMap, setText } from './dom.ts';
@@ -44,6 +44,8 @@ export function createTableTool(
   const lock = button('lock');
   const light = el('frame-label');
   const frame = pair(squaresGroup(stage, 'frame'), 'polygon', 'frame-dark', 'frame-light');
+  const videoLabel = el('video-label');
+  const video = pair(squaresGroup(stage, 'frame'), 'polygon', 'video-dark', 'video-light');
   /** Where this device has put the frame, until the server has answered. */
   let wanted: Point | null = null;
   let dragged: Point | null = null;
@@ -59,25 +61,46 @@ export function createTableTool(
   const scale = (): Scale => wantedScale ?? table()?.scale ?? 1;
   const canMove = (): boolean => ctx.live() && stage.ready() && isAtTable(ctx) && table()?.locked === false;
 
+  /** In the middle of what is in sight of the outline. */
+  function placeVideoLabel(shown: Point[]): void {
+    const { w, h } = stage.viewport();
+    const middle = (values: number[], room: number): number | null => {
+      const from = Math.max(0, Math.min(...values));
+      const to = Math.min(room, Math.max(...values));
+      return from < to ? (from + to) / 2 : null;
+    };
+    const x = middle(shown.map((p) => p.x), w);
+    const y = middle(shown.map((p) => p.y), h);
+    placeLabel(videoLabel, 'Video', x === null || y === null ? null : { x, y });
+  }
+
   function draw(): void {
     const lit = isAtTable(ctx) && stage.grid() ? table()?.lit : null;
     if (!lit) {
       frame(null);
+      video(null);
       placeLabel(light, '', null);
+      placeLabel(videoLabel, '', null);
       return;
     }
     const at = centre();
-    const corners = lit.map((p) => {
+    const onMap = (inches: Corners): Point[] => inches.map((p) => {
       const s = tableToSquare({ x: 0, y: 0 }, scale(), p);
       return { x: s.x + at.x, y: s.y + at.y };
     });
-    frame({ points: corners.map((p) => `${p.x},${p.y}`).join(' ') });
+    const points = (shape: Point[]): string => shape.map((p) => `${p.x},${p.y}`).join(' ');
+    const corners = onMap(lit);
+    frame({ points: points(corners) });
+    const area = ctx.view()?.sound.video?.area;
+    const covered = area ? onMap(area) : null;
+    video(covered && { points: points(covered) });
     const shown = corners.map(stage.toView);
     const { w, h } = stage.viewport();
     const left = Math.min(...shown.map((p) => p.x));
     const top = Math.min(...shown.map((p) => p.y));
     const right = Math.max(...shown.map((p) => p.x));
     const bottom = Math.max(...shown.map((p) => p.y));
+    placeVideoLabel(covered?.map(stage.toView) ?? []);
     const outside = right < 0 || bottom < 0 || left > w || top > h;
     // Kept in sight: when the frame is larger than the screen, everything here is lit.
     placeLabel(light, 'Table', outside ? null : {

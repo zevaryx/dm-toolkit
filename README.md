@@ -2,8 +2,9 @@
 
 A two-screen toolkit for in-person D&D: the DM controls the game from a laptop or phone, and a projector shows the map on the table. You run it on your own laptop, and the other screens connect to it over your home Wi-Fi.
 
-## What phase 2 does
+## What it does now
 
+- Plays music, ambience (background sound such as rain) and sound effects, and YouTube videos. It comes with 27 starter sounds. See [Play sound](#play-sound).
 - Shows your own maps (pictures you upload) or starter maps at the table.
 - Keeps areas of a map hidden until you reveal them.
 - Adds player and monster tokens, with conditions. Players can move their own tokens with the table computer's mouse.
@@ -14,11 +15,10 @@ A two-screen toolkit for in-person D&D: the DM controls the game from a laptop o
 
 It does **not** yet:
 
-- Play sound or YouTube during a game (phase 3). Both play only inside the load test.
 - Track initiative or hit points, or keep notes and handouts (phase 4).
 - Let players use their own phones (phase 5).
 
-**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector, YouTube playback and Windows. The [table test](docs/table-test.md) is the checklist for trying these at your table.
+**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. The [table test](docs/table-test.md) is the checklist for trying these at your table.
 
 ## What you need
 
@@ -57,7 +57,7 @@ Keep this window open. Press Ctrl+C to stop.
 
 On Windows, if a firewall question appears, allow access on **private networks**.
 
-## Update from phase 1
+## Update from phase 1 or 2
 
 Stop the app (Ctrl+C). In the `dm-toolkit` folder, run these one at a time:
 
@@ -67,7 +67,11 @@ npm install
 npm start
 ```
 
-Your table fit and signed-in devices are kept. The sample map is fully revealed, and your token is where you left it, as a player named `Token`. From now on, the app makes a backup before any update that changes your saved data.
+The app makes a backup first, then adds the starter sounds. Your table fit and signed-in devices are kept. It makes a backup before any update that changes your saved data.
+
+Coming from phase 1, the sample map is fully revealed, and your token is where you left it, as a player named `Token`.
+
+The app now also uses port 3001 (3444 with HTTPS), for YouTube. If you opened port 3000 in a firewall by hand, [open this one too](#troubleshooting).
 
 ## Open the DM page
 
@@ -77,7 +81,7 @@ Your table fit and signed-in devices are kept. The sample map is fully revealed,
 
 The join code changes every time the app starts. With **Remember this device** ticked (the default), a device stays signed in for 180 days, across restarts.
 
-The DM page has the tools **Move**, **Measure**, **Areas** and **Table** above the map, and the tabs **Tokens**, **Maps** and **Setup**. On a phone, the tabs are at the bottom, with a **Map** tab.
+The DM page has the tools **Move**, **Measure**, **Areas** and **Table** above the map, and the tabs **Tokens**, **Sound**, **Maps** and **Setup**. On a phone, the tabs are at the bottom, with a **Map** tab.
 
 ## Run a game
 
@@ -93,6 +97,61 @@ A new install starts with the sample map at the table, fully revealed, with no t
 8. **Keep marker lines lined up.** Choose **Table** to move what the table shows or change its scale. Before drawing on the table with a marker, press **Lock table view**. It stops the map, position and scale at the table from changing until you unlock it.
 
 The table view moves in whole squares. If you move it away and back at the same scale, the squares land on your marker lines again.
+
+## Play sound
+
+Open the **Sound** tab. Sound plays on the table computer unless you change it, so the DM page can be just the remote control. YouTube videos are different: they [play on your laptop](#youtube).
+
+- **Quick effects.** Tap a button to play that effect. Each tap plays it again, on top of the last. There are up to 9 buttons. To change them, press **Edit** next to an effect and switch **Quick effect** on or off.
+- **Library.** Choose **Music**, **Ambience** or **Effects**, then tap a sound. One piece of music plays at a time, and a new one fades in over the old one. Up to 6 ambience sounds can loop together. Up to 12 effects can sound at once.
+- **Volumes.** Under **Playing**, **Music**, **Ambience** and **Effects** each have **-** and **+** buttons. If one sound is louder than the rest, press **Edit** next to it and turn down **Volume of this sound**.
+- **Stop.** **Stop** ends one piece of music or ambience. **Stop effects** ends the effects. **Stop all** ends everything, with no question asked.
+- **Bring back.** After **Stop all**, press **Bring back** to return the music and ambience from about where they were. Effects do not come back. The button goes once you play other music or ambience.
+
+Nothing plays after the app restarts until you press something. If sound cannot be heard, a warning at the top of the **Sound** tab says why.
+
+### Add your own sounds
+
+1. Press **Add sound**, then **Upload files**, and choose one or more files.
+2. Choose the **Group**. Add a name or tags if you like, then press **Upload**. On a phone, keep it unlocked until the upload ends.
+
+- Files can be MP3, M4A, OGG or WAV, up to 50 MB each.
+- On Apple devices, OGG needs iOS 18.4 or newer. MP3 is the safer choice.
+- An effect can be 1 minute long at most.
+- The library holds up to 500 sounds.
+
+Press **Edit** next to a sound to rename it, move it to another group, or delete it. **Listen on this device** plays it only where you are, so the players do not hear it.
+
+### YouTube
+
+1. Press **Add sound**. Under **YouTube link**, paste the link, type a name, choose **Music** or **Ambience**, and press **Add**.
+2. Tap it in the library to play it.
+
+Videos play on your laptop, so players see neither the video nor its title. The sound comes from the laptop too, so connect the laptop to your speakers.
+
+- You can start a video from your phone. The laptop must have the DM page open, in a wide window.
+- The laptop's browser needs one tap or click before it can play sound. If you see `YouTube needs a tap on your laptop.`, press **Turn on sound** on the laptop, then tap the video again.
+
+**To play a video at the table instead,** tick **Show on the table**. Players can then see the video and its title. You find the checkbox when you add the link, under **Edit**, and in the video's row under **Playing**, where it moves the video at once. The video appears small in a corner. To move it to another corner, press **Move video**. **Table fit** stops a video at the table.
+
+YouTube needs internet and may show ads. One video plays at a time. YouTube does not allow its player to be hidden, which is why videos play on your laptop instead of hidden at the table. The load test stops all sound, videos too.
+
+### Choose where sound plays
+
+On the **Sound** tab, press **Plays on**.
+
+**Sounds** (everything except YouTube) has the choice **Table computer** or **This device**.
+
+- Choose **This device** on the device itself. It cannot be chosen from another one.
+- Sound on a phone stops when the phone locks. The table computer keeps playing.
+
+**YouTube** shows which laptop plays your videos, such as `Now: this device.` To use a different one, open **Plays on** there and press **Play YouTube on this device**. The button needs a wide window. Pressing play on a video in a wide window also moves YouTube to that device.
+
+If a DM device shows `Sound is off on this device until you tap.` or `YouTube is off on this device until you tap.`, press **Turn on sound**.
+
+### Starter sounds
+
+The 27 starter sounds are music, ambience and effects. They are public domain (CC0). See [the credits](assets/sounds/CREDITS.md). If you delete some, **Add sound** shows **Put back starter sounds**.
 
 ## Table display on a Raspberry Pi
 
@@ -144,7 +203,7 @@ Any computer with a current Chromium-based browser (for example Chrome or Edge) 
 3. If you see **Start session**, press it. This turns on sound.
 4. Stop the computer from going to sleep.
 
-Do the table fit after the browser is full screen. If the table page runs in the same browser that you use for the DM page, open it in a private window. Otherwise the load test refuses to include YouTube.
+Do the table fit after the browser is full screen.
 
 ### Start by itself on a Linux PC or laptop
 
@@ -225,7 +284,7 @@ Press **Save**. Do the fit again if the table screen's resolution changes, or if
 Put options after `--`:
 
 ```sh
-npm start -- --port 3001
+npm start -- --port 3010
 ```
 
 | Option | What it does |
@@ -237,7 +296,7 @@ npm start -- --port 3001
 | `-h`, `--help` | Show help. |
 | `-v`, `--version` | Show the version. |
 
-With HTTPS on, the HTTPS port is the port plus 443 (3443 by default), so `--port` can be at most 65092. Otherwise it can be 1 to 65535.
+With HTTPS on, the HTTPS port is the port plus 443 (3443 by default). YouTube's player uses the next port after each: 3001, and 3444 with HTTPS. `--port` can be 1 to 65534, or at most 65091 with HTTPS.
 
 ## Optional: HTTPS
 
@@ -269,7 +328,7 @@ These steps use [mkcert](https://github.com/FiloSottile/mkcert), a tool that mak
 
 What changes:
 
-- The phone uses the `https://` address the app prints, on port 3443. Join again with the code, and always open the `https://` address itself.
+- The phone uses the `https://` address the app prints, on port 3443. YouTube also needs port 3444. Join again with the code, and always open the `https://` address itself.
 - Give `--cert` and `--key` every time. A plain `npm start` goes back to HTTP.
 - When you first switch, stop the app and delete `data/devices.json`. Otherwise sign-ins made over plain HTTP work again whenever you start without HTTPS.
 - Only the laptop itself can use the DM page over plain HTTP.
@@ -283,7 +342,10 @@ If the laptop's address changes, make the certificate again.
 - The table page needs **no code**. Anyone on your Wi-Fi can open it, see what players see, and move player tokens while player moves are on. While an extra table page is open, table fit and the load test do not work.
 - Hidden areas and hidden tokens are never sent to the table page. A token standing even partly in a hidden area is not sent either. Players can still see the shape of the hidden areas and the map's size in squares, and hiding something does not make them forget it.
 - Players see the labels and conditions of the tokens they can see. Numbered labels, such as `Goblin 5`, can give away how many there are.
-- Map names and monsters' private names are shown only on the DM page. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read them and other DM traffic, including hidden things.
+- The table page is never sent sound names, tags, file names or your library. It does get the sounds that play there, and can fetch a sound it has played again until the app restarts, the sound is deleted or a backup is restored.
+- The table page is sent nothing about a video that plays on your laptop. A video with **Show on the table** ticked shows the video and its title to everyone who can see the table.
+- Sound plays on one table page only. If someone else opens the table page before your table computer does, the sound goes to their screen. The DM page then warns `Two table displays are open. Close one.` once both are open.
+- Map names, sound names and monsters' private names are shown only on the DM page. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read them and other DM traffic, including hidden things.
 
 ## Your data
 
@@ -291,8 +353,9 @@ The app saves each change as you make it, in the `data` folder inside `dm-toolki
 
 | Name | Holds |
 |---|---|
-| `campaign.db` | Maps, tokens, hidden areas and what the table shows |
+| `campaign.db` | Maps, tokens, hidden areas, what the table shows, and the sound library |
 | `pictures` | Map pictures |
+| `sounds` | Sound files you uploaded |
 | `backups` | Backups |
 | `state.json` | Table fit, last load test result |
 | `devices.json` | Remembered devices |
@@ -302,6 +365,8 @@ None of this is encrypted.
 ### Backups and restore
 
 A backup holds your maps, tokens and hidden areas at one moment. The app makes one before a restore and before an update that changes saved data. To make one yourself, open **Setup** and press **Make backup now**. It does not make them on a timer.
+
+Sound files are not copied into backups. Restoring a backup stops all sound and keeps your current sound library. A sound you added since the backup stays, and a deleted one does not come back. (The one exception: if the current data is too damaged to read, you get the backup's library.)
 
 Backups use the pictures in `data/pictures` and are on the same laptop. To protect against a lost or broken laptop, stop the app and copy the whole `data` folder somewhere else.
 
@@ -318,11 +383,11 @@ npm start -- --restore 2026-05-03T19-40-12-345Z.made-by-you.db
 
 ### Free up space
 
-The app never deletes backups. A deleted map's picture stays on disk while a backup still uses it. To free space, stop the app, delete the backups you no longer need from `data/backups`, and delete any `data/unreadable-…` folders. These hold copies of old or damaged data kept during a restore, and while one exists no old pictures are removed. Then start the app, which removes the unused pictures. What you delete cannot be brought back.
+The app never deletes backups. A deleted map's picture stays on disk while a backup still uses it. A deleted sound's file stays in `data/sounds` while a backup still names it. To free space, stop the app, delete the backups you no longer need from `data/backups`, and delete any `data/unreadable-…` folders. These hold copies of old or damaged data kept during a restore, and while one exists no old pictures or sounds are removed. Then start the app, which removes the unused files. What you delete cannot be brought back.
 
 ### Reset
 
-Stop the app (Ctrl+C), then delete the `data` folder. This removes everything, including your maps and backups. To only sign out every remembered device, delete `devices.json`. To sign out one device, use **Sign out this device** on it.
+Stop the app (Ctrl+C), then delete the `data` folder. This removes everything, including your maps, uploaded sounds and backups. To only sign out every remembered device, delete `devices.json`. To sign out one device, use **Sign out this device** on it.
 
 If the app cannot read `state.json` or `devices.json`, it renames it to end in `.bad`, says so in the terminal, and starts without it.
 
@@ -363,7 +428,7 @@ Nothing was deleted. Run `npm start -- --restore latest`, then `npm start`.
 
 - Windows: allow Node.js on private networks in Windows Security > Firewall, and check that your Wi-Fi is set to **Private**.
 - macOS: in System Settings > Network > Firewall, allow incoming connections for `node`.
-- Linux: allow TCP port 3000 (and 3443 with HTTPS). With `ufw`, run `sudo ufw allow 3000/tcp`.
+- Linux: allow TCP ports 3000 and 3001 (and 3443 and 3444 with HTTPS). With `ufw`, run `sudo ufw allow 3000/tcp` and `sudo ufw allow 3001/tcp`.
 
 **"Two table displays are open. Close one."**
 
@@ -375,19 +440,30 @@ The Pi is waiting for the app. Check that the app is running and that the addres
 
 **No sound**
 
-For now, only the load test makes sound. Game sound comes in phase 3.
-
+- Read the warning at the top of the **Sound** tab, if there is one.
 - If the table shows **Start session**, press it.
-- Turn up the projector's volume. The test tone is quiet.
-- Check that the table computer sends sound to the projector.
+- Check the volume of that group under **Playing**. `Off` means silent.
+- Press **Plays on** and check which device is chosen.
+- Turn up the projector's or speakers' volume.
+- Check that the table computer sends sound to the projector or speakers.
+- For YouTube on your laptop, check the laptop's volume and its connection to the speakers.
+
+**YouTube does not play**
+
+- `Open this app on your laptop to play YouTube, or tick Show on the table.` Open the DM page on your laptop, and make the window wide.
+- `YouTube needs a tap on your laptop.` Press **Turn on sound** on the laptop, then tap the video again.
+- Check the internet on the device that plays it.
+- `The video player could not load.` Allow port 3001 (3444 with HTTPS) in the laptop's firewall.
+- `YouTube is blocked at the table.` Press **Start session** on the table computer.
+- If the video is black or stutters at the table, untick **Show on the table** to play it on your laptop.
 
 **The iPhone shows a security warning**
 
 An iPhone may warn about plain HTTP. Set up [HTTPS](#optional-https). If you already have, check that full trust is switched on and that the certificate was made for the laptop's current address.
 
-**"Port 3000 is already in use"**
+**"Port 3000 is already in use"** (or 3001, 3443 or 3444)
 
-The app may already be running in another window. Close it, or use `--port 3001`. A new port means a new table address, so run the Pi script again.
+The app needs ports 3000 and 3001, and also 3443 and 3444 with HTTPS. It may already be running in another window. Close it, or use `--port 3010`. A new port means a new table address, so run the Pi script again.
 
 ## Development
 
@@ -399,4 +475,4 @@ npm run test:e2e                   # browser tests
 npm run test:kiosk   # Pi setup script tests (needs bash)
 ```
 
-Design notes are in [docs/design](docs/design/phase-2.md).
+Design notes are in [docs/design](docs/design/phase-3.md).
