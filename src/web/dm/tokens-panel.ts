@@ -1,46 +1,40 @@
 /** The Tokens tab: the list, adding tokens, and one token's details. */
 import { cleanName } from '../../shared/parse.ts';
-import { CONDITIONS, INFO_LIMITS, LIMITS, TOKEN_SIZES } from '../../shared/protocol.ts';
-import type { Command, DmToken, DmView, TokenKind, TokenSize } from '../../shared/protocol.ts';
-import { STARTER_TOKENS } from '../../shared/starters.ts';
+import { CONDITIONS, LIMITS } from '../../shared/protocol.ts';
+import type { Command, DmToken, DmView, RulesRef, TokenKind } from '../../shared/protocol.ts';
+import { createAddMonster } from './add-monster.ts';
+import { createAddPlayer } from './add-player.ts';
+import { characterRow } from './character.ts';
 import type { DmContext } from './context.ts';
 import { announce, ask, createSettle, setText } from './dom.ts';
 import { hpState, hpWords } from './hp-change.ts';
 import { noteText } from './notes.ts';
 import { phoneOf } from './phones.ts';
 import {
-  choice, conditionName, createNote, errorLine, errorText, h, icon, ignoreSecondPress, isWide, keyedList, oneAtATime,
-  pressButton, screenTitle, sizeName, textField, tidy, toggle, tokenArt, TOKEN_DELETED, uid, wholeNumber,
+  choice, conditionName, createNote, errorLine, errorText, h, icon, isWide, keyedList, oneAtATime,
+  pressButton, screenTitle, sizeName, tidy, toggle, tokenArt, TOKEN_DELETED, uid,
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
+import { portraitRow } from './portrait.ts';
+import { conditionButtons, conditionRef, statBlockRow } from './rules.ts';
 import { createSeveral } from './several.ts';
+import {
+  FULL_MAP, infoRow, labelField, nameField, NO_NAME, privateField, sizeField, TOO_LARGE,
+} from './token-fields.ts';
+import type { Typed } from './token-fields.ts';
 
-const NO_NAME = 'Enter a name.';
-const FULL_MAP = `This map has ${LIMITS.tokensOnMap} tokens. Delete some first.`;
-const TOO_LARGE = 'This size does not fit on this map.';
 const IN_HIDDEN_AREA = 'In a hidden area';
 const HIDDEN = 'Hidden from players';
-const FIRST_ART: Record<TokenKind, string> = { player: 'fighter', monster: 'goblin' };
 
-export interface TokensPanel { open(tokenId: string): void }
-
-const whyNotSeen = (t: DmToken): string => (!t.shown ? HIDDEN : t.inHiddenArea ? IN_HIDDEN_AREA : '');
-
-function sizeField(): { box: HTMLElement; select: HTMLSelectElement; value(): TokenSize } {
-  const select = h('select', { id: uid() },
-    ...TOKEN_SIZES.map((size) => h('option', { value: size }, sizeName(size))));
-  select.value = 'medium';
-  return {
-    box: h('div', { class: 'pn-field' }, h('label', { for: select.id }, 'Size'), select),
-    select,
-    value: () => TOKEN_SIZES.find((size) => size === select.value) ?? 'medium',
-  };
+export interface TokensPanel {
+  open(tokenId: string): void;
+  /** Add token, filled in from an entry of the rules. */
+  addMonster(ref: RulesRef): void;
+  /** The form for a new player has something in it. */
+  unsaved(): boolean;
 }
 
-const nameField = () => textField('Name', 'Players see this name.', {}, LIMITS.name);
-const privateField = () => textField('Private name', 'Only you see this.', {}, LIMITS.privateName);
-const labelField = () => textField('Label players see',
-  'Leave empty to show no label. Numbers tell players how many there are.', {}, LIMITS.name);
+const whyNotSeen = (t: DmToken): string => (!t.shown ? HIDDEN : t.inHiddenArea ? IN_HIDDEN_AREA : '');
 
 function tokenRow(token: DmToken, open: (id: string) => void, hasPhone: (id: string) => boolean): Row<DmToken> {
   const art = tokenArt();
@@ -94,7 +88,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   });
   const addButton = pressButton('Add token', { icon: 'add', look: 'primary' }, () => {
     note.clear();
-    show('add');
+    openAdd();
   });
   const severalButton = pressButton('Several tokens', {}, () => {
     note.clear();
@@ -154,133 +148,41 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
 
   // ---- Adding
 
-  const title = screenTitle('Add token', 'Tokens', () => leaveAdd());
-  let pickedArt = false;
+  const title = screenTitle('Add token', 'Tokens', () => leaveAdd(null));
+  const newPlayer = createAddPlayer(ctx);
+  const newMonster = createAddMonster(ctx);
   const kind = choice<TokenKind>('Kind',
-    [{ value: 'player', text: 'Player' }, { value: 'monster', text: 'Monster' }], 'pn-segments', () => {
-      if (!pickedArt) art.set(FIRST_ART[kind.value()]);
-      setText(addError, '');
-      showKind();
-    });
-  // Lazy: before the sign-in the public address refuses them, and a refused picture stays broken.
-  const art = choice<string>('Picture', STARTER_TOKENS.map(({ id, name }) => ({
-    value: id, text: name, picture: h('img', { loading: 'lazy', src: `/art/${id}.svg`, alt: '', width: 48, height: 48 }),
-  })), 'pn-art-grid', () => (pickedArt = true));
-  const newName = nameField();
-  const newPrivate = privateField();
-  const newLabel = labelField();
-  const newSize = sizeField();
-  const count = textField('How many', `1 to ${LIMITS.addAtOnce}. With more than 1, the names and labels get numbers.`,
-    { inputmode: 'numeric', value: '1', maxlength: 3 });
-  const newHp = textField('Hit points', 'Leave empty if you do not track them.', { inputmode: 'numeric', maxlength: 3 });
-  const step = (by: number): void => {
-    const now = Number(count.input.value.trim());
-    const from = Number.isInteger(now) ? now : 1;
-    count.input.value = String(Math.min(LIMITS.addAtOnce, Math.max(1, from + by)));
-    count.fail('');
-  };
-  const stepper = h('div', { class: 'pn-stepper' });
-  const less = pressButton('−', {}, () => step(-1));
-  const more = pressButton('+', {}, () => step(1));
-  less.setAttribute('aria-label', 'One fewer');
-  more.setAttribute('aria-label', 'One more');
-  count.input.replaceWith(stepper);
-  stepper.append(less, count.input, more);
-  const addError = errorLine();
-  const submitAdd = pressButton('Add', { look: 'primary', submit: true });
-  const cancelAdd = pressButton('Cancel', {}, () => leaveAdd());
-  const addForm = h('form', { novalidate: true }, kind.element, art.element, newName.box, newPrivate.box,
-    newLabel.box, newSize.box, count.box, newHp.box,
-    h('div', { class: 'pn-footer' }, addError, h('div', { class: 'pn-actions' }, cancelAdd, submitAdd)));
-  const addScreen = h('div', {}, title.element, addForm);
+    [{ value: 'player', text: 'Player' }, { value: 'monster', text: 'Monster' }], 'pn-segments',
+    (value) => openForm((value === 'player' ? newMonster : newPlayer).typed()));
+  const formPlace = h('div');
+  const addScreen = h('div', {}, title.element, h('div', { class: 'pn-add' }, kind.element, formPlace));
+  /** What was typed stays when the DM goes elsewhere without Cancel. */
+  let isAdding = false;
 
-  function showKind(): void {
-    const isPlayer = kind.value() === 'player';
-    newName.box.hidden = !isPlayer;
-    for (const { box } of [newPrivate, newLabel, count]) box.hidden = isPlayer;
+  function openForm(typed: Typed | null): void {
+    if (kind.value() === 'player') newPlayer.open(formPlace, typed, leaveAdd);
+    else newMonster.open(formPlace, typed && { typed }, leaveAdd);
   }
 
-  function clearAdd(): void {
-    pickedArt = false;
-    kind.set('player');
-    art.set(FIRST_ART.player);
-    for (const field of [newName, newPrivate, newLabel, count, newHp]) {
-      field.input.value = '';
-      field.fail('');
+  function openAdd(): void {
+    if (!isAdding) {
+      isAdding = true;
+      kind.element.hidden = false;
+      kind.set('player');
+      // Empties the form that is not shown too.
+      newMonster.open(formPlace, null, leaveAdd);
+      openForm(null);
     }
-    count.input.value = '1';
-    newSize.select.value = 'medium';
-    setText(addError, '');
-    showKind();
+    show('add');
   }
 
-  function leaveAdd(): void {
-    clearAdd();
+  function leaveAdd(words: string | null): void {
+    isAdding = false;
     show('list');
-    addButton.focus();
-  }
-
-  /** Null after pointing at the field that is wrong. */
-  function readAdd(): { text: string; label: string; count: number; hp: number | null } | null {
-    const fail = (field: typeof newName, text: string): null => {
-      field.fail(text);
-      field.input.focus();
-      return null;
-    };
-    const typedHp = newHp.input.value.trim();
-    const hp = typedHp === '' ? null : wholeNumber(typedHp, 1, INFO_LIMITS.hp);
-    const badHp = typedHp !== '' && hp === null;
-    const BAD_HP = `Enter a whole number from 1 to ${INFO_LIMITS.hp}.`;
-    if (kind.value() === 'player') {
-      const text = cleanName(tidy(newName.input.value), LIMITS.name);
-      if (text === null) return fail(newName, NO_NAME);
-      return badHp ? fail(newHp, BAD_HP) : { text, label: '', count: 1, hp };
-    }
-    const text = tidy(newPrivate.input.value);
-    const label = tidy(newLabel.input.value);
-    const typed = count.input.value.trim();
-    const many = /^\d+$/.test(typed) ? Number(typed) : 0;
-    if (cleanName(text, LIMITS.privateName) === null) return fail(newPrivate, NO_NAME);
-    if (many < 1 || many > LIMITS.addAtOnce) {
-      return fail(count, `Enter a whole number from 1 to ${LIMITS.addAtOnce}.`);
-    }
-    // The spec allows a label of 9, which leaves room for " 20" however many are added.
-    const room = many > 1 ? 3 : 0;
-    if (cleanName(text, LIMITS.privateName - room) === null) {
-      return fail(newPrivate, `With numbers, the name can have at most ${LIMITS.privateName - room} characters.`);
-    }
-    if (cleanName(label, LIMITS.name - room, 0) === null) {
-      return fail(newLabel, `With numbers, the label can have at most ${LIMITS.name - room} characters.`);
-    }
-    return badHp ? fail(newHp, BAD_HP) : { text, label, count: many, hp };
-  }
-
-  const add = oneAtATime(async () => {
-    const view = ctx.view();
-    setText(addError, '');
-    const names = readAdd();
-    if (!names || !view || !ctx.live()) return;
-    const isPlayer = kind.value() === 'player';
-    const result = await ctx.send({
-      name: 'token.add', mapId: view.open.id, kind: kind.value(), art: art.value(), ...names,
-      size: newSize.value(), near: ctx.middleSquare(),
-    });
-    if (!result.ok) {
-      setText(addError, errorText(result.error, {
-        limit: FULL_MAP, 'off-map': TOO_LARGE, 'bad-name': NO_NAME, stale: 'The open map changed. Try again.',
-      }));
-      return;
-    }
-    clearAdd();
-    show('list');
-    if (isWide()) addButton.focus();
+    if (words === null || isWide()) addButton.focus();
     else ctx.showTab('map');
-    note.say(isPlayer ? 'Added. Drag it into place.' : 'Added, hidden from players.');
-  });
-  addForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    add();
-  });
+    if (words !== null) note.say(words);
+  }
 
   // ---- Details
 
@@ -332,15 +234,9 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     h('div', { class: 'pn-conditions' },
       ...boxes.map(({ condition, input }) => h('label', {}, input, h('span', {}, conditionName(condition))))),
     conditionHint);
+  const readButtons = conditionButtons((condition) => ctx.openRules(conditionRef(ctx, condition)));
+  const readRow = h('div', { class: 'rules-read' }, h('span', { 'aria-hidden': 'true' }, 'Read'), readButtons.element);
 
-  function infoRow(text: string, press: () => void): { element: HTMLButtonElement; value: HTMLElement } {
-    const value = h('span', { class: 'pn-detail' });
-    const element = h('button', { type: 'button', class: 'pn-row' },
-      h('span', { class: 'pn-row-text' }, h('span', { class: 'pn-name' }, text), ' ', value), icon('next'));
-    element.addEventListener('click', ignoreSecondPress);
-    element.addEventListener('click', press);
-    return { element, value };
-  }
   const hitPoints = infoRow('Hit points', () => {
     if (token) ctx.openHitPoints([token.id]);
   });
@@ -348,7 +244,11 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     if (token) ctx.openNote({ kind: 'token', id: token.id });
   });
   const phone = infoRow('Phone', () => ctx.openPhones());
-  const info = h('div', { class: 'pn-info' }, hitPoints.element, tokenNote.element, phone.element);
+  const character = characterRow(ctx);
+  const statBlock = statBlockRow(ctx);
+  const portrait = portraitRow(ctx);
+  const info = h('div', { class: 'pn-info' }, hitPoints.element, character.element, statBlock.element,
+    tokenNote.element, phone.element);
   const shownHint = h('p', { class: 'pn-hint' }, 'When off, phones cannot pick this character.');
   /** The version whose first words are shown or on their way. */
   let noteShown: string | null | undefined;
@@ -395,8 +295,8 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     leaveDetails(`${gone} deleted.`);
   }));
   const detailsScreen = h('div', {}, details.element,
-    h('div', { class: 'pn-identity' }, bigArt.element, h('div', {}, details.heading, about)),
-    detailsError, shown.element, shownHint, unseen, info, conditionBox, editForm,
+    h('div', { class: 'pn-identity' }, bigArt.element, h('div', {}, details.heading, about), portrait.element),
+    detailsError, shown.element, shownHint, unseen, info, conditionBox, readRow, editForm,
     h('div', { class: 'pn-end' }, takeOff, remove));
 
   const edited = (): HTMLInputElement[] => [name.input, privateName.input, label.input];
@@ -517,6 +417,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
       : `${IN_HIDDEN_AREA}.${found.shown ? ' Players will see it when the area is revealed.' : ''}`);
     const state = hpState(found.hp);
     setText(hitPoints.value, found.hp ? `${hpWords(found.hp)}${state ? ` · ${state}` : ''}` : 'Not set');
+    for (const row of [character, statBlock, portrait]) row.update(found);
     showNote(found);
     const playsOn = phoneOf(view, found.id);
     phone.element.hidden = !isPlayer;
@@ -526,6 +427,8 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
       shown.set(found.shown);
       for (const { condition, input } of boxes) input.checked = found.conditions.includes(condition);
     }
+    readRow.hidden = found.conditions.length === 0;
+    readButtons.update(found.conditions);
     for (const control of [shown.element, save, takeOff, remove]) control.disabled = !live;
     for (const { input } of boxes) input.disabled = !live;
     name.box.hidden = !isPlayer;
@@ -558,19 +461,30 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
       return;
     }
     updateList(view);
-    submitAdd.disabled = !ctx.live() || !view.open.play;
     if (screen === 'details') updateDetails(view);
   }
 
   host.append(note.element, listScreen, addScreen, several.element, detailsScreen);
-  clearAdd();
   show('list');
   ctx.onChange(update);
 
   return {
+    unsaved: () => isAdding && kind.value() === 'player' && newPlayer.unsaved(),
     open(id) {
       ctx.showTab('tokens');
       openDetails(id);
+    },
+    addMonster(ref) {
+      ctx.showTab('tokens');
+      note.clear();
+      isAdding = true;
+      kind.set('monster');
+      kind.element.hidden = true;
+      newMonster.open(formPlace, { rules: ref }, (words) => {
+        leaveAdd(words);
+        if (words === null) ctx.openRules(ref);
+      });
+      show('add');
     },
   };
 }

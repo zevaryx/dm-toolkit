@@ -4,7 +4,9 @@ import { connect } from '../common/connection.ts';
 import { createOutput } from '../common/output.ts';
 import type { ConnStatus, Connection } from '../common/connection.ts';
 import { createAreas } from './areas.ts';
+import { createCampaignFile } from './campaign-file.ts';
 import { createCampaignPanel } from './campaign-panel.ts';
+import { createCharacter } from './character.ts';
 import type { DmContext, Tab } from './context.ts';
 import { announce, ask, button, el, setText, setUpDialog } from './dom.ts';
 import { createFightPanel } from './fight-panel.ts';
@@ -22,6 +24,7 @@ import { ignoreSecondPress, isWide, onWidth, STORAGE_FAILED, WIDE } from './pane
 import { createPasswordSection, passwordSettled } from './password.ts';
 import type { SignedIn } from './password.ts';
 import { createPhones } from './phones.ts';
+import { createRules } from './rules.ts';
 import { createScreens } from './screens.ts';
 import { createSetup } from './setup.ts';
 import { closeSheet } from './sheet.ts';
@@ -44,6 +47,7 @@ const IN_FLIGHT_MS = 1000;
 /** Ended again this soon after connecting anew, this device is not signed in, whatever the session says. */
 const AGAIN_MS = 2000;
 const UNSAVED = 'Notes or handout changes that are not saved yet will be lost.';
+const UNSAVED_FORM = 'The scene or player that is not saved yet will be lost.';
 const TABS: readonly Tab[] = ['map', 'tokens', 'fight', 'sound', 'maps', 'setup'];
 
 type Link = 'live' | 'quiet' | 'reconnecting' | 'offline';
@@ -68,13 +72,18 @@ let opening = false;
 let latest: DmView | null = null;
 /** A map that this device is deleting, so its going needs no message. */
 let deletingMap: string | null = null;
+/** Starts of a scene, and their Undo, without an answer yet. The server chooses the open map then. */
+let sceneChanges = 0;
 let noticeTimer = 0;
 const listeners: (() => void)[] = [];
 
 const send: Ask = (cmd) => {
   if (cmd.name === 'token.delete' || cmd.name === 'token.takeOff') moveTool.removing(cmd.tokenId);
   if (cmd.name === 'map.delete') deletingMap = cmd.mapId;
-  return connection?.request(cmd) ?? Promise.resolve({ ok: false, error: 'lost' });
+  const answer: ReturnType<Ask> = connection?.request(cmd) ?? Promise.resolve({ ok: false, error: 'lost' });
+  if (cmd.name !== 'scene.start' && cmd.name !== 'scene.undo') return answer;
+  sceneChanges += 1;
+  return answer.finally(() => (sceneChanges -= 1));
 };
 /** During a silent blip the controls stay as they were; a change then fails and says so. */
 const isLive = (): boolean => link === 'live' || (link === 'quiet' && view !== null);
@@ -101,12 +110,20 @@ const ctx: DmContext = {
   openNote: (at) => noteSheet.open(at),
   openPhones: () => phones.open(),
   editToken: (tokenId) => tokensPanel.open(tokenId),
+  openRules: (ref) => rules.open(ref),
+  openStatBlock: (tokenId) => rules.openStatBlock(tokenId),
+  openCharacter: (tokenId) => character.open(tokenId),
+  addMonster: (ref) => tokensPanel.addMonster(ref),
   message: (text, actions) => message.show(text, actions),
   stage,
 };
+ctx.onChange(message.update);
 const hpSheet = createHpSheet(ctx);
 const noteSheet = createNoteSheet(ctx);
 const phones = createPhones(ctx);
+const rules = createRules(ctx);
+const character = createCharacter(ctx);
+button('rules-open').addEventListener('click', () => ctx.openRules(null));
 const parts = { ctx, stage };
 const isOn = (name: ReturnType<Tools['current']>) => (): boolean => tools?.current() === name;
 let tools: Tools | null = null;
@@ -140,6 +157,7 @@ const output = createOutput({
 const soundPanel = createSoundPanel(el('sound'), ctx, output);
 const mapsPanel = createMapsPanel(el('maps'), el('grid-steps'), ctx);
 createCampaignPanel(el('campaign'), el('backups'), ctx);
+createCampaignFile(el('campaign-file'), ctx);
 const setup = createSetup(send, () => {
   showTab('setup');
   el('test-heading').focus({ preventScroll: true });
@@ -363,6 +381,9 @@ function onView(next: DmView, lateMs = 0): void {
   stillSignedIn();
   output.lost(null);
   output.update(next.sound.out, lateMs);
+  if (sceneChanges > 0 && !opening) wantedMap = null;
+  // Another campaign without that map: nobody deleted it, and the table's map is open.
+  if (view && next.campaignKey !== view.campaignKey && !next.maps.some((m) => m.id === wantedMap)) wantedMap = null;
   if (wantedMap !== null && next.open.id !== wantedMap) {
     if (opening) {
       latest = next;
@@ -384,6 +405,7 @@ async function openWanted(meanwhile: DmView): Promise<void> {
   if (opening || wantedMap === null) return;
   opening = true;
   const wanted = wantedMap;
+  const { campaignKey } = meanwhile;
   const result = await send({ name: 'map.open', mapId: wanted });
   opening = false;
   if (result.ok) {
@@ -392,6 +414,7 @@ async function openWanted(meanwhile: DmView): Promise<void> {
   }
   // When the connection is lost, the next one tries again.
   if (result.error === 'lost') return;
+  if (view && view.campaignKey !== campaignKey) return; // it was for the campaign from before
   notify(result.error === 'unknown-map' ? 'This map was deleted.' : 'The map did not open. Try again.');
   if (latest) adopt(latest);
 }
@@ -466,8 +489,11 @@ button('try-now').addEventListener('click', () => connection?.retryNow());
 for (const name of TABS) button(`tab-${name}`).addEventListener('click', () => showTab(name));
 button('fit-open').addEventListener('click', () => void send({ name: 'fit.open' }));
 button('sign-out').addEventListener('click', async () => {
-  if ((noteSheet.unsaved() || mapsPanel.unsaved())
-    && !(await ask(`Sign out this device? ${UNSAVED}`, 'Stay signed in', 'Sign out'))) return;
+  const lossOf = [
+    noteSheet.unsaved() || mapsPanel.unsaved() ? UNSAVED : '',
+    mapsPanel.unsavedScene() || tokensPanel.unsaved() ? UNSAVED_FORM : '',
+  ].filter(Boolean).join(' ');
+  if (lossOf !== '' && !(await ask(`Sign out this device? ${lossOf}`, 'Stay signed in', 'Sign out'))) return;
   // The server closes this device's sockets as it signs out; that must not read as "expired".
   signingOut = true;
   signOutLostAt = null;

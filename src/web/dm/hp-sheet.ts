@@ -10,7 +10,8 @@ import {
   errorLine, errorText, h, ignoreSecondPress, oneAtATime, pressButton, TOKEN_DELETED, uid,
 } from './panel-ui.ts';
 import type { IconName } from './panel-ui.ts';
-import { openSheet } from './sheet.ts';
+import { conditionButtons, conditionRef } from './rules.ts';
+import { closeSheet, openSheet } from './sheet.ts';
 import type { Sheet } from './sheet.ts';
 import { isOff, setOff, stopOffPresses } from './sound-parts.ts';
 
@@ -30,6 +31,14 @@ export function createHpSheet(ctx: DmContext): {
   const temporary = h('p', { class: 'hp-temp' });
   const state = h('p', { class: 'pn-chip hp-state' });
   const about = h('p', { class: 'hp-about' });
+  const stats = pressButton('', {}, () => {
+    const one = only();
+    if (one?.kind === 'monster') ctx.openStatBlock(one.id);
+    else if (one) ctx.openCharacter(one.id);
+  });
+  stats.classList.add('hp-stats');
+  stats.addEventListener('click', ignoreSecondPress);
+  const conditions = conditionButtons((condition) => ctx.openRules(conditionRef(ctx, condition)));
   const hint = h('p', { class: 'hp-hint', id: uid() }, 'Type a number first.');
   const error = errorLine();
   // The page's own live region is outside the dialog, and so not read while it is open.
@@ -94,7 +103,7 @@ export function createHpSheet(ctx: DmContext): {
   out.setAttribute('aria-label', 'Take out of the fight');
   const more = h('div', { class: 'hp-more' }, edit, out);
   const content = h('div', { class: 'hp' },
-    h('div', { class: 'hp-head' }, now, temporary, state, about),
+    h('div', { class: 'hp-head' }, now, temporary, state, stats, about, conditions.element),
     h('div', { class: 'hp-entry' }, h('div', { class: 'hp-box' }, number, hint), clear),
     error, pad, main, h('div', { class: 'hp-other' }, temp, max), lastRow, more, spoken);
   stopOffPresses(content);
@@ -167,6 +176,14 @@ export function createHpSheet(ctx: DmContext): {
     const isNew = all.every((each) => !each.hp);
     current.sheet.setTitle(one ? one.name : `${all.length} ${all.length === 1 ? 'token' : 'tokens'}`);
     setText(now, hp ? hpWords(hp) : '');
+    // The stat block of a monster on another map can only be read.
+    stats.hidden = !one || (one.kind === 'monster' && !one.rules && !ctx.view()?.open.tokens.some((t) => t.id === one.id));
+    if (one) {
+      const what = one.kind === 'monster' ? 'Stat block' : 'Character';
+      setText(stats, what);
+      stats.setAttribute('aria-label', `${what}: ${one.name}`);
+    }
+    conditions.update(one?.conditions ?? []);
     setText(temporary, hp && hp.temp > 0 ? `Temporary ${hp.temp}` : '');
     setText(state, hpState(hp));
     const halves = all.filter(({ id }) => half.has(id)).map(({ name }) => name);
@@ -199,24 +216,38 @@ export function createHpSheet(ctx: DmContext): {
   }
   ctx.onChange(render);
 
-  return {
-    open(tokenIds, halfIds) {
-      const view = ctx.view();
-      if (!view || !tokenIds.some((id) => creature(view, id))) return;
-      let mine: Open | null = null;
-      const sheet = openSheet({
-        title: 'Hit points', content,
-        onClose() {
-          if (current === mine) current = null;
-        },
-      });
-      current = mine = { ids: [...tokenIds], half: new Set(halfIds), sheet, mapId: view.open.id };
-      undone = '';
-      setText(spoken, '');
-      number.value = '';
-      setText(error, '');
-      render();
-      number.focus({ preventScroll: true });
-    },
-  };
+  /** `typedNow` and `focus`: as they were before another screen was opened from here. False if the tokens are gone. */
+  function open(tokenIds: readonly string[], halfIds: readonly string[], typedNow = '', focus: HTMLElement = number): boolean {
+    const view = ctx.view();
+    if (!view || !tokenIds.some((id) => creature(view, id))) return false;
+    let mine: Open | null = null;
+    const sheet = openSheet({
+      title: 'Hit points', content,
+      onClose() {
+        if (current === mine) current = null;
+      },
+      back() {
+        const text = number.value;
+        const active = document.activeElement;
+        const pressed = active instanceof HTMLElement && content.contains(active) ? active : number;
+        return {
+          name: 'Hit points',
+          open() {
+            if (open(tokenIds, halfIds, text, pressed)) return;
+            closeSheet();
+            ctx.message(TOKEN_DELETED);
+          },
+        };
+      },
+    });
+    current = mine = { ids: [...tokenIds], half: new Set(halfIds), sheet, mapId: view.open.id };
+    undone = '';
+    setText(spoken, '');
+    number.value = typedNow;
+    setText(error, '');
+    render();
+    (focus.isConnected ? focus : number).focus({ preventScroll: true });
+    return true;
+  }
+  return { open: (tokenIds, halfIds) => void open(tokenIds, halfIds) };
 }

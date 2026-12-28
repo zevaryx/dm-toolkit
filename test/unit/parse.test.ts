@@ -39,8 +39,28 @@ const valid: { [K in CommandName]: Extract<Command, { name: K }> } = {
   'map.delete': { name: 'map.delete', mapId: 'm1' },
   'token.add': {
     name: 'token.add', mapId: 'm1', kind: 'monster', art: 'goblin', text: 'Goblin boss', label: '',
-    size: 'large', count: 20, near: { col: 3, row: 4 }, hp: 7,
+    size: 'large', count: 20, near: { col: 3, row: 4 }, hp: 7, rules: null, player: null,
   },
+  'token.rules': { name: 'token.rules', tokenId: 't1', rules: { edition: '2014', id: 'm-goblin' } },
+  'token.portrait': { name: 'token.portrait', tokenId: 't1', portraitId: 'p1', art: 'wizard' },
+  'character.save': {
+    name: 'character.save', tokenId: 't1', modifier: -10, hp: { seen: 44, max: 52 },
+    details: {
+      fullName: 'Kira Stone', classLevel: 'Fighter 3, Wizard 2', ac: 18, speed: '30 ft.', passive: null,
+      abilities: { str: 1, dex: 30, con: null, int: 10, wis: 9, cha: 8 },
+    },
+  },
+  'scene.add': {
+    name: 'scene.add', text: 'Ambush', mapId: 'm1', handoutId: 'h1',
+    sound: { musicId: 's1', ambienceIds: ['s2', 's3'], musicVolume: 0, ambienceVolume: 100 },
+  },
+  'scene.edit': { name: 'scene.edit', sceneId: 'c1', text: 'Ambush', mapId: 'm1', handoutId: null, sound: null },
+  'scene.move': { name: 'scene.move', sceneId: 'c1', beforeId: 'c2' },
+  'scene.delete': { name: 'scene.delete', sceneId: 'c1' },
+  'scene.start': { name: 'scene.start', sceneId: 'c1', leaveFight: 'f1' },
+  'scene.undo': { name: 'scene.undo', startId: 'a1' },
+  'campaign.import': { name: 'campaign.import', importId: 'i1' },
+  'campaign.import-forget': { name: 'campaign.import-forget', importId: 'i1' },
   'token.edit': { name: 'token.edit', tokenId: 't1', text: 'Kira', label: 'Kira', size: 'medium' },
   'token.shown': { name: 'token.shown', tokenId: 't1', shown: true },
   'token.condition': { name: 'token.condition', tokenId: 't1', condition: 'prone', on: true },
@@ -250,11 +270,12 @@ test('token.move takes an optional mapId and whole squares', () => {
 
 test('every id field is checked', () => {
   const fields = ['mapId', 'tokenId', 'gridId', 'changeId', 'soundId', 'playId', 'fightId', 'entryId', 'beforeId', 'handoutId',
-    'characterId', 'key', 'requestId', 'replaces', 'phoneId', 'tableId'];
+    'characterId', 'key', 'requestId', 'replaces', 'phoneId', 'tableId', 'sceneId', 'startId', 'importId'];
   for (const cmd of Object.values(valid)) {
     for (const field of Object.keys(cmd).filter((key) => fields.includes(key))) {
       for (const bad of ['', 'x'.repeat(65), 'a b', '../x', 7, null]) {
         if (field === 'beforeId' && bad === null) continue; // to the end
+        if (field === 'handoutId' && bad === null && cmd.name.startsWith('scene.')) continue; // no handout
         if (field === 'replaces' && bad === null) continue; // nobody has the character
         assert.equal(send({ ...cmd, [field]: bad }), null, `${cmd.name} ${field} ${String(bad)}`);
       }
@@ -264,7 +285,7 @@ test('every id field is checked', () => {
 
 test('every field of a new command is required', () => {
   for (const cmd of Object.values(valid)) {
-    if (!/^(map|token|areas|table|measure|campaign|backup|sound|fight|hp|handout|player|phone)\./.test(cmd.name)) continue;
+    if (!/^(map|token|areas|table|measure|campaign|backup|sound|fight|hp|handout|player|phone|character|scene)\./.test(cmd.name)) continue;
     if (cmd.name === 'table.status') continue;
     for (const key of Object.keys(cmd).filter((k) => k !== 'name')) {
       const missing: unknown = Object.fromEntries(Object.entries(cmd).filter(([k]) => k !== key));

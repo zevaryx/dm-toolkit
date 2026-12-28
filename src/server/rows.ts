@@ -35,6 +35,9 @@ export function int(row: Row, name: string): number {
   if (!Number.isSafeInteger(value)) throw wrong(name);
   return value;
 }
+export function intOrNull(row: Row, name: string): number | null {
+  return row[name] === null ? null : int(row, name);
+}
 export function flag(row: Row, name: string): boolean {
   const value = num(row, name);
   if (value !== 0 && value !== 1) throw wrong(name);

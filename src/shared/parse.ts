@@ -1,7 +1,10 @@
-import { CONDITIONS, INFO_LIMITS, LIMITS, SCALES, SOUND_LIMITS, TOKEN_SIZES } from './protocol.ts';
+import { ABILITIES, CHARACTER_LIMITS } from './character.ts';
+import type { Abilities, CharacterDetails } from './character.ts';
+import { CONDITIONS, INFO_LIMITS, LIMITS, RULES_ID, SCALES, SOUND_LIMITS, TOKEN_SIZES } from './protocol.ts';
 import type {
   ClientMessage, CommandName, CommandOf, CornerIndex, FightGroup, FightLine, Grid, HandoutState, HpAction,
-  ItemStatus, MoveInput, PlayProblem, PlayState, Point, QuarterTurn, ScreenCorner, SoundGroup, SoundStatus, Square,
+  ItemStatus, MaxHpChange, MoveInput, NewPlayer, PlayProblem, PlayState, Point, QuarterTurn, RulesRef, SceneFields,
+  SceneSound, ScreenCorner, SoundGroup, SoundStatus, Square,
   TableStatus, TestSample, Turn,
 } from './protocol.ts';
 import { STARTER_MAPS, STARTER_TOKENS } from './starters.ts';
@@ -223,7 +226,7 @@ function parseGroups(v: unknown): FightGroup[] | null {
     const { tokenIds, score, modifier } = item;
     if (!Array.isArray(tokenIds) || tokenIds.length === 0) return null;
     if (score !== null && !isScore(score)) return null;
-    if (modifier !== null && !isIntIn(modifier, INFO_LIMITS.minModifier, INFO_LIMITS.maxModifier)) return null;
+    if (modifier !== null && !isModifier(modifier)) return null;
     const ids: string[] = [];
     for (const id of tokenIds) {
       if (!isId(id) || known.has(id) || known.size === INFO_LIMITS.entries) return null;
@@ -264,6 +267,79 @@ function parseTargets(v: unknown, mayHalve: boolean): { id: string; half: boolea
     targets.set(id, { id, half });
   }
   return [...targets.values()];
+}
+
+const isModifier = (v: unknown): v is number => isIntIn(v, INFO_LIMITS.minModifier, INFO_LIMITS.maxModifier);
+const isStarterArt = (v: unknown): v is string => typeof v === 'string' && STARTER_TOKENS.some((t) => t.id === v);
+const isMix = (v: unknown): v is number => isIntIn(v, 0, 100) && v % 10 === 0;
+
+function parseRulesRef(v: unknown): RulesRef | null {
+  if (!isFields(v)) return null;
+  const { edition, id } = v;
+  if (edition !== '2014' && edition !== '2024') return null;
+  return typeof id === 'string' && RULES_ID.test(id) ? { edition, id } : null;
+}
+
+/** Null if one of the six is missing, or is neither null nor a score. */
+function parseAbilities(v: unknown): Abilities | null {
+  if (!isFields(v)) return null;
+  const abilities: Abilities = { str: null, dex: null, con: null, int: null, wis: null, cha: null };
+  for (const name of ABILITIES) {
+    const score = v[name];
+    if (score === null) continue;
+    if (!isIntIn(score, CHARACTER_LIMITS.minScore, CHARACTER_LIMITS.maxScore)) return null;
+    abilities[name] = score;
+  }
+  return abilities;
+}
+
+/** Every field must be there. Null in one of them means that it is not known. */
+function parseDetails(v: unknown): CharacterDetails | null {
+  if (!isFields(v)) return null;
+  const { ac, passive } = v;
+  const fullName = v.fullName === null ? null : cleanName(v.fullName, LIMITS.fullName);
+  const classLevel = v.classLevel === null ? null : cleanName(v.classLevel, LIMITS.classLevel);
+  const speed = v.speed === null ? null : cleanName(v.speed, LIMITS.speed);
+  if ((v.fullName !== null && fullName === null) || (v.classLevel !== null && classLevel === null)) return null;
+  if (v.speed !== null && speed === null) return null;
+  if (ac !== null && !isIntIn(ac, CHARACTER_LIMITS.minAc, CHARACTER_LIMITS.maxAc)) return null;
+  if (passive !== null && !isIntIn(passive, CHARACTER_LIMITS.minPassive, CHARACTER_LIMITS.maxPassive)) return null;
+  const abilities = parseAbilities(v.abilities);
+  return abilities && { fullName, classLevel, ac, speed, passive, abilities };
+}
+
+function parseNewPlayer(v: unknown): NewPlayer | null {
+  if (!isFields(v)) return null;
+  const { modifier, portraitId } = v;
+  const details = v.details === null ? null : parseDetails(v.details);
+  if ((v.details !== null && !details) || !isModifier(modifier)) return null;
+  return portraitId === null || isId(portraitId) ? { details, modifier, portraitId } : null;
+}
+
+function parseMaxHp(v: unknown): MaxHpChange | null {
+  if (!isFields(v)) return null;
+  const { seen, max } = v;
+  const isMax = (hp: unknown): hp is number | null => hp === null || isIntIn(hp, 1, INFO_LIMITS.hp);
+  return isMax(seen) && isMax(max) ? { seen, max } : null;
+}
+
+/** Whether the sounds exist and fit together is for the server to answer. */
+function parseSceneSound(v: unknown): SceneSound | null {
+  if (!isFields(v)) return null;
+  const { musicId, ambienceIds, musicVolume, ambienceVolume } = v;
+  if (musicId !== null && !isId(musicId)) return null;
+  if (!Array.isArray(ambienceIds) || ambienceIds.length > LIMITS.sceneAmbience) return null;
+  if (!ambienceIds.every(isId) || new Set(ambienceIds).size !== ambienceIds.length) return null;
+  if (!isMix(musicVolume) || !isMix(ambienceVolume)) return null;
+  return { musicId, ambienceIds: [...ambienceIds], musicVolume, ambienceVolume };
+}
+
+function parseScene(c: Fields): SceneFields | null {
+  const { mapId, handoutId } = c;
+  const text = cleanName(c.text, LIMITS.sceneName);
+  const sound = c.sound === null ? null : parseSceneSound(c.sound);
+  if (text === null || !isId(mapId) || (c.sound !== null && !sound)) return null;
+  return handoutId === null || isId(handoutId) ? { text, mapId, handoutId, sound } : null;
 }
 
 /** One parser per command. Each builds a new object from named fields only. */
@@ -337,11 +413,49 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
     const label = cleanName(c.label, LIMITS.name, 0);
     const near = parseSquare(c.near);
     if (!isId(mapId) || text === null || label === null || !near) return null;
-    if (typeof art !== 'string' || !STARTER_TOKENS.some((t) => t.id === art)) return null;
+    if (!isStarterArt(art)) return null;
     if (!oneOf(TOKEN_SIZES, size) || !isIntIn(count, 1, LIMITS.addAtOnce)) return null;
     if (hp !== null && !isIntIn(hp, 1, INFO_LIMITS.hp)) return null;
-    return { name: 'token.add', mapId, kind, art, text, label, size, count, near, hp };
+    const rules = c.rules === null ? null : parseRulesRef(c.rules);
+    if (c.rules !== null && (!rules || kind !== 'monster')) return null;
+    const player = c.player === null ? null : parseNewPlayer(c.player);
+    if (c.player !== null && (!player || kind !== 'player')) return null;
+    return { name: 'token.add', mapId, kind, art, text, label, size, count, near, hp, rules, player };
   },
+  'token.rules': (c) => {
+    const { tokenId } = c;
+    const rules = parseRulesRef(c.rules);
+    return isId(tokenId) && rules ? { name: 'token.rules', tokenId, rules } : null;
+  },
+  'token.portrait': ({ tokenId, portraitId, art }) =>
+    isId(tokenId) && (portraitId === null || isId(portraitId)) && isStarterArt(art)
+      ? { name: 'token.portrait', tokenId, portraitId, art }
+      : null,
+  'character.save': (c) => {
+    const { tokenId, modifier } = c;
+    const details = parseDetails(c.details);
+    const hp = c.hp === null ? null : parseMaxHp(c.hp);
+    if (!isId(tokenId) || !details || !isModifier(modifier) || (c.hp !== null && !hp)) return null;
+    return { name: 'character.save', tokenId, details, modifier, hp };
+  },
+  'scene.add': (c) => {
+    const fields = parseScene(c);
+    return fields && { name: 'scene.add', ...fields };
+  },
+  'scene.edit': (c) => {
+    const { sceneId } = c;
+    const fields = parseScene(c);
+    return isId(sceneId) && fields ? { name: 'scene.edit', sceneId, ...fields } : null;
+  },
+  'scene.move': ({ sceneId, beforeId }) =>
+    isId(sceneId) && (beforeId === null || isId(beforeId)) ? { name: 'scene.move', sceneId, beforeId } : null,
+  'scene.delete': ({ sceneId }) => (isId(sceneId) ? { name: 'scene.delete', sceneId } : null),
+  'scene.start': ({ sceneId, leaveFight }) =>
+    isId(sceneId) && (leaveFight === null || isId(leaveFight)) ? { name: 'scene.start', sceneId, leaveFight } : null,
+  'scene.undo': ({ startId }) => (isId(startId) ? { name: 'scene.undo', startId } : null),
+  'campaign.import': ({ importId }) => (isId(importId) ? { name: 'campaign.import', importId } : null),
+  'campaign.import-forget': ({ importId }) =>
+    isId(importId) ? { name: 'campaign.import-forget', importId } : null,
   'token.edit': (c) => {
     // The kind is not sent, so the server holds a player's name to the shorter limit.
     const { tokenId, size } = c;

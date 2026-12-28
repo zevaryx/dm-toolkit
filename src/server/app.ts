@@ -11,7 +11,12 @@ import type { Install } from '../shared/access.ts';
 import { createAccessRoutes } from './access-http.ts';
 import { createAccess } from './access.ts';
 import { createAuth, newJoinCode } from './auth.ts';
+import { createCampaignExport } from './campaign-export.ts';
+import { createCampaignFileRoutes } from './campaign-file-http.ts';
+import { createCampaignImports } from './campaign-import.ts';
 import { createCampaign } from './campaign-maps.ts';
+import { readPlayers } from './campaign.ts';
+import { createCharacterRoutes, createNewPortraits } from './character-http.ts';
 import { openDb } from './db.ts';
 import type { Db } from './db.ts';
 import { createHttp, SERVER_TIMEOUTS, staticFile } from './http.ts';
@@ -27,6 +32,9 @@ import { newPhoneKey } from './phones.ts';
 import { createPlayRoutes } from './play-http.ts';
 import { createPlayerHttp } from './player-http.ts';
 import { originAt } from '../shared/player-origin.ts';
+import { createPortraits } from './portraits.ts';
+import { createRulesRoutes } from './rules-http.ts';
+import { createRules } from './rules.ts';
 import { createRunning } from './running.ts';
 import { createSession } from './session.ts';
 import { createSetup } from './setup.ts';
@@ -87,7 +95,7 @@ export interface AppOptions {
   phoneKey?: string;
   /** Built pages. Default: dist/web. */
   webDir?: string;
-  /** Holds maps/<id>.png, tokens/<id>.svg and sounds/<id>.<format>. Default: assets. */
+  /** Holds maps/<id>.png, tokens/<id>.svg, sounds/<id>.<format> and rules/<edition>.json. Default: assets. */
   assetsDir?: string;
   images?: Images; // tests only
   /** Tests only. Default: asks YouTube. */
@@ -274,8 +282,13 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   });
   const tiles = createTiles(images);
   const videos = createVideoChecker();
+  const rules = createRules({ dir: join(assetsDir, 'rules'), log: o.log });
+  const portraits = createPortraits({ images, log: o.log });
+  await portraits.sync(readPlayers(db.sql).flatMap(({ portraitId }) => portraitId ?? []));
+  const newPortraits = createNewPortraits();
+  const imports = createCampaignImports({ dataDir: o.dataDir, db, images, soundFiles, log: o.log });
   const session = createSession({
-    db, images, tiles, soundFiles, setup, now: serverNow, checkVideo: o.checkVideo ?? videos.check,
+    db, images, tiles, soundFiles, rules, portraits, newPortraits, imports, setup, now: serverNow, checkVideo: o.checkVideo ?? videos.check,
     starterFile, log: o.log,
     // Asked for each view. With a password the code opens nothing, so no screen should show one.
     get joinCode() {
@@ -303,6 +316,14 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   });
 
   const playRoutes = createPlayRoutes(session.phones);
+  const prepRoutes = [
+    createRulesRoutes({ rules }),
+    createCharacterRoutes({ images, uploads, portraits, newPortraits }),
+    createCampaignFileRoutes({
+      dataDir: o.dataDir, uploads, imports, campaignExport: createCampaignExport({ dataDir: o.dataDir, db, soundFiles }),
+      beginJob: session.beginUpload, whyNoImport: session.whyNoImport,
+    }),
+  ];
 
   const connections = createConnectionLimit(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
   const publicConnections = createConnectionLimit(MAX_PUBLIC_CONNECTIONS, MAX_PUBLIC_CONNECTIONS);
@@ -353,7 +374,7 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   const playerServers = createServers();
   const sockets = createSockets({ session, auth, build, tlsOn: o.tls !== undefined, publicOn: access.publicOn, log: o.log });
   const http = createHttp({
-    files, auth, routes: [pictures, soundRoutes, noteRoutes, handoutRoutes, playRoutes, accessRoutes], access, log: o.log,
+    files, auth, routes: [pictures, soundRoutes, noteRoutes, handoutRoutes, playRoutes, ...prepRoutes, accessRoutes], access, log: o.log,
     saveDevices: () => store.saveDevices(() => auth.toFile()),
     closeDevice: sockets.closeDevice,
     tlsPort: () => tlsPort,

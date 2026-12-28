@@ -107,7 +107,37 @@ CREATE TABLE handout (
 `);
 }
 
-export const MIGRATIONS: readonly Migration[] = [version1, version2, version3, version4];
+function version5(sql: DatabaseSync): void {
+  sql.exec(`
+ALTER TABLE token ADD COLUMN rules_edition TEXT CHECK (rules_edition IN ('2014','2024'));
+ALTER TABLE token ADD COLUMN rules_id TEXT
+  CHECK ((rules_id IS NULL) = (rules_edition IS NULL) AND (rules_id IS NULL OR kind = 'monster'));
+ALTER TABLE token ADD COLUMN portrait_id TEXT CHECK (portrait_id IS NULL OR kind = 'player');
+CREATE TABLE character (
+  token_id TEXT PRIMARY KEY REFERENCES token(id) ON DELETE CASCADE,
+  updated_at TEXT NOT NULL, full_name TEXT, class_level TEXT, speed TEXT,
+  ac INTEGER CHECK (ac BETWEEN 1 AND 50), passive INTEGER CHECK (passive BETWEEN 1 AND 50),
+  str INTEGER CHECK (str BETWEEN 1 AND 30), dex INTEGER CHECK (dex BETWEEN 1 AND 30),
+  con INTEGER CHECK (con BETWEEN 1 AND 30), int INTEGER CHECK (int BETWEEN 1 AND 30),
+  wis INTEGER CHECK (wis BETWEEN 1 AND 30), cha INTEGER CHECK (cha BETWEEN 1 AND 30)
+) STRICT;
+CREATE TABLE scene (
+  id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES campaign(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, place INTEGER NOT NULL UNIQUE,
+  map_id TEXT REFERENCES map(id) ON DELETE SET NULL,
+  handout_id TEXT REFERENCES handout(id) ON DELETE SET NULL,
+  -- sound ids without a foreign key, because a restore empties and refills that table
+  music_id TEXT, ambience TEXT NOT NULL DEFAULT '[]',
+  -- both null: leave the sound as it is
+  music_volume INTEGER CHECK (music_volume BETWEEN 0 AND 100),
+  ambience_volume INTEGER CHECK (ambience_volume BETWEEN 0 AND 100),
+  CHECK ((music_volume IS NULL) = (ambience_volume IS NULL)),
+  CHECK (music_volume IS NOT NULL OR (music_id IS NULL AND ambience = '[]'))
+) STRICT;
+`);
+}
+
+export const MIGRATIONS: readonly Migration[] = [version1, version2, version3, version4, version5];
 
 export function versionOf(sql: DatabaseSync): number {
   const value = sql.prepare('PRAGMA user_version').get()?.user_version;
@@ -141,6 +171,10 @@ export const hasSounds = (sql: DatabaseSync): boolean => hasTable(sql, 'sound');
 
 /** False for a database from before there were handouts. */
 export const hasHandouts = (sql: DatabaseSync): boolean => hasTable(sql, 'handout');
+
+/** False for a database from before there were portraits. */
+export const hasPortraits = (sql: DatabaseSync): boolean =>
+  sql.prepare("SELECT 1 FROM pragma_table_info('token') WHERE name = 'portrait_id'").get() !== undefined;
 
 /** False for a database that was never filled, such as after a crash during the first start. */
 export function hasCampaign(sql: DatabaseSync): boolean {

@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanName } from '../shared/parse.ts';
-import { LIMITS } from '../shared/protocol.ts';
+import { artUrl, LIMITS } from '../shared/protocol.ts';
 import { STARTER_TOKENS } from '../shared/starters.ts';
 import { Refused } from './campaign.ts';
 import { answer, answerText, sendFile, splitUrl, staticFile } from './http.ts';
@@ -38,7 +38,7 @@ export async function loadArt(dir: string): Promise<Map<string, StaticFile>> {
   const files = await Promise.all(STARTER_TOKENS.map(async ({ id }) => {
     const path = join(dir, `${id}.svg`);
     try {
-      return [`/art/${id}.svg`, staticFile('image/svg+xml', await readFile(path))] as const;
+      return [artUrl(id), staticFile('image/svg+xml', await readFile(path))] as const;
     } catch (cause) {
       throw new Error(`Cannot read ${path}. A token picture is missing. Download the app again.`, { cause });
     }
@@ -47,7 +47,7 @@ export async function loadArt(dir: string): Promise<Map<string, StaticFile>> {
 }
 
 /** Null if the failure is not one a client can be told about. */
-function toRefusal(error: unknown): UploadRefused | null {
+export function pictureRefusal(error: unknown): UploadRefused | null {
   if (!(error instanceof ImageFailure)) return null;
   switch (error.code) {
     case 'not-a-picture': return new UploadRefused(415, error.code);
@@ -69,7 +69,7 @@ export function pictureUpload(o: {
 }): UploadKind<string> {
   return {
     maxBytes: LIMITS.uploadBytes, headBytes: HEAD_BYTES, wrongType: 'not-a-picture',
-    isRightType: looksLikePicture, toRefusal,
+    isRightType: looksLikePicture, toRefusal: pictureRefusal,
     check(query) {
       const name = cleanName(query.get('name'), o.nameLength);
       if (name === null) throw new UploadRefused(400, 'bad-name');

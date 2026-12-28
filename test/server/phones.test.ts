@@ -195,7 +195,7 @@ test('everyone who is not hidden is offered until players know somebody', () => 
   r.phones.forgetSeen();
   assert.deepEqual(names(), ['Kira', 'Tom', 'Ada']);
   const ids = r.phones.guest(phone).characters.map((c) => c.id);
-  assert.ok(ids.every((id) => !id.includes('t-')), 'no private id');
+  assert.ok(ids.every((id) => !r.characters.some((c) => id.includes(c.id))), 'no private id');
   assert.deepEqual(r.phones.guest(r.join()).characters.map((c) => c.id), ids);
 });
 

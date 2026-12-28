@@ -12,6 +12,8 @@ import {
   onWidth, pressButton, screenTitle, textField, tidy, uid,
 } from './panel-ui.ts';
 import type { IconName, Row } from './panel-ui.ts';
+import { scenesOnMap } from './scene-words.ts';
+import { createScenes } from './scenes.ts';
 import { showAtTable } from './table-tool.ts';
 import { checkFile, nameFromFile, NO_NAME, startUpload, TOO_MANY_MAPS } from './upload.ts';
 import type { Upload } from './upload.ts';
@@ -21,22 +23,26 @@ const AT_TABLE = 'Show another map at the table first.';
 const PREPARING = 'Preparing the map…';
 const STARTER_ICONS: Partial<Record<string, IconName>> = { 'forest-road': 'road', cave: 'cave', temple: 'temple' };
 
-type What = 'maps' | 'handouts';
+type What = 'scenes' | 'maps' | 'handouts';
+const WHATS: readonly { value: What; text: string }[] = [
+  { value: 'scenes', text: 'Scenes' }, { value: 'maps', text: 'Maps' }, { value: 'handouts', text: 'Handouts' },
+];
 const WHAT_KEY = 'dm.maps-tab';
 
-/** Which of the two this device showed last. Without storage it is the maps. */
-function remembered(): What {
+/** Which of them this device showed last. Null if none is known. */
+function remembered(): What | null {
   try {
-    return localStorage.getItem(WHAT_KEY) === 'handouts' ? 'handouts' : 'maps';
+    const kept = localStorage.getItem(WHAT_KEY);
+    return WHATS.find(({ value }) => value === kept)?.value ?? null;
   } catch {
-    return 'maps';
+    return null;
   }
 }
 function remember(value: What): void {
   try {
     localStorage.setItem(WHAT_KEY, value);
   } catch {
-    // Not kept, which only means that the maps come first next time.
+    // Not kept, which only means that the choice starts anew next time.
   }
 }
 
@@ -47,6 +53,8 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
   forget(): void;
   /** A handout, or what was typed for one, is not saved. */
   unsaved(): boolean;
+  /** The form for a scene has something in it that is not saved. */
+  unsavedScene(): boolean;
 } {
   const note = createNote(host);
   const problem = errorLine();
@@ -179,6 +187,7 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
         `Delete "${map.name}"? Its monsters and hidden areas are deleted too.`,
         ctx.view()?.fight?.mapId === id ? 'The fight on it ends.' : '',
         map.note === null ? '' : 'Its note is deleted too.',
+        scenesOnMap(ctx.view(), id),
         'This cannot be undone.',
       ].filter(Boolean).join(' ');
       if (!(await ask(question, 'Keep', 'Delete'))) return;
@@ -415,11 +424,13 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     }
   }
 
-  // ---- Handouts
+  // ---- Scenes and handouts
 
   const handouts = createHandouts(ctx, (isList) => (what.element.hidden = !isList));
-  const what = choice<What>('Maps or handouts',
-    [{ value: 'maps', text: 'Maps' }, { value: 'handouts', text: 'Handouts' }], 'pn-segments', (value) => {
+  const scenes = createScenes(ctx, (isList) => (what.element.hidden = !isList));
+  /** Until the first view when nothing is remembered: scenes come first only for a DM who has some. */
+  let isUndecided = false;
+  const what = choice<What>('Scenes, maps or handouts', WHATS, 'pn-segments', (value) => {
       quiet();
       remember(value);
       showWhat(value);
@@ -429,10 +440,13 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
   const mapScreens = h('div', {}, note.element, problem, listScreen, addScreen);
 
   function showWhat(value: What): void {
+    isUndecided = false;
     what.set(value);
     what.element.hidden = value === 'maps' && screen !== 'list';
     mapScreens.hidden = value !== 'maps';
+    scenes.element.hidden = value !== 'scenes';
     handouts.element.hidden = value !== 'handouts';
+    if (value === 'scenes') scenes.shown();
     if (value === 'handouts') handouts.shown();
   }
 
@@ -453,6 +467,7 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     const view = ctx.view();
     host.classList.toggle('pn-waiting', !view);
     if (!view) return;
+    if (isUndecided) showWhat(view.scenes.list.length > 0 ? 'scenes' : 'maps');
     const { tableView, maps } = view;
     locked.hidden = !tableView.locked;
     addButton.disabled = !ctx.live();
@@ -461,11 +476,13 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     arrive();
   }
 
-  host.append(what.element, mapScreens, handouts.element);
+  host.append(what.element, mapScreens, scenes.element, handouts.element);
   updateAdd();
   show('list');
-  showWhat(remembered());
+  const kept = remembered();
+  showWhat(kept ?? 'maps');
+  isUndecided = kept === null;
   onWidth(update);
   ctx.onChange(update);
-  return { forget: handouts.forget, unsaved: handouts.unsaved };
+  return { forget: handouts.forget, unsaved: handouts.unsaved, unsavedScene: scenes.unsaved };
 }

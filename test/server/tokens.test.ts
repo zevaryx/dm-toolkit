@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { LIMITS } from '../../src/shared/protocol.ts';
 import type { Command, Result, Square, TokenKind } from '../../src/shared/protocol.ts';
 import { campaignRig, DM2, fails, ok } from './campaign-rig.ts';
 import type { CampaignRig } from './campaign-rig.ts';
@@ -10,7 +11,7 @@ const at = (col: number, row: number): Square => ({ col, row });
 function add(r: CampaignRig, kind: TokenKind, o: Partial<Add> = {}): Promise<Result> {
   return r.dm({
     name: 'token.add', mapId: r.mapId(), kind, art: 'goblin', text: 'Goblin', label: '',
-    size: 'medium', count: 1, near: at(5, 5), hp: null, ...o,
+    size: 'medium', count: 1, near: at(5, 5), hp: null, rules: null, player: null, ...o,
   });
 }
 const tableMove = (r: CampaignRig, tokenId: string, to: Square): Promise<Result> =>
@@ -51,6 +52,20 @@ test('what cannot be added', async (t) => {
   await fails(add(r, 'monster', { count: 12 }), 'limit');
   await ok(add(r, 'monster', { count: 11 }));
   await fails(add(r, 'player'), 'limit');
+});
+
+test('there are 100 players at most, on whatever maps they stand', async (t) => {
+  const r = await campaignRig(t);
+  const { length: there } = r.view().open.playersElsewhere;
+  for (let i = r.view().open.tokens.length + there; i < LIMITS.players; i += 1) await ok(add(r, 'player', { text: `P ${i}` }));
+  const [first] = r.view().open.tokens;
+  await fails(add(r, 'player'), 'limit');
+  await ok(r.dm({ name: 'token.takeOff', mapId: r.mapId(), tokenId: first?.id ?? '' }));
+  await fails(add(r, 'player'), 'limit');
+  await ok(add(r, 'monster', { count: 20 }));
+  await ok(r.dm({ name: 'token.place', mapId: r.mapId(), near: at(1, 1) }));
+  await ok(r.dm({ name: 'token.delete', tokenId: first?.id ?? '' }));
+  await ok(add(r, 'player'));
 });
 
 test('large tokens find free room inside the map', async (t) => {

@@ -309,6 +309,14 @@ test('what does not fit is refused in the page, next to its field', async (t) =>
   await press(tokens, 'Add');
   await until(() => d.view().open.tokens.length === 2, 'two wolves');
   assert.deepEqual(d.view().open.tokens.map((x) => x.label), ['Wolf 1', 'Wolf 2']);
+
+  // With room on the map, the limit is the one of all players.
+  await press(tokens, 'Add token');
+  await tokens.getByRole('radio', { name: 'Player', exact: true }).check();
+  await field(tokens, 'Name').fill('Tom');
+  d.wire.failNext('token.add', 'limit');
+  await press(tokens, 'Add');
+  await tokens.getByText('There are 100 players. Delete some first.').waitFor();
 });
 
 test('a refused change is taken back, and typed text outlives a disconnect', async (t) => {
@@ -560,7 +568,7 @@ test('the edition is saved, and a backup brings a deleted token back', async (t)
   const restore = backups.getByRole('button', { name: /^Restore \d+ \w+, \d\d:\d\d$/ }).last();
   d.wire.failNext('backup.restore', 'save-failed');
   await restore.click();
-  await dialog.getByText(/^Go back to \d+ \w+, \d\d:\d\d\? Maps, tokens, hit points, notes, the fight, handouts and hidden areas return to that time/).waitFor();
+  await dialog.getByText(/^Go back to \d+ \w+, \d\d:\d\d\? Maps, tokens, characters, hit points, notes, the fight, handouts, scenes and hidden areas return to that time/).waitFor();
   assert.equal(await focused(dialog.getByRole('button', { name: 'Keep current' })), true);
   await press(dialog, 'Restore');
   await backups.getByText('Could not restore. Nothing was changed.').waitFor();
@@ -627,6 +635,22 @@ for (const [size, options] of SIZES) {
   });
 }
 
+test('Add token starts empty again, in the form for the other kind too', async (t) => {
+  const d = await dm(t, LAPTOP);
+  const { tokens, page } = d;
+  await tab(page, 'Tokens');
+  await press(tokens, 'Add token');
+  const kind = (name: string): Locator => tokens.getByRole('radio', { name, exact: true });
+  await kind('Monster').check();
+  await field(tokens, 'Private name').fill('Wolf');
+  await kind('Player').check();
+  await press(tokens, 'Cancel');
+  await press(tokens, 'Add token');
+  assert.equal(await kind('Player').isChecked(), true);
+  await kind('Monster').check();
+  assert.equal(await field(tokens, 'Private name').inputValue(), '');
+});
+
 test('names are limited in characters, and what was put in last is cut', async (t) => {
   const { page, tokens } = await dm(t, LAPTOP);
   await tab(page, 'Tokens');
@@ -652,7 +676,7 @@ test('players who do not fit the map are named', async (t) => {
   };
   const mapId = d.view().open.id;
   for (const [text, size] of [['Tom', 'medium'], ['Kira', 'gargantuan']] as const) {
-    await must({ name: 'token.add', mapId, kind: 'player', art: 'fighter', text, label: '', size, count: 1, near: { col: 5, row: 5 }, hp: null });
+    await must({ name: 'token.add', mapId, kind: 'player', art: 'fighter', text, label: '', size, count: 1, near: { col: 5, row: 5 }, hp: null, rules: null, player: null });
   }
   const small = await must({ name: 'map.starter', starterId: 'cave' });
   await until(() => d.view().maps.some((m) => m.id === small), 'the cave');

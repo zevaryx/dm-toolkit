@@ -9,9 +9,10 @@ import type { Row } from './panel-ui.ts';
 
 const SHOWN_AT_FIRST = 5;
 const REASONS: Record<BackupInfo['reason'], string> = {
-  'before-update': 'Before update', 'before-restore': 'Before restore', 'made-by-you': 'Made by you',
+  'before-update': 'Before update', 'before-restore': 'Before restore', 'before-import': 'Before import',
+  'made-by-you': 'Made by you',
 };
-const CONNECTION_LOST = 'The connection was lost. Check the maps before you try again.';
+export const CONNECTION_LOST = 'The connection was lost. Check the maps before you try again.';
 
 /** As in "3 May, 19:40", with the year only when it is not this one. */
 export function backupTime(madeAt: string, now = new Date()): string {
@@ -45,7 +46,8 @@ export function createCampaignPanel(campaignHost: HTMLElement, backupsHost: HTML
   const bloodiedBox = h('div', { class: 'pn-bloodied' }, bloodied.element,
     h('p', { class: 'pn-hint' }, 'Adds the word Bloodied to tokens at half their hit points or fewer.'), bloodiedError);
   campaignHost.append(h('h3', {}, 'Campaign'), edition.element,
-    h('p', { class: 'pn-hint' }, 'Distances are the same in both.'), editionError, bloodiedBox);
+    h('p', { class: 'pn-hint' }, 'Rules shows this edition. Monsters you already added keep theirs. '
+      + 'Distances are the same in both.'), editionError, bloodiedBox);
 
   const note = createNote(backupsHost);
   const problem = errorLine();
@@ -71,8 +73,8 @@ export function createCampaignPanel(campaignHost: HTMLElement, backupsHost: HTML
     if (restoring !== null) return;
     note.clear();
     setText(problem, '');
-    const question = `Go back to ${backupTime(backup.madeAt)}? Maps, tokens, hit points, notes, the fight, handouts and hidden `
-      + 'areas return to that time, and the table may show a different map. Sound stops. A backup of now is made first.';
+    const question = `Go back to ${backupTime(backup.madeAt)}? Maps, tokens, characters, hit points, notes, the fight, handouts, `
+      + 'scenes and hidden areas return to that time, and the table may show a different map. Sound stops. A backup of now is made first.';
     if (!(await ask(question, 'Keep current', 'Restore'))) return;
     restoring = backup.id;
     update();

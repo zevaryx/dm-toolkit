@@ -3,7 +3,7 @@ import type { Fit, GameView, Measure, SoundOut, TableActivity, TableHandout, Tab
 import { emptySet } from '../shared/squares.ts';
 import { tableTurn } from './campaign-fight.ts';
 import { isVisible, newId, tableMapOf } from './campaign.ts';
-import type { CampaignState, MapRow } from './campaign.ts';
+import type { CampaignState, MapRow, TokenRow } from './campaign.ts';
 import type { ShownMap, Tiles } from './tiles.ts';
 import { gameView, silentOut, tableView } from './views.ts';
 import type { TableParts } from './views.ts';
@@ -14,6 +14,8 @@ export interface TableInput {
   sounding: { clientId: string | null; out: SoundOut };
   /** The one that is up, under its address. */
   handout: TableHandout | null;
+  /** The picture that players get: the address of a portrait, or a starter id. */
+  artOf(token: Pick<TokenRow, 'art' | 'portraitId'>): string;
 }
 export interface TableFeed {
   /** Call after every change, before any view is sent. Old tile addresses are dead afterwards. */
@@ -76,9 +78,11 @@ export function createTableFeed(tiles: Tiles): TableFeed {
   }
 
   /** Keeps the ids of tokens that stay visible. One that comes back gets a new id. */
-  function nameTokens(state: CampaignState, map: MapRow): TableParts['tokens'] {
+  function nameTokens(state: CampaignState, map: MapRow, artOf: TableInput['artOf']): TableParts['tokens'] {
     const visible = (state.tokens.get(map.id) ?? []).filter((token) => isVisible(token, map));
-    const named = visible.map((token) => ({ publicId: publicIds.get(token.id) ?? newId(), token }));
+    const named = visible.map((token) => ({
+      publicId: publicIds.get(token.id) ?? newId(), token: { ...token, art: artOf(token) },
+    }));
     publicIds = new Map(named.map(({ publicId, token }) => [token.id, publicId]));
     return named;
   }
@@ -94,11 +98,11 @@ export function createTableFeed(tiles: Tiles): TableFeed {
   }
 
   return {
-    update({ state, measure, fit, activity, textBothSides, sounding, handout }) {
+    update({ state, measure, fit, activity, textBothSides, sounding, handout, artOf }) {
       const map = tableMapOf(state);
       if (parts?.map !== map) showTiles(map); // the state is read again after each commit
       const base = {
-        map, key: shown.key, tiles: shown.tiles, tokens: nameTokens(state, map), measure,
+        map, key: shown.key, tiles: shown.tiles, tokens: nameTokens(state, map, artOf), measure,
         playersMayMove: state.campaign.playersMayMove, fit, activity, textBothSides,
         showBloodied: state.campaign.showBloodied, turn: turnFor(state), handout,
       };
