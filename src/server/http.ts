@@ -2,10 +2,13 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { originAt } from '../shared/player-origin.ts';
+import { ACCESS_STATUS, createAccess } from './access.ts';
+import type { Access } from './access.ts';
 import { clearedCookie } from './auth.ts';
 import type { Auth } from './auth.ts';
-import { callerOf, isAllowedHost } from './network.ts';
+import { callerFrom, isRightHost, publicHostOf } from './network.ts';
 import type { Caller } from './network.ts';
+import { HOME_ONLY_PAGE, publicAnswer } from './public-door.ts';
 import { messageOf } from './store.ts';
 
 const MAX_JOIN_BYTES = 1024;
@@ -40,6 +43,8 @@ export interface HttpOptions {
   closeDevice(id: string): void;
   /** Null without HTTPS. */
   tlsPort(): number | null;
+  /** Default: the join code only, and no public door. */
+  access?: Access;
   log(line: string): void;
 }
 
@@ -53,7 +58,7 @@ export function staticFile(type: string, body: Buffer): StaticFile {
  */
 export function passesGuard(req: IncomingMessage, secure: boolean, isUpgrade: boolean): boolean {
   const { host, origin } = req.headers;
-  if (host === undefined || !isAllowedHost(host)) return false;
+  if (host === undefined || !isRightHost(req)) return false;
   if (req.method !== 'POST' && !isUpgrade) return true;
   return origin?.toLowerCase() === `${secure ? 'https' : 'http'}://${host.toLowerCase()}`;
 }
@@ -187,7 +192,8 @@ export async function acceptBody(
   return text;
 }
 
-function parseJoin(text: string): { code: unknown; remember: boolean } | null {
+/** `body` still holds whatever else was sent. */
+function parseJoin(text: string): { body: object; remember: boolean } | null {
   let body: unknown;
   try {
     body = JSON.parse(text);
@@ -197,31 +203,33 @@ function parseJoin(text: string): { code: unknown; remember: boolean } | null {
   if (typeof body !== 'object' || body === null || !('remember' in body)) return null;
   const { remember } = body;
   if (typeof remember !== 'boolean') return null;
-  return { code: 'code' in body ? body.code : undefined, remember };
+  return { body, remember };
 }
 
 export function createHttp(o: HttpOptions): {
   handle(req: IncomingMessage, res: ServerResponse, secure: boolean): void;
 } {
+  const access = o.access ?? createAccess({ auth: o.auth, log: o.log });
+
   async function join(
-    req: IncomingMessage, res: ServerResponse, secure: boolean, caller: Caller,
+    req: IncomingMessage, res: ServerResponse, secure: boolean, caller: Caller, isPublic: boolean,
   ): Promise<void> {
     const text = await acceptBody(req, res, MAX_JOIN_BYTES);
     if (text === null) return;
-    const body = parseJoin(text);
-    if (!body) return answerText(req, res, 400, 'Bad request');
-    const result = o.auth.join({ ...caller, ...body, secure });
-    if (result.ok) {
-      if (body.remember) await o.saveDevices();
-      res.setHeader('Set-Cookie', result.cookie);
-      return answerJson(req, res, 200, { ok: true });
-    }
-    if (result.error === 'wrong-code') {
-      o.log(`Wrong join code from ${caller.address}.`);
-      return answerJson(req, res, 401, { error: result.error });
-    }
-    answerJson(req, res, 429, { error: result.error, retryAfterSec: result.retryAfterSec });
+    const wanted = parseJoin(text);
+    if (!wanted) return answerText(req, res, 400, 'Bad request');
+    // Again, because plain HTTP may have closed to other devices while the body came.
+    if (!mayBeDm(caller, secure)) return answerJson(req, res, 403, { error: 'use-https' });
+    const result = await access.join({ ...caller, isPublic, secure }, wanted.body, wanted.remember);
+    if (!('cookie' in result)) return answerJson(req, res, ACCESS_STATUS[result.error], result);
+    if (wanted.remember) await o.saveDevices();
+    res.setHeader('Set-Cookie', result.cookie);
+    answerJson(req, res, 200, { ok: true });
   }
+
+  /** Asked each time, since a password for the public address can be set while the app runs. */
+  const mayBeDm = (caller: Caller, secure: boolean): boolean =>
+    mayActAsDm(caller, secure, o.tlsPort() !== null || access.publicOn());
 
   async function signOut(req: IncomingMessage, res: ServerResponse, secure: boolean): Promise<void> {
     if ((await acceptBody(req, res, MAX_JOIN_BYTES)) === null) return;
@@ -237,7 +245,7 @@ export function createHttp(o: HttpOptions): {
 
   async function route(req: IncomingMessage, res: ServerResponse, secure: boolean): Promise<void> {
     // Read now: it is gone once the client disconnects.
-    const caller = callerOf(req.socket);
+    const caller = callerFrom(req);
     if (!caller) {
       res.destroy();
       return;
@@ -248,22 +256,36 @@ export function createHttp(o: HttpOptions): {
     setPageHeaders(res, host, secure);
 
     const tlsPort = o.tlsPort();
-    const dmAllowed = mayActAsDm(caller, secure, tlsPort !== null);
-    const isDm = (): boolean => dmAllowed && 'id' in o.auth.check(req.headers.cookie, secure);
+    const isPublic = publicHostOf(req.socket) !== null;
+    const dmAllowed = mayBeDm(caller, secure);
+    const device = (): ReturnType<Auth['check']> => {
+      // Nobody is signed in on the public door before it has its password, whatever the cookie.
+      const canBe = mayBeDm(caller, secure) && (!isPublic || access.publicOn());
+      return canBe ? o.auth.check(req.headers.cookie, secure) : { reason: 'none' };
+    };
+    const isDm = (): boolean => 'id' in device();
+    if (isPublic) {
+      switch (publicAnswer({ method: req.method ?? '', path, signedIn: isDm() })) {
+        case 'pass': break;
+        case 'home-only':
+          res.setHeader('Cache-Control', 'no-store');
+          return answer(req, res, 404, 'text/html; charset=utf-8', HOME_ONLY_PAGE);
+        case 'signed-out': return answerJson(req, res, 401, { error: 'signed-out' });
+        case 'not-found': return answerText(req, res, 404, 'Not found');
+      }
+    }
     for (const routes of o.routes) if (await routes.handle(req, res, isDm, secure)) return;
     if (path === '/api/join' || path === '/api/signout') {
       if (req.method !== 'POST') return answerText(req, res, 405, 'Method not allowed');
-      if (!dmAllowed) return answerText(req, res, 403, 'Use the https address');
-      return path === '/api/join' ? join(req, res, secure, caller) : signOut(req, res, secure);
+      if (!dmAllowed) return answerJson(req, res, 403, { error: 'use-https' });
+      return path === '/api/join' ? join(req, res, secure, caller, isPublic) : signOut(req, res, secure);
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return answerText(req, res, 405, 'Method not allowed');
     if (path === '/api/session') {
-      const device = dmAllowed ? o.auth.check(req.headers.cookie, secure) : { reason: 'none' };
-      return answerJson(req, res, 200, 'id' in device
-        ? { signedIn: true }
-        : { signedIn: false, reason: device.reason });
+      return answerJson(req, res, 200, access.session({ device: device(), isPublic, dmAllowed, host }));
     }
-    if (path === '/' && !dmAllowed) {
+    // Without a certificate there is no such port. The page then names the public address.
+    if (path === '/' && !dmAllowed && tlsPort !== null) {
       const name = host.replace(/:\d+$/, '');
       res.writeHead(307, { Location: `https://${name}:${tlsPort}/`, 'Cache-Control': 'no-store' }).end();
       return;
