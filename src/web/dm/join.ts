@@ -7,7 +7,8 @@ import type { Install, SessionAnswer, SignInWay } from '../../shared/access.ts';
 import { announce, button, byId, el, input, setText } from './dom.ts';
 import { h, uid } from './panel-ui.ts';
 import {
-  BUSY, DEAD_LINK, lengthOf, lockOut, NOT_ENCRYPTED, passwordField, passwordForm, post, record, showBox, userField,
+  BUSY, DEAD_LINK, lengthOf, lockOut, NOT_ENCRYPTED, passwordField, passwordForm, post, record, showBox, USED_LINK,
+  userField,
 } from './password.ts';
 import type { Refused, SignedIn } from './password.ts';
 
@@ -235,8 +236,7 @@ export function createJoin(onSignedIn: (session: SignedIn) => void): JoinScreen 
         void proceed();
       },
       refused() {
-        setupKey = null;
-        void proceed();
+        void proceed(); // which says what became of the link
       },
     });
     host.replaceChildren(h('div', { class: 'access-card' }, heading('Choose your password'), form.element));
@@ -309,7 +309,7 @@ export function createJoin(onSignedIn: (session: SignedIn) => void): JoinScreen 
     if (!error) return;
     if (setupKey !== null && way !== 'setup') {
       setupKey = null;
-      setText(error, DEAD_LINK);
+      setText(error, way === 'password' ? USED_LINK : DEAD_LINK);
     } else if ((before === 'code' || before === 'setup') && way === 'password') setText(error, PASSWORD_WAS_SET);
     else if (before === 'password' && way === 'code') setText(error, PASSWORD_REMOVED);
     else if (expired || (isNew && session.reason === 'expired')) {

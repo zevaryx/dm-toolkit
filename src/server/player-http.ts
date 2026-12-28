@@ -5,9 +5,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { originAt } from '../shared/player-origin.ts';
-import { answerText, BODY_TIME_MS, giveBodyTime, sendFile, splitUrl } from './http.ts';
+import { createGuestLimit } from './guest-limit.ts';
+import { answerText, BODY_TIME_MS, giveBodyTime, GUEST_BODY_TIME_MS, sendFile, splitUrl } from './http.ts';
 import type { StaticFile } from './http.ts';
-import { isRightHost } from './network.ts';
+import { callerFrom, isRightHost, publicHostOf } from './network.ts';
 import { messageOf } from './store.ts';
 
 /** `app` is the origin of the pages that may frame this one. */
@@ -30,7 +31,16 @@ export interface PlayerHttp {
 export function createPlayerHttp(o: {
   files: ReadonlyMap<string, StaticFile>; log(line: string): void;
 }): PlayerHttp {
+  const admitGuest = createGuestLimit();
+
   function route(req: IncomingMessage, res: ServerResponse, secure: boolean): void {
+    // No cookie is read here, so on the public door everyone counts as a guest.
+    if (publicHostOf(req.socket) !== null) {
+      const caller = callerFrom(req);
+      if (!caller) return void res.destroy();
+      giveBodyTime(req, GUEST_BODY_TIME_MS);
+      if (!admitGuest(req, res, caller.address)) return;
+    }
     const { host } = req.headers;
     const isAllowed = host !== undefined && isRightHost(req);
     setHeaders(res, isAllowed ? originAt(secure ? 'https:' : 'http:', host, -1) : "'none'");

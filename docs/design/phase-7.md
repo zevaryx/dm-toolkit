@@ -80,7 +80,7 @@ export function publicAnswer(o: { method: string; path: string; signedIn: boolea
 - A request with `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP` or `Forwarded` gets 403. Browsers never send these. It is a tripwire for a proxy that points at port 3000, not a lock.
 - "Own computer" only relaxes limits and allows plain HTTP. It never signs anyone in by itself.
 
-**The public door** exists only with a public address and listens on 127.0.0.1. `Host` must equal the host of the public address, and on the YouTube port the same name with the port after it (`originAt` gives it). Its limit of 200 connections is separate, so the internet cannot use up the home's.
+**The public door** exists only with a public address and listens on 127.0.0.1. `Host` must equal the host of the public address, and on the YouTube port the same name with the port after it (`originAt` gives it). Its limit of 200 connections is separate, so the internet cannot use up the home's, and the YouTube port has its own. Without a sign-in, one caller may keep 10 requests open and all together 100; more get 503 `busy`.
 
 **What it answers,** after the guard:
 1. `/table` and `/play`: 404 with the fixed page `This works only at home`.
@@ -140,7 +140,7 @@ export interface AccessRefusal { error: AccessError; retryAfterSec?: number }
 | Route | Answers |
 |---|---|
 | `GET /api/session` | 200 `SessionAnswer`. With `--cert`, plain HTTP from another device answers `reason: 'none'`, as today |
-| `POST /api/join`, at most 1 KB | 200 `{ ok: true }` and the cookie. 401 `wrong-…`. 409 `other-way`: a code while there is a password, or the reverse. 403 `use-https`. 429 `locked`. 503 `busy` |
+| `POST /api/join`, at most 2 KB | 200 `{ ok: true }` and the cookie. 401 `wrong-…`. 409 `other-way`: a code while there is a password, or the reverse. 403 `use-https`. 429 `locked`. 503 `busy` |
 | `POST /api/password`, at most 2 KB | 200 and a new cookie; every older sign-in ends, this device's own too. In order: 401 `signed-out`; 403 `use-https`; 422 `bad-password`; 409 `stale` (`current` is null but there is a password, or the reverse; also a first one with a public address); 429, 503; 403 `wrong-password`; 507 `save-failed` |
 | `POST /api/setup`, at most 2 KB | Public door only, else 404. 200 and the cookie (remembered). 401 `wrong-key`; 409 `other-way` if there is a password; 422; 507 |
 | `POST /api/welcome`, `{}` | 200. 401 `signed-out`. Twice is fine |

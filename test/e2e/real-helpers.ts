@@ -3,7 +3,8 @@
  * Chromium. Each test file builds into its own temporary directory and uses its own data directory
  * and port, so the files can run alone or in parallel.
  */
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { connect as tcpConnect, createServer as createTcpServer } from 'node:net';
 import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -52,6 +53,7 @@ export async function startServer(t: TestContext, { noTable = false } = {}): Pro
   await buildWeb(root);
   const dataDir = await tempDir(t, 'data');
   if (!noTable) await allowTable(dataDir);
+  await skipWelcome(dataDir);
   const lines: string[] = [];
   let app: App | null = null;
   const server: Server = {
@@ -80,6 +82,17 @@ export async function startServer(t: TestContext, { noTable = false } = {}): Pro
   await server.start();
   t.after(() => server.stop());
   return server;
+}
+
+/**
+ * Makes a new data folder look like one from an earlier version, which gets no welcome. That covers the map
+ * and has tests of its own, in dm-access.test.ts.
+ */
+export async function skipWelcome(dataDir: string): Promise<void> {
+  const path = join(dataDir, 'state.json');
+  if (existsSync(path)) return;
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(path, '{"version":1,"tokens":[],"fit":null,"lastTest":null}');
 }
 
 export async function startBrowser(t: TestContext, policy = 'no-user-gesture-required'): Promise<Browser> {

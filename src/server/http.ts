@@ -6,14 +6,18 @@ import { ACCESS_STATUS, createAccess } from './access.ts';
 import type { Access } from './access.ts';
 import { clearedCookie } from './auth.ts';
 import type { Auth } from './auth.ts';
+import { createGuestLimit } from './guest-limit.ts';
 import { callerFrom, isRightHost, publicHostOf } from './network.ts';
 import type { Caller } from './network.ts';
 import { HOME_ONLY_PAGE, publicAnswer } from './public-door.ts';
 import { messageOf } from './store.ts';
 
-const MAX_JOIN_BYTES = 1024;
+/** For signing in and for setting a password, so that whatever can be set can also be used. */
+export const MAX_ACCESS_BYTES = 2048;
 /** For the whole body of any request. An accepted upload gets more, through giveBodyTime. */
 export const BODY_TIME_MS = 10_000;
+/** On the public door, for anyone who is not signed in. */
+export const GUEST_BODY_TIME_MS = 3000;
 /** How long a refused client may go on sending, so that it can read the answer. */
 const LINGER_MS = 1000;
 
@@ -210,11 +214,12 @@ export function createHttp(o: HttpOptions): {
   handle(req: IncomingMessage, res: ServerResponse, secure: boolean): void;
 } {
   const access = o.access ?? createAccess({ auth: o.auth, log: o.log });
+  const admitGuest = createGuestLimit();
 
   async function join(
     req: IncomingMessage, res: ServerResponse, secure: boolean, caller: Caller, isPublic: boolean,
   ): Promise<void> {
-    const text = await acceptBody(req, res, MAX_JOIN_BYTES);
+    const text = await acceptBody(req, res, MAX_ACCESS_BYTES);
     if (text === null) return;
     const wanted = parseJoin(text);
     if (!wanted) return answerText(req, res, 400, 'Bad request');
@@ -232,7 +237,7 @@ export function createHttp(o: HttpOptions): {
     mayActAsDm(caller, secure, o.tlsPort() !== null || access.publicOn());
 
   async function signOut(req: IncomingMessage, res: ServerResponse, secure: boolean): Promise<void> {
-    if ((await acceptBody(req, res, MAX_JOIN_BYTES)) === null) return;
+    if ((await acceptBody(req, res, MAX_ACCESS_BYTES)) === null) return;
     const device = o.auth.check(req.headers.cookie, secure);
     if ('id' in device) {
       o.auth.remove(device.id);
@@ -250,20 +255,25 @@ export function createHttp(o: HttpOptions): {
       res.destroy();
       return;
     }
-    if (!passesGuard(req, secure, false)) return answerText(req, res, 403, 'Forbidden');
-    const { path } = splitUrl(req);
-    const host = req.headers.host ?? '';
-    setPageHeaders(res, host, secure);
-
-    const tlsPort = o.tlsPort();
     const isPublic = publicHostOf(req.socket) !== null;
-    const dmAllowed = mayBeDm(caller, secure);
     const device = (): ReturnType<Auth['check']> => {
       // Nobody is signed in on the public door before it has its password, whatever the cookie.
       const canBe = mayBeDm(caller, secure) && (!isPublic || access.publicOn());
       return canBe ? o.auth.check(req.headers.cookie, secure) : { reason: 'none' };
     };
     const isDm = (): boolean => 'id' in device();
+    // Before the guard, since a request that it refuses can hold a connection just as well.
+    if (isPublic && !isDm()) {
+      giveBodyTime(req, GUEST_BODY_TIME_MS);
+      if (!admitGuest(req, res, caller.address)) return;
+    }
+    if (!passesGuard(req, secure, false)) return answerText(req, res, 403, 'Forbidden');
+    const { path } = splitUrl(req);
+    const host = req.headers.host ?? '';
+    setPageHeaders(res, host, secure);
+
+    const tlsPort = o.tlsPort();
+    const dmAllowed = mayBeDm(caller, secure);
     if (isPublic) {
       switch (publicAnswer({ method: req.method ?? '', path, signedIn: isDm() })) {
         case 'pass': break;

@@ -7,9 +7,9 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { createHashQueue, isPassword, makePassword, readPassword, scryptHash, toCheck, toSet } from '../../src/server/password.ts';
 import type { Hasher } from '../../src/server/password.ts';
-import { OTHER, PASSWORD, atHome, keyIn, publicClient, quickHash, sessionOf, start, startPublic, throughProxy } from './access-rig.ts';
+import { OTHER, PASSWORD, PUBLIC_HOST, PUBLIC_URL, STRANGER, atHome, keyIn, publicClient, quickHash, sessionOf, start, startPublic, throughProxy } from './access-rig.ts';
 import type { Ask } from './access-rig.ts';
-import { CODE, Client, cookieOf, join6, openDm, tempDir, until } from './helpers.ts';
+import { CODE, Client, cookieOf, http, join6, openDm, tempDir, until } from './helpers.ts';
 import type { Reply, TestApp } from './helpers.ts';
 
 const errorOf = (reply: Reply): unknown[] => [reply.status, JSON.parse(reply.body).error];
@@ -117,6 +117,7 @@ test('setting it: this device stays, all others get 4401, and the code is over',
   const [here, there, third] = [await openDm(app.port, mine), await openDm(app.port, other), await openDm(app.port, forgotten)];
   const table = new Client(app.port, 'table');
   await table.ready();
+  assert.equal(here.dm.joinCode, CODE);
 
   const reply = await change(home, mine, null, PASSWORD);
   assert.equal(reply.status, 200);
@@ -128,7 +129,7 @@ test('setting it: this device stays, all others get 4401, and the code is over',
   for (const old of [mine, other, forgotten]) assert.equal((await sessionOf(home, old)).signedIn, false);
   const session = await sessionOf(home, cookie);
   assert.ok(session.signedIn && session.hasPassword);
-  await openDm(app.port, cookie);
+  assert.equal((await openDm(app.port, cookie)).dm.joinCode, '', 'the code opens nothing now');
 
   assert.deepEqual(errorOf(await home('POST', '/api/join', { body: { code: CODE, remember: true } })), [409, 'other-way']);
   assert.deepEqual(errorOf(await signIn(home, OTHER)), [401, 'wrong-password']);
@@ -258,6 +259,21 @@ test('a sign-in whose password was changed while it was checked is wrong', async
   assert.equal((await change(home, cookie, PASSWORD, OTHER)).status, 200);
   go();
   assert.deepEqual(errorOf(await late), [401, 'wrong-password']);
+});
+
+test('the longest password that can be set can sign in', async (t) => {
+  const app = await startPublic(t);
+  // Four bytes each, and twelve in JSON when a client escapes them.
+  const longest = '\u{1F409}'.repeat(128);
+  assert.equal((await setUp(app, longest)).status, 200);
+  const outside = throughProxy(app.publicPort);
+  assert.equal((await signIn(outside, longest)).status, 200);
+  const escaped = longest.replace(/[^]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
+  const reply = await http(app.publicPort, 'POST', '/api/join', {
+    headers: { host: PUBLIC_HOST, origin: PUBLIC_URL, 'content-type': 'application/json', 'x-forwarded-for': STRANGER },
+    body: `{"password":"${escaped}","remember":true}`,
+  });
+  assert.equal(reply.status, 200, reply.body);
 });
 
 // ---- Limits

@@ -4,11 +4,9 @@ import type { AccessRefusal } from '../shared/access.ts';
 import { ACCESS_STATUS } from './access.ts';
 import type { Access, Asker, Outcome } from './access.ts';
 import type { Auth } from './auth.ts';
-import { acceptBody, answerJson, answerText, splitUrl } from './http.ts';
+import { acceptBody, answerJson, answerText, MAX_ACCESS_BYTES, splitUrl } from './http.ts';
 import type { Routes } from './http.ts';
 import { callerFrom, publicHostOf } from './network.ts';
-
-const MAX_BODY_BYTES = 2048;
 
 export interface AccessRoutesOptions {
   access: Access;
@@ -76,7 +74,7 @@ export function createAccessRoutes(o: AccessRoutesOptions): Routes {
       const asker: Asker = { ...caller, isPublic, secure };
 
       if (path === '/api/setup') {
-        const text = await acceptBody(req, res, MAX_BODY_BYTES);
+        const text = await acceptBody(req, res, MAX_ACCESS_BYTES);
         if (text === null) return true;
         const wanted = parseSetup(parseObject(text));
         if (!wanted) return say(400, 'Bad request');
@@ -92,7 +90,7 @@ export function createAccessRoutes(o: AccessRoutesOptions): Routes {
       const refuseGuest = (): boolean =>
         refuse('id' in o.auth.check(req.headers.cookie, secure) && !isPublic ? 'use-https' : 'signed-out');
       if (signedInAs() === null) return refuseGuest();
-      const text = await acceptBody(req, res, MAX_BODY_BYTES);
+      const text = await acceptBody(req, res, MAX_ACCESS_BYTES);
       if (text === null) return true;
       if (signedInAs() === null) return refuseGuest();
       const body = parseObject(text);
