@@ -38,6 +38,8 @@ const LOADING_AFTER_MS = 1000;
 /** How far beside a token a press still counts, in CSS px. Tokens can be 10 px wide. */
 const NEAR_PX = 12;
 const TEST_MAP_COLS = 40;
+/** The longest wait for the cookie before connecting without it. */
+const PASS_MS = 3000;
 
 const board = el('board');
 const mapLayer = el('map-layer');
@@ -65,6 +67,9 @@ let testTime = '';
 let testFps = '';
 let sentStatus: TableStatus | null = null;
 let resizeTimer = 0;
+/** This screen's number, and whether its mouse may move tokens. Null until the server says. */
+let screenNumber: number | null = null;
+let mayMove: boolean | null = null;
 /** The screen size the resize timer is waiting to report. */
 let settling = '';
 
@@ -365,8 +370,39 @@ const output = createOutput({
   onChange: () => render(),
 });
 
+/** The cookie by which the DM's Allow knows this screen again. Without it the page still shows the map. */
+async function askForPass(): Promise<void> {
+  try {
+    await fetch('/api/table', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(PASS_MS),
+    });
+  } catch (error) {
+    console.warn('No table cookie:', error);
+  }
+}
+
+function drawScreenNote(): void {
+  const isOff = mayMove === false && screenNumber !== null;
+  el('screen-note').hidden = !isOff;
+  if (isOff) document.body.dataset['mouse'] = 'off';
+  else delete document.body.dataset['mouse'];
+  if (isOff) setText(el('screen-note'), `Screen ${screenNumber}: the mouse is off until the DM allows it.`);
+}
+
+// Said before the wait, which is long if the computer cannot be reached.
+drawMessages();
+await askForPass();
+
 const connection = connect({
   role: 'table',
+  onScreen(number) {
+    screenNumber = number;
+    drawScreenNote();
+  },
+  onMouse(allowed) {
+    mayMove = allowed;
+    drawScreenNote();
+  },
   onView(next, lateMs) {
     hold.update(next);
     view = next;

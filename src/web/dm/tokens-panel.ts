@@ -7,6 +7,7 @@ import type { DmContext } from './context.ts';
 import { announce, ask, createSettle, setText } from './dom.ts';
 import { hpState, hpWords } from './hp-change.ts';
 import { noteText } from './notes.ts';
+import { phoneOf } from './phones.ts';
 import {
   choice, conditionName, createNote, errorLine, errorText, h, icon, ignoreSecondPress, isWide, keyedList, oneAtATime,
   pressButton, screenTitle, sizeName, textField, tidy, toggle, tokenArt, TOKEN_DELETED, uid, wholeNumber,
@@ -41,17 +42,18 @@ const privateField = () => textField('Private name', 'Only you see this.', {}, L
 const labelField = () => textField('Label players see',
   'Leave empty to show no label. Numbers tell players how many there are.', {}, LIMITS.name);
 
-function tokenRow(token: DmToken, open: (id: string) => void): Row<DmToken> {
+function tokenRow(token: DmToken, open: (id: string) => void, hasPhone: (id: string) => boolean): Row<DmToken> {
   const art = tokenArt();
   const name = h('span', { class: 'pn-name' });
   const size = h('span', { class: 'pn-detail' });
   const hp = h('span', { class: 'pn-detail' });
   const hasNote = h('span', { class: 'fight-note-icon' }, icon('note'));
+  const onPhone = h('span', { class: 'fight-note-icon', role: 'img', 'aria-label': 'on a phone' }, icon('phone'));
   const chips = h('span', { class: 'pn-chips' });
   const state = h('span', { class: 'pn-state' });
   const element = h('button', { type: 'button', class: 'pn-row' }, art.element,
     h('span', { class: 'pn-row-text' }, h('span', { class: 'pn-row-line' }, name, size, hp), chips, state),
-    hasNote, icon('next'));
+    onPhone, hasNote, icon('next'));
   element.addEventListener('click', () => open(token.id));
   return {
     element: h('li', {}, element),
@@ -63,12 +65,15 @@ function tokenRow(token: DmToken, open: (id: string) => void): Row<DmToken> {
       setText(size, sizeName(t.size));
       setText(hp, t.hp ? hpWords(t.hp) : '');
       hasNote.hidden = t.note === null;
+      const phone = hasPhone(t.id);
+      onPhone.toggleAttribute('hidden', !phone);
       if (chips.textContent !== conditions.join('')) {
         chips.replaceChildren(...conditions.map((c) => h('span', { class: 'pn-chip' }, c)));
       }
       if (state.textContent !== why) state.replaceChildren(...(why ? [icon('hidden'), why] : []));
       element.setAttribute('aria-label', [
         t.name, sizeName(t.size), t.hp ? `${hpWords(t.hp)} hit points` : '', ...conditions, why, t.note === null ? '' : 'has a note',
+        phone ? 'on a phone' : '',
       ].filter(Boolean).join(', '));
     },
   };
@@ -131,7 +136,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     const count = h('span', { class: 'pn-count' });
     const list = h('ul', { class: 'pn-list' });
     const element = h('section', {}, h('h3', {}, `${title} `, count), list);
-    const rows = keyedList<DmToken>(list, (t) => tokenRow(t, openDetails));
+    const rows = keyedList<DmToken>(list, (t) => tokenRow(t, openDetails, (id) => phoneOf(ctx.view(), id) !== undefined));
     return {
       element, rows,
       update(tokens: DmToken[]) {
@@ -341,7 +346,9 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   const tokenNote = infoRow('Note', () => {
     if (token) ctx.openNote({ kind: 'token', id: token.id });
   });
-  const info = h('div', { class: 'pn-info' }, hitPoints.element, tokenNote.element);
+  const phone = infoRow('Phone', () => ctx.openPhones());
+  const info = h('div', { class: 'pn-info' }, hitPoints.element, tokenNote.element, phone.element);
+  const shownHint = h('p', { class: 'pn-hint' }, 'When off, phones cannot pick this character.');
   /** The version whose first words are shown or on their way. */
   let noteShown: string | null | undefined;
   function showNote({ id, note: version }: DmToken): void {
@@ -379,6 +386,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     const { id, name: gone, kind: goneKind, note: goneNote } = token;
     const question = [
       goneKind === 'player' ? `Delete ${gone} from every map?` : `Delete ${gone}?`, goneNote === null ? '' : 'Its note is deleted too.',
+      phoneOf(ctx.view(), id) ? 'Its phone stops playing.' : '',
     ].filter(Boolean).join(' ');
     if (!(await ask(question, 'Keep', 'Delete'))) return;
     if (screen !== 'details' || token?.id !== id) return;
@@ -387,7 +395,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   }));
   const detailsScreen = h('div', {}, details.element,
     h('div', { class: 'pn-identity' }, bigArt.element, h('div', {}, details.heading, about)),
-    detailsError, shown.element, unseen, info, conditionBox, editForm,
+    detailsError, shown.element, shownHint, unseen, info, conditionBox, editForm,
     h('div', { class: 'pn-end' }, takeOff, remove));
 
   const edited = (): HTMLInputElement[] => [name.input, privateName.input, label.input];
@@ -509,6 +517,10 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     const state = hpState(found.hp);
     setText(hitPoints.value, found.hp ? `${hpWords(found.hp)}${state ? ` · ${state}` : ''}` : 'Not set');
     showNote(found);
+    const playsOn = phoneOf(view, found.id);
+    phone.element.hidden = !isPlayer;
+    shownHint.hidden = !isPlayer;
+    setText(phone.value, playsOn ? `Phone ${playsOn.number}, ${playsOn.connected ? 'connected' : 'asleep or away'}` : 'None');
     if (sending === 0) {
       shown.set(found.shown);
       for (const { condition, input } of boxes) input.checked = found.conditions.includes(condition);

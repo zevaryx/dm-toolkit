@@ -103,6 +103,7 @@ const ICONS = {
   up: 'M6 15l6-6 6 6',
   down: 'M6 9l6 6 6-6',
   text: 'M5 7V4h14v3M12 4v16M9 20h6',
+  phone: 'M7 3h10v18H7zM11 18h2',
   turn: 'M4 11h11v10H4zM8 5h7a5 5 0 0 1 5 5v3M17 10.5l3 3 3-3',
   camera: 'M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
 } as const;
