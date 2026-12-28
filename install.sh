@@ -14,7 +14,6 @@ default_base='https://github.com/zevaryx/dm-toolkit/releases/latest/download'
 release=''
 work=''
 fresh=''
-switched=''
 
 usage() {
   cat <<'HELP'
@@ -24,13 +23,24 @@ Installs or updates D&D DM Toolkit for your user account. Run it as your normal
 user, without sudo. Your maps, sounds and campaigns are kept.
 
   DMTK_DOWNLOAD=ADDRESS  download from another place, also file:///some/folder
-  DMTK_DATA=FOLDER       where the app keeps your data, if not in the usual place
 HELP
+}
+
+# True if current leads to folder $1.
+is_current() {
+  current_path=$(cd -P -- "$lib/current" 2>/dev/null && pwd -P) || return 1
+  [ "$current_path" = "$(cd -P -- "$1" 2>/dev/null && pwd -P)" ]
+}
+
+# True once the new version is the one that starts. Looks at the link itself, as
+# this script can be stopped at any point.
+has_switched() {
+  [ -n "$fresh" ] && is_current "$fresh"
 }
 
 # $1: message, $2: exit code.
 die() {
-  if [ -n "$switched" ]; then
+  if has_switched; then
     printf '%s\nThe new version is installed. Run the command again to finish.\n' "$1" >&2
   else
     printf '%s\nNothing was changed.\n' "$1" >&2
@@ -45,7 +55,7 @@ cannot_write() {
 # A command that fails here must not change the exit code, hence each "|| :".
 cleanup() {
   if [ -n "$work" ]; then rm -rf -- "${work:?}" || :; fi
-  if [ -z "$switched" ]; then
+  if ! has_switched; then
     if [ -n "$fresh" ]; then
       rm -rf -- "${fresh:?}" || :
       rm -f -- "${lib:?}/current.new" || :
@@ -137,7 +147,6 @@ set_places() {
     data="$share/dm-toolkit/data"
     shortcut="$share/applications/dm-toolkit.desktop"
   fi
-  data=${DMTK_DATA:-"$data"}
 }
 
 # Keeps printable ASCII only, without the question mark. ps may write other
@@ -154,14 +163,14 @@ app_runs() {
   # launch.sh uses the real path too.
   node_start=$(cd -P -- "$lib/versions" && pwd -P | plain) || return 1
   # -ww: without it, macOS cuts lines at the width of the window.
-  ps -A -ww -o args= 2>/dev/null | plain | {
+  ps -A -ww -o args= 2>/dev/null | plain | (
     while IFS= read -r line; do
       case $line in
         "$node_start"/*/node/bin/node | "$node_start"/*/node/bin/node' '*) exit 0 ;;
       esac
     done
     exit 1
-  }
+  )
 }
 
 stop_if_running() {
@@ -283,7 +292,7 @@ LAUNCHER
 
 remove_old_versions() {
   for folder in "$lib/versions"/*; do
-    [ "$folder" != "$fresh" ] || continue
+    if [ "$folder" = "$fresh" ] || is_current "$folder"; then continue; fi
     # Data next to the program is not normal, but never throw it away.
     [ ! -e "$folder/data" ] || continue
     rm -rf -- "${folder:?}" || printf 'Could not remove the old version in %s.\n' "$folder" >&2
@@ -292,6 +301,12 @@ remove_old_versions() {
   for folder in "$lib"/download.*; do
     if [ -d "$folder" ] && [ "$folder" != "$work" ]; then rm -rf -- "${folder:?}"; fi
   done
+}
+
+stop_on_signals() {
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 }
 
 main() {
@@ -308,9 +323,7 @@ main() {
   [ "$(id -u)" != 0 ] ||
     die 'Do not run this as root or with sudo. Run it again as your normal user.' 4
   trap cleanup EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  stop_on_signals
 
   find_system
   check_requirements
@@ -357,12 +370,13 @@ main() {
   stop_if_running
   rm -f -- "${lib:?}/current.new"
   ln -s "versions/${fresh##*/}" "$lib/current.new" || cannot_write "$lib"
+  # From here until the launchers fit the new version, nothing may stop this.
+  trap '' HUP INT TERM
   # Node, because mv would move the link into the folder that current links to.
   new_node -e 'fs.renameSync(process.argv[1], process.argv[2])' -- "$lib/current.new" "$lib/current" ||
     cannot_write "$lib/current"
-  switched=1
-
   write_launchers
+  stop_on_signals
   remove_old_versions
 
   if [ "$system" = Darwin ]; then

@@ -207,6 +207,8 @@ Function Fail
   SetOutPath "$TEMP"
   ${If} ${FileExists} "$INSTDIR\app\*.*"
     StrCpy $R1 "Setup could not finish. The version you had still works."
+  ${ElseIf} ${FileExists} "$INSTDIR\app.old\*.*"
+    StrCpy $R1 "Setup could not finish. The version you had is kept. Run this installer again."
   ${Else}
     StrCpy $R1 "Setup could not finish. Nothing was installed."
     RMDir "$INSTDIR"
@@ -238,6 +240,8 @@ Function RenameFolder
       ${ExitFor}
     ${EndIf}
     Sleep 500
+    ; Testing the flag cleared it.
+    SetErrors
   ${Next}
   ; Pop does not touch the flag.
   Pop $0
@@ -256,7 +260,13 @@ Section Install
   ; An earlier update was cut short between its two renames.
   ${IfNot} ${FileExists} "$INSTDIR\app\*.*"
   ${AndIf} ${FileExists} "$INSTDIR\app.old\*.*"
-    Rename "$INSTDIR\app.old" "$INSTDIR\app"
+    StrCpy $R2 "$INSTDIR\app.old"
+    StrCpy $R3 "$INSTDIR\app"
+    Call RenameFolder
+    ; Going on would remove app.old, which is the only copy.
+    ${If} ${Errors}
+      Call Fail
+    ${EndIf}
   ${EndIf}
 
   Call WaitUntilClosed
