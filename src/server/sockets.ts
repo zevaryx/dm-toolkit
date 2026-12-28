@@ -295,7 +295,7 @@ export function createSockets(o: SocketsOptions): Sockets {
   }
 
   const actorOf = (conn: Conn): Actor =>
-    ({ kind: 'screen', role: conn.role, connId: conn.id, clientId: conn.clientId });
+    ({ kind: 'screen', role: conn.role, connId: conn.id, clientId: conn.clientId, deviceId: conn.credentialId });
 
   /** Notes that the client is alive. False, after closing it, if it sends too much. */
   function hear(conn: Conn): boolean {

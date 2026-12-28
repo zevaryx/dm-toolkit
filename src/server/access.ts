@@ -1,4 +1,5 @@
 /** Who may sign in, how, and what is in force: the join code, the password, the setup key, the local key. */
+import { CONFIRM_MS } from '../shared/access.ts';
 import type { AccessError, AccessRefusal, Install, SessionAnswer, SignInWay } from '../shared/access.ts';
 import type { Auth, OnlyDevice, Tryer } from './auth.ts';
 import { isHomeAddress } from './network.ts';
@@ -10,7 +11,7 @@ import type { PasswordChange } from './store.ts';
 /** With `cookie`, for Set-Cookie, it worked. `own`: the sign-in that asked, which has ended too. */
 export type Outcome = { cookie: string; own: string | null } | AccessRefusal;
 
-/** A wrong `current` password is not a sign-in that failed: /api/password answers 403 to it. */
+/** A wrong `current` password is not a sign-in that failed: /api/password and /api/confirm answer 403 to it. */
 export const ACCESS_STATUS: Record<AccessError, number> = {
   'signed-out': 401, 'wrong-code': 401, 'wrong-key': 401, 'wrong-password': 401,
   'use-https': 403, 'other-way': 409, stale: 409, 'bad-password': 422, locked: 429, busy: 503, 'save-failed': 507,
@@ -38,6 +39,8 @@ export interface AccessOptions {
   publicUrl?: string | null;
   /** Default: scrypt. Tests take a quick one. */
   hash?: Hasher;
+  /** In ms, and it never jumps. Tests give their own. */
+  now?(): number;
   /** Default: refuses, for an app without storage. */
   save?(change: PasswordChange): Promise<void>;
   useLocalKey?(key: unknown): boolean;
@@ -61,6 +64,13 @@ export interface Access {
   join(asker: Asker, body: object, remember: boolean): Promise<Outcome>;
   /** `signedInAs` is asked again after every wait. */
   change(asker: Asker, signedInAs: () => string | null, current: string | null, next: string): Promise<Outcome>;
+  /**
+   * The password once more, for the device that is signed in. Null: it is right, and counts for CONFIRM_MS, or
+   * until the sign-in ends or the password changes.
+   */
+  confirm(asker: Asker, signedInAs: () => string | null, password: string): Promise<AccessRefusal | null>;
+  /** There is a password, and this device has not given it again lately. */
+  needsConfirm(deviceId: string): boolean;
   /** The first password for the public address. */
   setUp(asker: Asker, key: string, next: string): Promise<Outcome>;
 }
@@ -75,10 +85,12 @@ const MAX_WRONG_LINES_PER_MINUTE = 30;
 const NO_INFO: AccessInfo = { version: 'unknown', install: 'source', home: () => null, isNew: () => false };
 
 export function createAccess(o: AccessOptions): Access {
-  const { auth, publicUrl = null, hash = scryptHash, info = NO_INFO } = o;
+  const { auth, publicUrl = null, hash = scryptHash, now = () => performance.now(), info = NO_INFO } = o;
   let password = o.saved ?? null;
   /** One each, so that the internet cannot keep the home waiting. */
   const queues = { home: createHashQueue(), public: createHashQueue() };
+  /** Until when a device counts as confirmed, by its id. */
+  const confirmed = new Map<string, number>();
   let lastChange: Promise<unknown> = Promise.resolve();
   let linesSince = -Infinity;
   let lines = 0;
@@ -90,9 +102,9 @@ export function createAccess(o: AccessOptions): Access {
 
   /** Strangers can cause these at will on the public door. */
   function logWrong(address: string): void {
-    const now = performance.now();
-    if (now - linesSince >= 60_000) {
-      linesSince = now;
+    const at = performance.now();
+    if (at - linesSince >= 60_000) {
+      linesSince = at;
       lines = 0;
     }
     lines += 1;
@@ -155,6 +167,7 @@ export function createAccess(o: AccessOptions): Access {
         commit() {
           isKept = isWanted();
           password = next;
+          confirmed.clear();
           setupKey = null;
           for (const id of only.commit(isKept)) if (id !== own) o.closeDevice?.(id);
           o.onPassword?.();
@@ -228,6 +241,21 @@ export function createAccess(o: AccessOptions): Access {
         if (signedInAs() !== id) return refuse('signed-out');
         return put(made.value, auth.prepareOnly(asker.secure, id), signedInAs);
       }),
+
+    async confirm(asker, signedInAs, text) {
+      const id = signedInAs();
+      if (id === null) return refuse('signed-out');
+      const file = inForce();
+      if (!file) return refuse('stale');
+      const checked = await check(asker, file, text, async () => undefined);
+      if ('error' in checked) return checked;
+      // A change of password meanwhile has ended this sign-in too.
+      if (signedInAs() !== id) return refuse('signed-out');
+      for (const [old, until] of confirmed) if (until <= now() || !auth.isActive(old)) confirmed.delete(old);
+      confirmed.set(id, now() + CONFIRM_MS);
+      return null;
+    },
+    needsConfirm: (deviceId) => inForce() !== null && (confirmed.get(deviceId) ?? -Infinity) <= now(),
 
     setUp: (asker, key, next) =>
       inTurn(async () => {

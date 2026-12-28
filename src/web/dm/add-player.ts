@@ -52,6 +52,8 @@ export function createAddPlayer(ctx: DmContext): AddForm<Typed> & {
     setPortrait(null);
   });
   const chosen = tokenArt();
+  // The form is made before the sign-in, and the public address refuses pictures until then.
+  chosen.element.querySelector('img')?.setAttribute('loading', 'lazy');
   const chosenWords = h('p');
   // After a PDF this stands for the whole set, so that the numbers to check are not far below.
   const change = pressButton('Change picture', {}, () => {

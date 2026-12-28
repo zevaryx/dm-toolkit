@@ -2,7 +2,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { LIMITS } from '../shared/protocol.ts';
-import type { ErrorCode } from '../shared/protocol.ts';
+import type { CampaignFileInfo, ErrorCode } from '../shared/protocol.ts';
+import type { Access } from './access.ts';
+import type { Auth } from './auth.ts';
 import { TooManyPlayers } from './campaign-export.ts';
 import type { CampaignExport } from './campaign-export.ts';
 import { FileRefused, freeBytes, HEAD_BYTES, MAGIC } from './campaign-file.ts';
@@ -15,6 +17,7 @@ import { UploadRefused } from './upload-http.ts';
 import type { UploadKind, Uploads } from './upload-http.ts';
 
 export interface CampaignFileRoutesOptions {
+  auth: Pick<Auth, 'check'>; access: Pick<Access, 'needsConfirm'>;
   dataDir: string; uploads: Uploads;
   campaignExport: CampaignExport; imports: Pick<CampaignImports, 'take' | 'forget'>;
   /** An export is a job too, so that no restore starts during it. Null while one runs. */
@@ -44,12 +47,12 @@ export function createCampaignFileRoutes(o: CampaignFileRoutesOptions): Routes {
   let exporting = false;
   let taking = false;
 
-  const upload: UploadKind<null> = {
+  const uploadBy = (deviceId: string): UploadKind<null> => ({
     maxBytes: LIMITS.campaignFileBytes, headBytes: HEAD_BYTES, wrongType: 'not-ours',
     isRightType: (head) => head.toString('latin1', 0, MAGIC.length) === MAGIC,
     check: () => null,
     async keep(path, _details, signal, mayCommit) {
-      const info = await o.imports.take(path, signal);
+      const info = await o.imports.take(path, signal, deviceId);
       try {
         mayCommit();
       } catch (error) {
@@ -60,10 +63,18 @@ export function createCampaignFileRoutes(o: CampaignFileRoutesOptions): Routes {
     },
     toRefusal: (error) =>
       (error instanceof FileRefused ? new UploadRefused(error.code === 'not-ours' ? 415 : 422, error.code) : null),
+  });
+
+  const deviceOf = (req: IncomingMessage, secure: boolean, isDm: () => boolean): string | null => {
+    const device = isDm() ? o.auth.check(req.headers.cookie, secure) : null;
+    return device && 'id' in device ? device.id : null;
   };
 
-  async function takeIn(req: IncomingMessage, res: ServerResponse, isDm: () => boolean): Promise<void> {
-    if (!isDm()) return o.uploads.take(req, res, isDm, upload); // which refuses, and says no more than that
+  async function takeIn(req: IncomingMessage, res: ServerResponse, isDm: () => boolean, secure: boolean): Promise<void> {
+    const deviceId = deviceOf(req, secure, isDm);
+    if (deviceId === null) return answerJson(req, res, 401, { error: 'signed-out' }, { close: true });
+    // Only at the start: an upload may take longer than a confirmation lasts.
+    if (o.access.needsConfirm(deviceId)) return answerJson(req, res, 403, { error: 'confirm-password' }, { close: true });
     const why = taking ? 'busy' : o.whyNoImport();
     if (why) return answerJson(req, res, 409, { error: why }, { close: true });
     taking = true;
@@ -73,18 +84,19 @@ export function createCampaignFileRoutes(o: CampaignFileRoutesOptions): Routes {
       if (left < needBytes && needBytes <= ROOM_FACTOR * LIMITS.campaignFileBytes) {
         return answerJson(req, res, 507, { error: 'no-space', needBytes, freeBytes: left }, { close: true });
       }
-      await o.uploads.take(req, res, isDm, upload);
+      await o.uploads.take(req, res, isDm, uploadBy(deviceId));
     } finally {
       taking = false;
     }
   }
 
-  async function sendInfo(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function sendInfo(req: IncomingMessage, res: ServerResponse, deviceId: string): Promise<void> {
     const end = o.beginJob();
     if (!end) return answerJson(req, res, 503, { error: 'busy' });
     end(); // only the start needs the database
     try {
-      answerJson(req, res, 200, await o.campaignExport.info());
+      const info: CampaignFileInfo = { ...(await o.campaignExport.info()), needsPassword: o.access.needsConfirm(deviceId) };
+      answerJson(req, res, 200, info);
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
       answerJson(req, res, 409, { error: error.code });
@@ -92,9 +104,11 @@ export function createCampaignFileRoutes(o: CampaignFileRoutesOptions): Routes {
   }
 
   /** A form asks for this, so a refusal takes the place of the page. The page asks for `info` first. */
-  async function sendFile(req: IncomingMessage, res: ServerResponse, isDm: () => boolean): Promise<void> {
+  async function sendFile(req: IncomingMessage, res: ServerResponse, isDm: () => boolean, secure: boolean): Promise<void> {
     const refuse = (status: number, words: string): void => answerText(req, res, status, `${words} Go back and try again.`);
-    if (!isDm()) return refuse(401, 'This device needs the code again.');
+    const deviceId = deviceOf(req, secure, isDm);
+    if (deviceId === null) return refuse(401, 'This device needs the code again.');
+    if (o.access.needsConfirm(deviceId)) return refuse(403, 'The app needs your password again before an export.');
     const end = exporting ? null : o.beginJob();
     if (!end) return refuse(409, 'The app is busy.');
     exporting = true;
@@ -134,16 +148,19 @@ export function createCampaignFileRoutes(o: CampaignFileRoutesOptions): Routes {
   }
 
   return {
-    async handle(req, res, isDm) {
+    async handle(req, res, isDm, secure) {
       const { path } = splitUrl(req);
       if (path !== HOME && !path.startsWith(`${HOME}/`)) return false;
       const isRead = req.method === 'GET' || req.method === 'HEAD';
       const isExport = path === `${HOME}/export`;
-      if (path === HOME && req.method === 'POST') await takeIn(req, res, isDm);
-      else if (isExport && req.method === 'POST') await sendFile(req, res, isDm);
+      if (path === HOME && req.method === 'POST') await takeIn(req, res, isDm, secure);
+      else if (isExport && req.method === 'POST') await sendFile(req, res, isDm, secure);
       else if (!isRead || (isExport && isDm())) answerText(req, res, 405, 'Method not allowed');
-      else if (path === `${HOME}/info` && isDm()) await sendInfo(req, res);
-      else answerText(req, res, 404, 'Not found');
+      else {
+        const deviceId = path === `${HOME}/info` ? deviceOf(req, secure, isDm) : null;
+        if (deviceId === null) answerText(req, res, 404, 'Not found');
+        else await sendInfo(req, res, deviceId);
+      }
       return true;
     },
   };

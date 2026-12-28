@@ -30,7 +30,7 @@ export class TooManyPlayers extends Refused {
 
 export interface CampaignExport {
   /** Throws Refused('file-missing') if no map has its picture any more. */
-  info(): Promise<CampaignFileInfo>;
+  info(): Promise<Omit<CampaignFileInfo, 'needsPassword'>>;
   /**
    * The campaign as it is now. `body` has exactly `bytes` bytes, or fails. Throws Refused or
    * SaveFailed. 'limit': it is larger than a file can be, or TooManyPlayers.

@@ -28,10 +28,11 @@ import type { SoundRow, SoundSource } from './sound-library.ts';
 export interface CampaignImports {
   /**
    * Checks an uploaded file and moves it to where it waits, in place of the one before. Throws
-   * FileRefused.
+   * FileRefused. `deviceId`: the sign-in that sent it, for `has`.
    */
-  take(path: string, signal: AbortSignal): Promise<ImportInfo>;
-  has(importId: string): boolean;
+  take(path: string, signal: AbortSignal, deviceId?: string | null): Promise<ImportInfo>;
+  /** Only for the device that sent it: every DM page learns the id once an import of it begins, and the file may wait on. */
+  has(importId: string, deviceId?: string | null): boolean;
   /** Removes the waiting file, if it is this one. Stops an import of it that runs, unless it is too late. */
   forget(importId: string): Promise<void>;
   /**
@@ -70,7 +71,7 @@ class Stopped extends Error {
   }
 }
 
-interface WaitingFile { id: string; path: string; headerHash: string }
+interface WaitingFile { id: string; path: string; headerHash: string; deviceId: string | null }
 /** Ids of files that were made for an import. */
 interface Created { pictures: string[]; sounds: string[] }
 type Counts = Omit<ImportInfo, 'importId' | 'madeAt'>;
@@ -234,9 +235,9 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
   let waiting: (WaitingFile & { timer: NodeJS.Timeout }) | null = null;
   let running: { id: string; stop: AbortController } | null = null;
 
-  function wait({ id, path, headerHash }: WaitingFile): void {
+  function wait(file: WaitingFile): void {
     const timer = setTimeout(() => void drop().catch(() => undefined), o.keepMs ?? KEEP_MS).unref();
-    waiting = { id, path, headerHash, timer };
+    waiting = { ...file, timer };
   }
   async function drop(): Promise<void> {
     const file = waiting;
@@ -396,7 +397,7 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
   }
 
   return {
-    async take(path, signal) {
+    async take(path, signal, deviceId = null) {
       await drop();
       const counts = await checkInChild(path, o.checkMs ?? CHECK_MS, signal);
       const file = await open(path, 'r');
@@ -410,10 +411,10 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
       const id = newId();
       const kept = tmp('import');
       await renameHeld(path, kept);
-      wait({ id, path: kept, headerHash: opened.headerHash });
+      wait({ id, path: kept, headerHash: opened.headerHash, deviceId });
       return { importId: id, madeAt: opened.header.madeAt, ...counts };
     },
-    has: (importId) => waiting?.id === importId,
+    has: (importId, deviceId = null) => waiting?.id === importId && waiting.deviceId === deviceId,
     async forget(importId) {
       if (running?.id === importId) running.stop.abort();
       if (waiting?.id === importId) await drop().catch(() => undefined); // removed at the next start if not now

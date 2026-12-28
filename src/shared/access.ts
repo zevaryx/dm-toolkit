@@ -15,6 +15,10 @@ export type SessionAnswer =
   | { signedIn: false; reason: 'none' | 'expired'; way: SignInWay; isPublic: boolean; publicUrl: string | null };   // publicUrl only with 'https'
 export type JoinRequest = { remember: boolean } & ({ code: string } | { password: string } | { key: string });
 export interface PasswordRequest { current: string | null; next: string }   // current null: there is none yet
+/** For what gives the whole campaign away or replaces it. The password in force, once more. */
+export interface ConfirmRequest { password: string }
+/** How long that counts for the device that gave it. */
+export const CONFIRM_MS = 5 * 60_000;
 export interface SetupRequest { key: string; next: string }
 export type AccessError = 'wrong-code' | 'wrong-password' | 'wrong-key' | 'locked' | 'busy' | 'other-way'
   | 'use-https' | 'signed-out' | 'stale' | 'bad-password' | 'save-failed';

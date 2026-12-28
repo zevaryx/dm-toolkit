@@ -3,7 +3,7 @@
  * version that sit around that. See docs/design/phase-7-interface.md, part C.
  */
 import { PASSWORD_LIMITS } from '../../shared/access.ts';
-import type { AccessError, Install, SessionAnswer } from '../../shared/access.ts';
+import type { AccessError, ConfirmRequest, Install, SessionAnswer } from '../../shared/access.ts';
 import type { DmView } from '../../shared/protocol.ts';
 import { announce, el, setText } from './dom.ts';
 import { h, uid } from './panel-ui.ts';
@@ -17,6 +17,7 @@ export const NOT_ENCRYPTED = 'This connection is not encrypted, so the password 
 export const CHANGED_ELSEWHERE = 'The password was changed on another device.';
 export const PUBLIC_OFF = 'Not set. Your public address is off. Open the setup link that the app prints when it starts.';
 const NOT_SAVED = 'The password was not saved. Check the free space on the computer that runs the app.';
+const NOT_CONFIRMED = 'No answer from the app. Try again.';
 const NO_ANSWER = 'No answer from the app. Reload this page to check the password.';
 
 const UPDATE: Record<Install, string> = {
@@ -221,6 +222,71 @@ export function passwordForm(kind: FormKind, events: FormEvents): PasswordForm {
   });
 
   return { element: form, first: (current ?? next).input };
+}
+
+export interface ConfirmEvents {
+  /** The app took the password. `sentAt`: by performance.now(), so that this page never counts longer than the app. */
+  done(sentAt: number): void;
+  /** What the form cannot put right by itself. */
+  refused(error: 'stale' | 'signed-out'): void;
+  /** Cancel or Escape. */
+  cancel(): void;
+}
+
+/** The password once more, for `question`. A new form each time too. Once it is off the page it tells nothing. */
+export function confirmForm(question: string, events: ConfirmEvents): PasswordForm {
+  const about = h('p', { id: uid() }, question);
+  const { box, input, fail } = passwordField('Password', 'current-password');
+  const error = h('p', { class: 'error', role: 'alert', id: uid() });
+  const submit = h('button', { type: 'submit', class: 'primary', 'aria-describedby': error.id }, 'Continue');
+  const cancel = h('button', { type: 'button' }, 'Cancel');
+  const form = h('form', { class: 'pw-form', novalidate: true, 'aria-labelledby': about.id }, about, userField(),
+    box, showBox('Show password', [input]), error, h('div', { class: 'row actions' }, cancel, submit));
+  let busy = false;
+
+  cancel.addEventListener('click', () => events.cancel());
+  form.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.isComposing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!busy) events.cancel();
+  });
+
+  function refuse({ error: reason, retryAfterSec }: Refused): void {
+    if (reason === 'stale' || reason === 'signed-out') return events.refused(reason);
+    if (reason === 'wrong-password') fail('That is not your password.');
+    else if (reason !== 'locked') setText(error, reason === 'busy' ? BUSY : reason === 'use-https' ? NOT_ENCRYPTED : NOT_CONFIRMED);
+    input.focus();
+    input.select();
+    if (reason === 'locked') lockOut(error, submit, announce, retryAfterSec);
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (busy || submit.disabled) return;
+    setText(error, '');
+    if (input.value === '') {
+      fail('Enter your password.');
+      input.focus();
+      return;
+    }
+    busy = true;
+    submit.disabled = true;
+    cancel.disabled = true;
+    submit.textContent = 'Checking…';
+    const sentAt = performance.now();
+    const body: ConfirmRequest = { password: input.value };
+    const refused = await post('/api/confirm', body).catch(() => ({ status: 0, error: null, retryAfterSec: 0 }));
+    if (!form.isConnected) return;
+    busy = false;
+    submit.textContent = 'Continue';
+    submit.disabled = false;
+    cancel.disabled = false;
+    if (refused) refuse(refused);
+    else events.done(sentAt);
+  });
+
+  return { element: form, first: input };
 }
 
 export interface PasswordSection {

@@ -206,7 +206,7 @@ With ports 80, 443 and 444 forwarded:
 
 - Port 80 sends visitors on to HTTPS.
 - Without signing in, a visitor gets the sign-in page and the files it needs, and the empty YouTube player page on port 444. Other requests are refused.
-- A signed-in DM can use the whole DM page.
+- A signed-in DM can use the whole DM page. To export or import a campaign, they must enter the password again.
 - `/table` and `/play` show `This works only at home`.
 
 The limits of this protection:

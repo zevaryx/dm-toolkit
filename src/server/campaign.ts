@@ -15,7 +15,11 @@ import type { Character } from './phones.ts';
 import { bytes, flag, int, num, oneOf, text, textOrNull, Unreadable } from './rows.ts';
 import type { Row } from './rows.ts';
 
-export interface Actor { kind: 'screen'; role: Role; connId: string; clientId: string }
+export interface Actor {
+  kind: 'screen'; role: Role; connId: string; clientId: string;
+  /** The sign-in of a DM. */
+  deviceId?: string | null;
+}
 export interface MoveRequest {
   actor: Actor; input: MoveInput; tokenId: string; to: Square;
   /** For a phone: where it saw its token. */

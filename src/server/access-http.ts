@@ -1,6 +1,6 @@
-/** Setting and changing the DM's password, the first one through the setup link, and closing the welcome. */
+/** Setting, changing and confirming the DM's password, the first one through the setup link, and closing the welcome. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { AccessRefusal } from '../shared/access.ts';
+import type { AccessRefusal, ConfirmRequest } from '../shared/access.ts';
 import { ACCESS_STATUS } from './access.ts';
 import type { Access, Asker, Outcome } from './access.ts';
 import type { Auth } from './auth.ts';
@@ -31,18 +31,26 @@ function parseChange(body: object | null): { current: string | null; next: strin
   return { current, next };
 }
 
+function parseConfirm(body: object | null): ConfirmRequest | null {
+  return body && 'password' in body && typeof body.password === 'string' ? { password: body.password } : null;
+}
+
 function parseSetup(body: object | null): { key: string; next: string } | null {
   if (!body || !('key' in body) || !('next' in body)) return null;
   const { key, next } = body;
   return typeof key === 'string' && typeof next === 'string' ? { key, next } : null;
 }
 
+const PATHS = ['/api/password', '/api/confirm', '/api/setup', '/api/welcome'];
+
 export function createAccessRoutes(o: AccessRoutesOptions): Routes {
-  function finish(req: IncomingMessage, res: ServerResponse, outcome: Outcome, wrongPassword = 401): void {
-    if (!('cookie' in outcome)) {
-      const status = outcome.error === 'wrong-password' ? wrongPassword : ACCESS_STATUS[outcome.error];
-      return answerJson(req, res, status, outcome);
-    }
+  function refuseWith(req: IncomingMessage, res: ServerResponse, refusal: AccessRefusal, wrongPassword = 401): void {
+    const status = refusal.error === 'wrong-password' ? wrongPassword : ACCESS_STATUS[refusal.error];
+    answerJson(req, res, status, refusal);
+  }
+
+  function finish(req: IncomingMessage, res: ServerResponse, outcome: Outcome, wrongPassword?: number): void {
+    if (!('cookie' in outcome)) return refuseWith(req, res, outcome, wrongPassword);
     const { own, cookie } = outcome;
     // After the answer, so that this page has its new cookie when its socket closes.
     if (own !== null) res.once('close', () => o.closeDevice(own));
@@ -53,7 +61,7 @@ export function createAccessRoutes(o: AccessRoutesOptions): Routes {
   return {
     async handle(req, res, isDm, secure) {
       const { path } = splitUrl(req);
-      if (path !== '/api/password' && path !== '/api/setup' && path !== '/api/welcome') return false;
+      if (!PATHS.includes(path)) return false;
       // Read now: it is gone once the client disconnects.
       const caller = callerFrom(req);
       const isPublic = publicHostOf(req.socket) !== null;
@@ -98,6 +106,14 @@ export function createAccessRoutes(o: AccessRoutesOptions): Routes {
         if (!body) return say(400, 'Bad request');
         await o.endWelcome();
         answerJson(req, res, 200, { ok: true });
+        return true;
+      }
+      if (path === '/api/confirm') {
+        const given = parseConfirm(body);
+        if (!given) return say(400, 'Bad request');
+        const refusal = await o.access.confirm(asker, signedInAs, given.password);
+        if (refusal) refuseWith(req, res, refusal, 403);
+        else answerJson(req, res, 200, { ok: true });
         return true;
       }
       const wanted = parseChange(body);

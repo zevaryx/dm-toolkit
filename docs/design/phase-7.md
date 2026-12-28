@@ -19,7 +19,7 @@ The app gets a data folder setting, a password, and a third kind of listener for
 |---|---|---|---|
 | `src/shared/access.ts` | Types and limits of section 6 | new | A |
 | `src/server/password.ts` | Hash and check a password, with a short queue | new | A |
-| `src/server/access-http.ts` | `POST /api/password`, `/api/setup`, `/api/welcome` | new | A |
+| `src/server/access-http.ts` | `POST /api/password`, `/api/confirm`, `/api/setup`, `/api/welcome` | new | A |
 | `src/server/public-door.ts` | What the public listener lets through. Pure | new | A |
 | `src/server/running.ts` | `running.json`, the local key, opening the browser | new | A |
 | `src/server/{auth,network,http,sockets,player-http,app,main,store,rows}.ts` | Wiring, flags, banner | changed | A |
@@ -130,6 +130,8 @@ export type SessionAnswer =
   | { signedIn: false; reason: 'none' | 'expired'; way: SignInWay; isPublic: boolean; publicUrl: string | null };   // publicUrl only with 'https'
 export type JoinRequest = { remember: boolean } & ({ code: string } | { password: string } | { key: string });
 export interface PasswordRequest { current: string | null; next: string }   // current null: there is none yet
+export interface ConfirmRequest { password: string }
+export const CONFIRM_MS = 5 * 60_000;
 export interface SetupRequest { key: string; next: string }
 export type AccessError = 'wrong-code' | 'wrong-password' | 'wrong-key' | 'locked' | 'busy' | 'other-way'
   | 'use-https' | 'signed-out' | 'stale' | 'bad-password' | 'save-failed';
@@ -142,6 +144,7 @@ export interface AccessRefusal { error: AccessError; retryAfterSec?: number }
 | `GET /api/session` | 200 `SessionAnswer`. With `--cert`, plain HTTP from another device answers `reason: 'none'`, as today |
 | `POST /api/join`, at most 2 KB | 200 `{ ok: true }` and the cookie. 401 `wrong-…`. 409 `other-way`: a code while there is a password, or the reverse. 403 `use-https`. 429 `locked`. 503 `busy` |
 | `POST /api/password`, at most 2 KB | 200 and a new cookie; every older sign-in ends, this device's own too. In order: 401 `signed-out`; 403 `use-https`; 422 `bad-password`; 409 `stale` (`current` is null but there is a password, or the reverse; also a first one with a public address); 429, 503; 403 `wrong-password`; 507 `save-failed` |
+| `POST /api/confirm`, at most 2 KB | 200 `{ ok: true }`: this device is confirmed for 5 minutes. 401 `signed-out`; 403 `use-https`; 409 `stale` without a password; 429, 503; 403 `wrong-password` |
 | `POST /api/setup`, at most 2 KB | Public door only, else 404. 200 and the cookie (remembered). 401 `wrong-key`; 409 `other-way` if there is a password; 422; 507 |
 | `POST /api/welcome`, `{}` | 200. 401 `signed-out`. Twice is fine |
 
@@ -153,6 +156,9 @@ export interface AccessRefusal { error: AccessError; retryAfterSec?: number }
 - **Limits:** one address gets 5 wrong tries in a minute, then waits a minute, as today. The lock on everyone (31 in a minute) stays for home doors only. On the public door the queue is the brake on the total, so that strangers cannot lock the DM out for a minute at will. Counts of home and public are apart. An IPv6 address counts by its /64. A missing or bad `X-Forwarded-For` shares one count.
 - **Setting one:** `devices.json` is written first, holding only the caller's new sign-in, with a save that can fail; then `password.json`; then both count. All older sign-ins end and their sockets close with 4401. If a write fails, the password did not change. A crash in between only signs devices out. `--reset-password` deletes `devices.json` first, too.
 - **Changes and setup run one at a time.** After each wait (body, hash, disk) the server checks again that the caller is signed in and that the password is the same. A `busy` answer gives its count back. Wrong tries of `current` count as sign-in tries.
+- **The password again, for the campaign file.** While a password is in force, `POST /api/campaign-file/export` and `POST /api/campaign-file` need a confirmed device, checked before a body is read. Otherwise 403: `{ error: 'confirm-password' }` for the upload, words for the export. `info` says `needsPassword`. A wrong try counts as a sign-in try.
+  - Only the memory of the app knows who is confirmed, by the id of the sign-in. It ends after 5 minutes, with the sign-in, with a change of password and with a restart. What has begun is not cut when the 5 minutes end.
+  - `campaign.import` works only for the sign-in that sent the file. The id alone is not enough: every DM page sees it once the import begins, and after `no-space` or `backup-failed` the file waits on. A file sent before a change of password is no use to anybody. `campaign.import-forget` stays free.
 - **An unreadable `password.json` stops the start.** It is not put aside as `.bad` like the other files, because that would quietly remove the password.
 - **The setup key:** 32 random bytes, made at each start with a public address and no password, printed in the setup link, gone after use. Nothing else opens the public address first. The key is checked before any hashing. A new password equal to the one saved with `public: false` is refused with 422, since that one may have crossed the Wi-Fi.
 - Passwords are never logged. The keys are printed or saved only as described.

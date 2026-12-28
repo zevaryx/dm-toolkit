@@ -146,7 +146,7 @@ test('the public door with its password: only the DM, only the DM page', async (
 
   for (const [method, path] of [
     ['GET', '/api/maps'], ['GET', '/api/sounds'], ['GET', '/web/table.js'], ['GET', '/tiles/x'], ['POST', '/api/play'], ['POST', '/api/table'],
-    ['POST', '/api/maps'], ['POST', '/api/password'], ['POST', '/api/welcome'], ['GET', '/unknown'], ['GET', '/%74able'], ['PUT', '/'],
+    ['POST', '/api/maps'], ['POST', '/api/password'], ['POST', '/api/confirm'], ['POST', '/api/welcome'], ['GET', '/unknown'], ['GET', '/%74able'], ['PUT', '/'],
   ] as const) {
     const reply = await outside(method, path, method === 'POST' ? { body: {} } : {});
     assert.deepEqual([reply.status, reply.body], [401, '{"error":"signed-out"}'], `${method} ${path}`);

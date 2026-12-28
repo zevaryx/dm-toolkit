@@ -25,7 +25,7 @@ async function allPaths(): Promise<string[]> {
 
 test('without a sign-in only the sign-in page answers, whatever the path', async () => {
   const paths = await allPaths();
-  for (const known of ['/table', '/play', '/api/maps', '/api/sounds', '/api/handouts', '/api/password', '/api/welcome', '/tiles/']) {
+  for (const known of ['/table', '/play', '/api/maps', '/api/sounds', '/api/handouts', '/api/password', '/api/confirm', '/api/welcome', '/tiles/']) {
     assert.ok(paths.includes(known), `the search missed ${known}`);
   }
   for (const path of [...paths, '/unknown', '', '//', '/api/Session', '/TABLE', '/%74able', '/web/%64m.js', '/api/session/', 'http://dnd.example.com/']) {
@@ -43,7 +43,7 @@ test('a signed-in DM gets everything but what belongs to tables and phones', () 
     assert.equal(answer(path, 'POST'), 'not-found', path);
   }
   for (const path of ['/table', '/play']) assert.equal(answer(path), 'home-only', path);
-  for (const path of ['/', '/api/maps', '/api/handouts', '/api/password', '/pictures/x/thumb.jpg', '/art/orc.svg', '/sound/x', '/later']) {
+  for (const path of ['/', '/api/maps', '/api/handouts', '/api/password', '/api/confirm', '/pictures/x/thumb.jpg', '/art/orc.svg', '/sound/x', '/later']) {
     assert.equal(answer(path), 'pass', path);
   }
 });

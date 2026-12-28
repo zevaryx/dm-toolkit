@@ -368,9 +368,9 @@ replaceWith(reason: 'before-restore' | 'before-import', build: (next: DatabaseSy
 | `POST /api/characters/read` | DM | 20 MB, one at a time | 200 `{draft}`; 415 `not-a-pdf`; 422 `damaged`, `not-a-character` |
 | `POST /api/portraits?x&y&side` | DM | 30 MB | 200 `{portraitId}`; 415, 422 as for maps |
 | `GET /portrait/<address>` | anyone | | 200 JPEG, headers as `/handout/`; 404 |
-| `GET /api/campaign-file/info` | DM | | `{bytes, sounds, missingPictures, mapsLeftOut, freeBytes}` |
-| `POST /api/campaign-file/export` | DM | one at a time, 2 GB | 200 attachment `campaign-<date>.dmtoolkit`, `no-store`; 409 `busy`, 413 |
-| `POST /api/campaign-file` | DM | 2 GB, 10 minutes | 200 `{importId, madeAt, maps, tokens, handouts, scenes}`; 415 `not-ours`; 422 `damaged`, `newer`; 507 `{needBytes, freeBytes}`; 409 `busy`, `table-locked` |
+| `GET /api/campaign-file/info` | DM | | `{bytes, sounds, missingPictures, mapsLeftOut, freeBytes, players, needsPassword}` |
+| `POST /api/campaign-file/export` | DM | one at a time, 2 GB | 200 attachment `campaign-<date>.dmtoolkit`, `no-store`; 403 without the password ([phase 7](phase-7.md), section 6); 409 `busy`, 413 |
+| `POST /api/campaign-file` | DM | 2 GB, 10 minutes | 200 `{importId, madeAt, maps, tokens, handouts, scenes}`; 415 `not-ours`; 422 `damaged`, `newer`; 507 `{needBytes, freeBytes}`; 409 `busy`, `table-locked`; 403 `confirm-password` |
 
 - The three uploads are `UploadKind`s, with the statuses 400, 401, 409, 413, 503 and 507 as they are.
 - To somebody without a sign-in, the `GET` routes for the DM answer 404 as for an unknown address.
@@ -470,7 +470,7 @@ Where this section and the ones above differ, this one counts.
 
 15. It is read in a child process, not a worker: a worker's memory limit does not cover buffers. Its reply is checked field by field. Searching for `endstream` never goes back over bytes already searched.
 
-**Later:** before the app is reachable from the internet, export and import should need HTTPS and the password again, since one stolen cookie otherwise gives everything.
+**Since phase 7,** export and import need the password again while there is one, since one stolen cookie otherwise gives everything. See section 6 of [phase-7.md](phase-7.md). Over a public address they are always HTTPS.
 
 ## 15. Cut
 

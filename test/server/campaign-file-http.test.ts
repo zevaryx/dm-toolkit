@@ -27,7 +27,7 @@ import { CODE, readReply, send, startServer, tempDir, until } from './pictures-h
 import type { Reply, TestServer } from './pictures-helpers.ts';
 
 const HOME = '/api/campaign-file';
-const INFO: CampaignFileInfo = { bytes: 5, sounds: 0, missingPictures: 0, mapsLeftOut: 0, freeBytes: 9, players: 1 };
+const INFO: CampaignFileInfo = { bytes: 5, sounds: 0, missingPictures: 0, mapsLeftOut: 0, freeBytes: 9, players: 1, needsPassword: false };
 const IMPORT: ImportInfo = { importId: 'i'.repeat(22), madeAt: '2026-05-03T19:40:00Z', maps: 1, tokens: 2, handouts: 3, scenes: 4 };
 const json = (reply: Reply): unknown => JSON.parse(reply.body.toString());
 
@@ -46,7 +46,7 @@ async function routes(t: TestContext, o: Partial<CampaignFileRoutesOptions> & { 
       dataDir, uploads: createUploads({ dataDir, beginUpload: beginJob }),
       campaignExport: { info: async () => INFO, open: async () => ({ bytes: 5, body: Readable.from([Buffer.from('hello')]) }), ...o.file },
       imports: { take: async () => IMPORT, forget: async (id) => void forgotten.push(id) },
-      beginJob, whyNoImport: () => null, ...o,
+      beginJob, whyNoImport: () => null, auth, access: { needsConfirm: () => false }, ...o,
     })],
   });
   const rig: Rig = {

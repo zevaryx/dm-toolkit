@@ -157,7 +157,7 @@ const output = createOutput({
 const soundPanel = createSoundPanel(el('sound'), ctx, output);
 const mapsPanel = createMapsPanel(el('maps'), el('grid-steps'), ctx);
 createCampaignPanel(el('campaign'), el('backups'), ctx);
-createCampaignFile(el('campaign-file'), ctx);
+const campaignFile = createCampaignFile(el('campaign-file'), ctx, passwordRefused);
 const setup = createSetup(send, () => {
   showTab('setup');
   el('test-heading').focus({ preventScroll: true });
@@ -179,6 +179,7 @@ const welcome = createWelcome(access);
 function learn(session: SignedIn): void {
   password.update(session);
   welcome.update(session);
+  campaignFile.learn(session.hasPassword);
 }
 async function relearn(): Promise<void> {
   const session = await readSession();
@@ -482,6 +483,7 @@ function leave(expired: boolean): void {
   message.hide();
   welcome.close();
   password.reset();
+  campaignFile.reset();
   el('app').hidden = true;
 }
 

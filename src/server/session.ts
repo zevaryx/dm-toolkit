@@ -568,10 +568,10 @@ export function createSession(o: SessionOptions): Session {
     });
   }
 
-  async function importCampaign(importId: string): Promise<Result> {
+  async function importCampaign({ deviceId }: Actor, importId: string): Promise<Result> {
     const why = whyNoSwap();
     if (why) return no(why);
-    if (!imports.has(importId)) return no('unknown-import');
+    if (!imports.has(importId, deviceId)) return no('unknown-import');
     importing = { importId, percent: 0, cancelled: false };
     tell('now');
     return swapCampaign((begin) => imports.replace(importId, (percent) => {
@@ -704,7 +704,7 @@ export function createSession(o: SessionOptions): Session {
       case 'scene.delete': return save((sql) => scenes.deleteScene(sql, cmd.sceneId));
       case 'scene.start': return sceneDesk.start(actor, cmd.sceneId, cmd.leaveFight);
       case 'scene.undo': return sceneDesk.undo(actor, cmd.startId);
-      case 'campaign.import': return importCampaign(cmd.importId);
+      case 'campaign.import': return importCampaign(actor, cmd.importId);
       case 'campaign.import-forget':
         if (importing?.importId === cmd.importId) {
           importing = { ...importing, cancelled: true };

@@ -144,6 +144,17 @@ Hint: `To go back to the join code, stop the app and run it once with --reset-pa
 
 Opening a form focuses its first field. A failed submit focuses the first wrong field. **Cancel**, `Escape` or success closes and clears it and focuses the button that opened it. Results are announced through `#live`. Errors are tied to fields with `aria-describedby` and `aria-invalid`.
 
+**The password again, for the campaign file.** While there is a password, **Export campaign** and **Import campaign** open this form in their place, without a heading, unless this page confirmed it in the last 5 minutes:
+> `Enter your password to export the campaign. The file holds all your private names and notes.` / `Enter your password to import a campaign.`
+> Password [`current-password`]
+> [ ] Show password
+> [Cancel] [Continue] (`.primary`)
+
+- Wrong: `That is not your password.` Empty: `Enter your password.` Sending: `Checking…`. No answer: `No answer from the app. Try again.` Locked and busy are as in part B.
+- After **Continue** the export starts. For an import, the button comes back as **Choose a file**, with the focus on it, because browsers open a file picker only right after a press.
+- If the app forgot the confirmation, such as after a restart, the form opens again. A file that was chosen need not be chosen again.
+- Focus, **Cancel** and `Escape` are as above.
+
 **Version.** Above **Sign out this device**: `Version 1.2.0`, then a hint.
 - Installed: `To update, close the app and run the installer again. Your data is kept.`
 - Docker: `To update, run docker compose pull, then docker compose up -d. Your data is kept.`

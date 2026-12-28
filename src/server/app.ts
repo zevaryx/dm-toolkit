@@ -91,6 +91,8 @@ export interface AppOptions {
   joinCode?: string; // tests only
   /** Tests only. Default: scrypt. */
   hash?: Hasher;
+  /** For how long a confirmed password counts. Tests only. */
+  confirmClock?(): number;
   /** The key in the code for phones. Tests only. */
   phoneKey?: string;
   /** Built pages. Default: dist/web. */
@@ -320,6 +322,7 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
     createRulesRoutes({ rules }),
     createCharacterRoutes({ images, uploads, portraits, newPortraits }),
     createCampaignFileRoutes({
+      auth, access: { needsConfirm: (deviceId) => access.needsConfirm(deviceId) },
       dataDir: o.dataDir, uploads, imports, campaignExport: createCampaignExport({ dataDir: o.dataDir, db, soundFiles }),
       beginJob: session.beginUpload, whyNoImport: session.whyNoImport,
     }),
@@ -332,7 +335,7 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   const isFromHome = createHomeCheck(o.log);
 
   const access = createAccess({
-    auth, saved: password, publicUrl, hash: o.hash, log: o.log,
+    auth, saved: password, publicUrl, hash: o.hash, now: o.confirmClock, log: o.log,
     save: store.changePassword,
     useLocalKey: (key) => running.use(key),
     onPassword: () => running.dropKey(),

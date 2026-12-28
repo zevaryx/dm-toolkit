@@ -1,4 +1,5 @@
 /** Campaign file, in Setup: taking the campaign to another computer, and bringing one in. */
+import { CONFIRM_MS } from '../../shared/access.ts';
 import { LIMITS } from '../../shared/protocol.ts';
 import type { CampaignFileInfo, DmView, ErrorCode, ImportInfo } from '../../shared/protocol.ts';
 import { backupTime, CONNECTION_LOST } from './campaign-panel.ts';
@@ -7,6 +8,8 @@ import { announce, ask, button, byId, el, setText } from './dom.ts';
 import {
   BUSY, createNote, errorLine, errorText, h, isOnScreen, isWide, LOCKED, oneAtATime, pressButton, uid,
 } from './panel-ui.ts';
+import { confirmForm } from './password.ts';
+import type { ConfirmEvents } from './password.ts';
 import { isOff, setOff } from './sound-parts.ts';
 import { sendFile, SIGNED_OUT } from './upload.ts';
 import type { Sending } from './upload.ts';
@@ -79,10 +82,10 @@ const unchanged = (words: string): string => (words.endsWith(NOTHING_CHANGED) ? 
 
 function readInfo(v: unknown): CampaignFileInfo | null {
   if (typeof v !== 'object' || v === null) return null;
-  const { bytes, sounds, missingPictures, mapsLeftOut, freeBytes, players }: Record<string, unknown> = { ...v };
+  const { bytes, sounds, missingPictures, mapsLeftOut, freeBytes, players, needsPassword }: Record<string, unknown> = { ...v };
   return typeof bytes === 'number' && typeof sounds === 'number' && typeof missingPictures === 'number'
     && typeof mapsLeftOut === 'number' && typeof freeBytes === 'number' && typeof players === 'number'
-    ? { bytes, sounds, missingPictures, mapsLeftOut, freeBytes, players } : null;
+    ? { bytes, sounds, missingPictures, mapsLeftOut, freeBytes, players, needsPassword: needsPassword === true } : null;
 }
 function readImport({ importId, madeAt, maps, tokens, handouts, scenes }: Record<string, unknown>): ImportInfo | null {
   return typeof importId === 'string' && typeof madeAt === 'string' && typeof maps === 'number'
@@ -131,9 +134,67 @@ async function askInTurn(question: string, safe: string, act: string): Promise<b
 /** After these the server still has the file, so it need not be sent again. */
 const STILL_THERE: ReadonlySet<string> = new Set(['no-space', 'backup-failed', 'busy', 'table-locked'] satisfies ErrorCode[]);
 
+/** What the password is asked for: an export, the choice of a file, or sending the file that was chosen. */
+type Purpose = 'export' | 'choose' | 'send';
+const QUESTIONS: Record<Purpose, string> = {
+  export: 'Enter your password to export the campaign. The file holds all your private names and notes.',
+  choose: 'Enter your password to import a campaign.',
+  send: 'Enter your password to import a campaign.',
+};
+
+export interface CampaignFile {
+  /** After each look at the session. What this page confirmed may not count any more. */
+  learn(hasPassword: boolean): void;
+  /** Signed out: takes the form for the password away. */
+  reset(): void;
+}
+
 type Stage = 'idle' | 'uploading' | 'checking' | 'asking' | 'importing';
 
-export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
+export function createCampaignFile(host: HTMLElement, ctx: DmContext, refused: ConfirmEvents['refused']): CampaignFile {
+  // ---- The password, once more
+
+  let hasPassword = false;
+  let confirmedUntil = -Infinity;
+  const mustConfirm = (): boolean => hasPassword && performance.now() >= confirmedUntil;
+  const exportPlace = h('div');
+  const importPlace = h('div');
+  /** The form that is open. */
+  let asking: { purpose: Purpose; drop(): void } | null = null;
+  /** Confirmed for a file that is still to be chosen. */
+  let isChoosing = false;
+
+  /** False: cancelled, or the form had to go. */
+  function confirm(purpose: Purpose): Promise<boolean> {
+    asking?.drop();
+    const [place, opener] = purpose === 'export' ? [exportPlace, exportButton] : [importPlace, pick];
+    return new Promise((resolve) => {
+      function close(isConfirmed: boolean, returnFocus = true): void {
+        asking = null;
+        place.replaceChildren();
+        isChoosing = isConfirmed && purpose === 'choose';
+        update();
+        if (returnFocus) opener.focus();
+        resolve(isConfirmed);
+      }
+      const form = confirmForm(QUESTIONS[purpose], {
+        done(sentAt) {
+          confirmedUntil = sentAt + CONFIRM_MS;
+          close(true);
+        },
+        refused(error) {
+          close(false);
+          refused(error);
+        },
+        cancel: () => close(false),
+      });
+      asking = { purpose, drop: () => close(false, false) };
+      update();
+      place.replaceChildren(form.element);
+      form.first.focus();
+    });
+  }
+
   // ---- Export
 
   const size = h('p', { class: 'pn-hint', id: uid() });
@@ -175,18 +236,24 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     if (!ctx.live()) return;
     exportNote.clear();
     setText(exportError, '');
-    const wasLoading = loading !== null;
-    if (wasLoading) exportNote.say('Reading the size first…');
-    // A refusal of the form would take the place of this page.
-    await load();
-    const view = ctx.view();
-    // Something was added while the size was read.
-    if (wasLoading && view && !isLoaded(view)) await load();
-    exportNote.clear();
-    if (info === null || isTooMuch()) {
-      setText(exportError, size.textContent ?? '');
-      return;
-    }
+    let isDue = mustConfirm();
+    do {
+      if (isDue && !(await confirm('export'))) return;
+      const wasLoading = loading !== null;
+      if (wasLoading) exportNote.say('Reading the size first…');
+      // A refusal of the form would take the place of this page.
+      await load();
+      const view = ctx.view();
+      // Something was added while the size was read, or that answer is from before the password.
+      if (wasLoading && view && (isDue || !isLoaded(view))) await load();
+      exportNote.clear();
+      if (info === null || isTooMuch()) {
+        setText(exportError, size.textContent ?? '');
+        return;
+      }
+      // The app may have started again, and then remembers nothing.
+      isDue = info.needsPassword || mustConfirm();
+    } while (isDue);
     form.submit();
     exportNote.say('Your browser is saving the file. It shows how far it is.');
   });
@@ -209,7 +276,13 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
   const picker = h('input', { type: 'file', class: 'pn-file', tabindex: -1, 'aria-hidden': 'true' });
   const pickHint = h('p', { class: 'pn-hint', id: uid() }, 'This replaces your campaign. A backup is made first.');
   const why = h('p', { class: 'pn-hint', id: uid() });
-  const pick = pressButton('Import campaign', { icon: 'upload' }, () => picker.click());
+  const pick = pressButton('Import campaign', { icon: 'upload' }, () => {
+    // Browsers open the picker only right after a press, and the check of the password may take too long for that.
+    // So this button comes back as "Choose a file".
+    if (mustConfirm()) void confirm('choose');
+    else picker.click();
+  });
+  const pickText = pick.querySelector('span');
   pick.setAttribute('aria-describedby', `${pickHint.id} ${why.id}`);
   const importNote = createNote(host);
   const importError = errorLine();
@@ -269,6 +342,7 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     if (answer.info && answer.info.freeBytes < ROOM_FACTOR * file.size) {
       return fail(noSpace(ROOM_FACTOR * file.size, answer.info.freeBytes)), null;
     }
+    if (answer.info?.needsPassword && !(await confirm('send'))) return null;
     kept = null; // the server lets go of it too
     sending = sendFile(HOME, file, (now) => {
       setPercent(now, 'Uploading…');
@@ -286,6 +360,10 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
       to('idle');
       importNote.say(`Upload cancelled. ${NOTHING_CHANGED}`);
       return null;
+    }
+    if (reply !== 'lost' && reply.body['error'] === 'confirm-password') {
+      to('idle');
+      return (await confirm('send')) ? upload(file) : null;
     }
     const found = reply !== 'lost' && reply.status === 200 ? readImport(reply.body) : null;
     if (!found) fail(refusalWords(reply === 'lost' ? {} : reply.body, file));
@@ -336,6 +414,8 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     const [file] = picker.files ?? [];
     picker.value = ''; // so that the same file can be chosen again
     if (!file || stage !== 'idle') return;
+    isChoosing = false;
+    update();
     exportNote.clear();
     importNote.clear();
     setText(importError, '');
@@ -374,8 +454,8 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
 
   host.append(h('h3', {}, 'Campaign file'),
     h('p', {}, 'One file with your maps, tokens, characters, notes, handouts and scenes, to take to another computer.'),
-    form, exportNote.element, exportError,
-    h('div', { class: 'pn-import' }, pick, pickHint, why, progress, importNote.element, importError, again), picker);
+    form, exportPlace, exportNote.element, exportError,
+    h('div', { class: 'pn-import' }, pick, importPlace, pickHint, why, progress, importNote.element, importError, again), picker);
   host.hidden = false;
 
   function update(): void {
@@ -387,12 +467,17 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     updateNotice(view);
     exportButton.disabled = !live || importing !== null || stage === 'importing' || isTooMuch();
 
+    exportButton.hidden = asking?.purpose === 'export';
+
+    const isAsking = asking !== null && asking.purpose !== 'export';
     const reason = view.tableView.locked ? LOCKED : view.activity.kind === 'test' ? LOAD_TEST : '';
     setText(why, reason);
     for (const element of [pick, again]) element.disabled = !live || reason !== '' || importing !== null;
     const isIdle = stage === 'idle';
-    for (const element of [pick, pickHint, why]) element.hidden = !isIdle;
-    again.hidden = !isIdle || !kept;
+    for (const element of [pickHint, why]) element.hidden = !isIdle;
+    pick.hidden = !isIdle || isAsking;
+    if (pickText) setText(pickText, isChoosing ? 'Choose a file' : 'Import campaign');
+    again.hidden = !isIdle || !kept || isAsking;
     progress.hidden = isIdle || stage === 'asking';
     if (stage === 'importing' && importing && importing.percent !== percent) setPercent(importing.percent, 'Importing…');
     // The notice at the top of the page pushes this down.
@@ -413,4 +498,14 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
   ctx.onChange(update);
   // Setup is opened.
   new IntersectionObserver(update).observe(host);
+  return {
+    learn(has) {
+      hasPassword = has;
+      confirmedUntil = -Infinity;
+    },
+    reset() {
+      asking?.drop();
+      isChoosing = false;
+    },
+  };
 }
