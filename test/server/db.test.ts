@@ -283,7 +283,7 @@ test('a restore is done once the file is in place, even if the folder cannot be 
   }
   assert.equal(await savedEdition(dataDir), '2024');
   assert.equal(lines.length, 2);
-  for (const line of lines) assert.match(line, /was restored, but .*: EIO$/);
+  for (const line of lines) assert.match(line, /was replaced, but .*: EIO$/);
 });
 
 test('a file that another program holds for a moment is renamed a little later', async (t) => {

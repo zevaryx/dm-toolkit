@@ -87,6 +87,7 @@ const ICONS = {
   screen: 'M3 5h18v11H3zM8 20h8M12 16v4',
   here: 'M12 21s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12zM12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
   upload: 'M12 16V4M7 9l5-5 5 5M4 15v5h16v-5',
+  download: 'M12 4v12M7 11l5 5 5-5M4 15v5h16v-5',
   picture: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01',
   grid: 'M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16',
   edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3',

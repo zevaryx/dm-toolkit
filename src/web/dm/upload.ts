@@ -11,7 +11,7 @@ const DAMAGED = 'This picture could not be opened. Try saving it again as PNG or
 const STOPPED = 'The upload stopped. Nothing was added. Try again.';
 const NOT_A_SOUND = 'This file is not an MP3, M4A, OGG or WAV sound.';
 const DAMAGED_SOUND = 'This sound could not be opened. Try saving it again as MP3.';
-const SIGNED_OUT = 'This device needs the code again.';
+export const SIGNED_OUT = 'This device needs the code again.';
 export const TOO_MANY_SOUNDS = `There are ${SOUND_LIMITS.sounds} sounds. Delete some first.`;
 export const TOO_MANY_MAPS = `There are ${LIMITS.maps} maps. Delete one first.`;
 export const TOO_MANY_HANDOUTS = `There are ${INFO_LIMITS.handouts} handouts. Delete one first.`;
@@ -109,11 +109,11 @@ function refusal(body: Record<string, unknown>, file: File, full: string): strin
   }
 }
 
-interface Reply { status: number; body: Record<string, unknown> }
-interface Sending { end: Promise<Reply | 'cancelled' | 'lost'>; cancel(): void }
+export interface Reply { status: number; body: Record<string, unknown> }
+export interface Sending { end: Promise<Reply | 'cancelled' | 'lost'>; cancel(): void }
 
 /** `onProgress` gets a whole percentage, and `onSent` is called when only the server is still busy. */
-function sendFile(
+export function sendFile(
   address: string, file: File, onProgress: (percent: number) => void, onSent: () => void,
 ): Sending {
   const request = new XMLHttpRequest();

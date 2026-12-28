@@ -358,3 +358,6 @@
 #maps .pn-noted .pn-icon { width: 16px; height: 16px; }
 /* Four of them, two by two. */
 #maps .pn-map .pn-extra > .pn-actions { grid-template-columns: 1fr 1fr; }
+#campaign-file form { margin-top: 12px; }
+#campaign-file .pn-import { margin-top: 20px; }
+#campaign-file :is(.pn-note, .pn-error) { margin-top: 10px; }
