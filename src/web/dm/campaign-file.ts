@@ -137,7 +137,7 @@ const STILL_THERE: ReadonlySet<string> = new Set(['no-space', 'backup-failed', '
 /** What the password is asked for: an export, the choice of a file, or sending the file that was chosen. */
 type Purpose = 'export' | 'choose' | 'send';
 const QUESTIONS: Record<Purpose, string> = {
-  export: 'Enter your password to export the campaign. The file holds all your private names and notes.',
+  export: 'Enter your password to export the campaign.',
   choose: 'Enter your password to import a campaign.',
   send: 'Enter your password to import a campaign.',
 };
@@ -163,6 +163,12 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext, refused: C
   let asking: { purpose: Purpose; drop(): void } | null = null;
   /** Confirmed for a file that is still to be chosen. */
   let isChoosing = false;
+  let expiry = 0;
+  /** Without a confirmation the button asks for the password again, so it says what it did before. */
+  function forgetChoosing(): void {
+    isChoosing = false;
+    update();
+  }
 
   /** False: cancelled, or the form had to go. */
   function confirm(purpose: Purpose): Promise<boolean> {
@@ -180,6 +186,8 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext, refused: C
       const form = confirmForm(QUESTIONS[purpose], {
         done(sentAt) {
           confirmedUntil = sentAt + CONFIRM_MS;
+          window.clearTimeout(expiry);
+          expiry = window.setTimeout(forgetChoosing, confirmedUntil - performance.now());
           close(true);
         },
         refused(error) {
@@ -414,8 +422,7 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext, refused: C
     const [file] = picker.files ?? [];
     picker.value = ''; // so that the same file can be chosen again
     if (!file || stage !== 'idle') return;
-    isChoosing = false;
-    update();
+    forgetChoosing();
     exportNote.clear();
     importNote.clear();
     setText(importError, '');
@@ -502,6 +509,7 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext, refused: C
     learn(has) {
       hasPassword = has;
       confirmedUntil = -Infinity;
+      forgetChoosing();
     },
     reset() {
       asking?.drop();

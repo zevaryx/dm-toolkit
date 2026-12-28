@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Browser, BrowserContextOptions, Locator } from 'playwright';
+import { CONFIRM_MS } from '../../src/shared/access.ts';
 import { button, isFocused, LAPTOP, openDm, press, seen } from './info-rig.ts';
 import type { Dm } from './info-rig.ts';
 import { startBrowser, startServer, tempDir, until } from './real-helpers.ts';
@@ -12,7 +13,7 @@ import type { Server } from './real-helpers.ts';
 
 const PASSWORD = 'correct horse battery';
 const PHONE = { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true };
-const FOR_EXPORT = 'Enter your password to export the campaign. The file holds all your private names and notes.';
+const FOR_EXPORT = 'Enter your password to export the campaign.';
 const FOR_IMPORT = 'Enter your password to import a campaign.';
 
 const section = (dm: Dm): Locator => dm.page.locator('#campaign-file');
@@ -27,9 +28,11 @@ const recordPosts = (dm: Dm): string[] => {
 };
 
 /** Signed in on a server with a password, with Setup open. */
-async function rig(t: TestContext, options: BrowserContextOptions, browser?: Browser): Promise<{ server: Server; dm: Dm; posts: string[] }> {
+async function rig(t: TestContext, options: BrowserContextOptions, browser?: Browser, hasClock = false): Promise<{ server: Server; dm: Dm; posts: string[] }> {
   const server = await startServer(t);
-  const dm = await openDm(browser ?? await startBrowser(t), server.url, options);
+  const dm = await openDm(browser ?? await startBrowser(t), server.url, options, async (page) => {
+    if (hasClock) await page.clock.install();
+  });
   await dm.tab('Setup');
   await press(dm.setup, 'Set a password');
   for (const label of ['New password', 'Type it again']) await dm.setup.getByLabel(label, { exact: true }).fill(PASSWORD);
@@ -195,5 +198,34 @@ test('other answers to the password, and a sign-out takes the form away', { time
   await dm.tab('Setup');
   await press(section(dm), 'Export campaign');
   assert.equal(await password(dm).inputValue(), '');
+  assert.deepEqual(dm.problems, []);
+});
+
+test('"Choose a file" goes when the confirmation ends', { timeout: 60_000 }, async (t) => {
+  const { dm } = await rig(t, LAPTOP, undefined, true);
+  const { page } = dm;
+  const opener = button(section(dm), 'Import campaign');
+  const confirmed = async (words: string): Promise<void> => {
+    await opener.click();
+    await password(dm).fill(words);
+    await press(section(dm), 'Continue');
+    await button(section(dm), 'Choose a file').waitFor();
+  };
+  await confirmed(PASSWORD);
+  await page.clock.fastForward(CONFIRM_MS);
+  await opener.waitFor();
+  await page.locator('#status-text').getByText('Connected', { exact: true }).waitFor();
+  await until(() => opener.isEnabled(), 'the connection');
+
+  await confirmed(PASSWORD);
+  await press(dm.setup, 'Change password');
+  const next = 'another long password';
+  for (const [label, words] of [['Current password', PASSWORD], ['New password', next], ['Type it again', next]] as const) {
+    await dm.setup.getByLabel(label, { exact: true }).fill(words);
+  }
+  await dm.setup.locator('#password-setup button[type="submit"]').click();
+  await opener.waitFor();
+  await until(() => opener.isEnabled(), 'the connection');
+  await confirmed(next);
   assert.deepEqual(dm.problems, []);
 });

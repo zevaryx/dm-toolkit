@@ -1,20 +1,25 @@
 /** The password again before a campaign is exported or imported. */
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { request } from 'node:http';
+import type { IncomingMessage } from 'node:http';
+import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { AppOptions } from '../../src/server/app.ts';
 import { createAuth } from '../../src/server/auth.ts';
 import { createAccess } from '../../src/server/access.ts';
+import { createCampaignFileRoutes } from '../../src/server/campaign-file-http.ts';
 import { makePassword } from '../../src/server/password.ts';
 import { CONFIRM_MS } from '../../src/shared/access.ts';
 import type { ImportInfo } from '../../src/shared/protocol.ts';
 import { GUEST, OTHER, PASSWORD, PUBLIC_HOST, PUBLIC_URL, atHome, keyIn, pretend, quickHash, start, startPublic, throughProxy } from './access-rig.ts';
 import type { Ask } from './access-rig.ts';
-import { cookieOf, join6, openDm, until } from './helpers.ts';
+import { CODE, cookieOf, join6, openDm, until } from './helpers.ts';
 import type { Reply, TestApp } from './helpers.ts';
-import { readReply, send } from './pictures-helpers.ts';
+import { createUploads } from '../../src/server/upload-http.ts';
+import { readReply, send, startServer, tempDir } from './pictures-helpers.ts';
 
 const HOME = '/api/campaign-file';
 const NOT_CONFIRMED = [403, { error: 'confirm-password' }];
@@ -193,6 +198,42 @@ test('through the public door only for a signed-in device, and not over plain HT
   const own = await signIn(home);
   caller.from = GUEST;
   assert.deepEqual(errorOf(await confirm(home, own)), [403, 'use-https']);
+});
+
+test('a running download is not cut when the 5 minutes end', async (t) => {
+  const clock = { now: 0 };
+  const dataDir = await tempDir(t);
+  const auth = createAuth(CODE, null);
+  const access = createAccess({
+    auth, saved: await makePassword(PASSWORD, false, quickHash), hash: quickHash, now: () => clock.now, log: () => undefined,
+  });
+  const body = new Readable({ read: () => undefined });
+  const beginJob = () => () => undefined;
+  const { port, origin, cookie } = await startServer(t, {
+    auth, routes: [createCampaignFileRoutes({
+      auth, access, dataDir, uploads: createUploads({ dataDir, beginUpload: beginJob }), beginJob, whyNoImport: () => null, signedInMs: 20,
+      campaignExport: { info: () => assert.fail('not asked'), open: async () => ({ bytes: 2000, body }) },
+      imports: { take: () => assert.fail('no import'), forget: async () => undefined },
+    })],
+  });
+  const device = auth.check(cookie, false);
+  assert.ok('id' in device);
+  const { id } = device;
+  assert.equal(await access.confirm({ address: '127.0.0.1', own: true, isPublic: false, secure: false }, () => id, PASSWORD), null);
+
+  const req = request({ host: '127.0.0.1', port, method: 'POST', path: `${HOME}/export`, agent: false, headers: { origin, cookie } });
+  req.end();
+  body.push(Buffer.alloc(1000));
+  const [res] = (await once(req, 'response')) as [IncomingMessage];
+  assert.equal(res.statusCode, 200);
+  clock.now += CONFIRM_MS + 1;
+  assert.equal(access.needsConfirm(id), true);
+  await new Promise((resolve) => setTimeout(resolve, 200)); // the watch looks several times
+  body.push(Buffer.alloc(1000));
+  body.push(null);
+  let size = 0;
+  for await (const chunk of res) size += chunk.length;
+  assert.deepEqual([size, res.complete], [2000, true]);
 });
 
 test('an import: only by the device that sent the file, and an upload goes on when the 5 minutes end', { timeout: 60_000 }, async (t) => {

@@ -107,7 +107,7 @@ export function createCampaignFileRoutes(o: CampaignFileRoutesOptions): Routes {
   async function sendFile(req: IncomingMessage, res: ServerResponse, isDm: () => boolean, secure: boolean): Promise<void> {
     const refuse = (status: number, words: string): void => answerText(req, res, status, `${words} Go back and try again.`);
     const deviceId = deviceOf(req, secure, isDm);
-    if (deviceId === null) return refuse(401, 'This device needs the code again.');
+    if (deviceId === null) return refuse(401, 'This device needs to sign in again.');
     if (o.access.needsConfirm(deviceId)) return refuse(403, 'The app needs your password again before an export.');
     const end = exporting ? null : o.beginJob();
     if (!end) return refuse(409, 'The app is busy.');
@@ -121,7 +121,7 @@ export function createCampaignFileRoutes(o: CampaignFileRoutesOptions): Routes {
       if (res.destroyed) return void body.destroy();
       if (!isDm()) { // signed out while the campaign was read
         body.destroy();
-        return refuse(401, 'This device needs the code again.');
+        return refuse(401, 'This device needs to sign in again.');
       }
       res.setHeader('Content-Type', 'application/octet-stream');
       res.setHeader('Content-Length', bytes);

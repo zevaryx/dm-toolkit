@@ -619,7 +619,9 @@ One file takes your campaign to another computer. It is under **Campaign file** 
 
 **The file is private and not encrypted.** It holds your private names and notes, and photos of maps may say where they were taken. Give it only to someone who may read all that. Without a DM password, anyone signed in as DM can export it. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read the file while it is sent.
 
-**With a DM password,** the page asks for it again before an export or an import, so that a borrowed or stolen sign-in is not enough. That then counts for 5 minutes on this device. For an import, press **Choose a file** next.
+**With a DM password,** the page asks for it again before an export or an import. That then counts for 5 minutes on this device. For an import, press **Choose a file** next.
+
+This protects one thing: taking or replacing the whole campaign in one step with a file. Someone with a borrowed or stolen sign-in can still read and change what you can, restore a backup, and use the 5 minutes after you enter the password. If you think that happened, change the password. That ends every other sign-in.
 
 **Export:** press **Export campaign**. Your browser saves a file named like `campaign-2026-12-28.dmtoolkit`. A map whose picture is missing is left out, and the page says so.
 

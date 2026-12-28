@@ -470,7 +470,7 @@ Where this section and the ones above differ, this one counts.
 
 15. It is read in a child process, not a worker: a worker's memory limit does not cover buffers. Its reply is checked field by field. Searching for `endstream` never goes back over bytes already searched.
 
-**Since phase 7,** export and import need the password again while there is one, since one stolen cookie otherwise gives everything. See section 6 of [phase-7.md](phase-7.md). Over a public address they are always HTTPS.
+**Since phase 7,** export and import need the password again while there is one, so that a stolen cookie alone cannot take or replace the whole campaign in one step with a file. What it can still do is in section 6 of [phase-7.md](phase-7.md). Over a public address they are always HTTPS.
 
 ## 15. Cut
 

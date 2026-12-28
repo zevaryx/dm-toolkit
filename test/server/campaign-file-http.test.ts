@@ -72,7 +72,8 @@ test('an export is a download that nothing keeps, and only for a signed-in DM wh
   const { origin, cookie, port } = r;
   const status = async (method: string, path: string, headers: Record<string, string>): Promise<number> =>
     (await send(port, method, path, { headers })).status;
-  assert.equal(await status('POST', `${HOME}/export`, { origin }), 401);
+  const signedOut = await send(port, 'POST', `${HOME}/export`, { headers: { origin } });
+  assert.deepEqual([signedOut.status, signedOut.body.toString()], [401, 'This device needs to sign in again. Go back and try again.']);
   assert.equal(await status('POST', `${HOME}/export`, { cookie }), 403);
   assert.equal(await status('POST', `${HOME}/export`, { cookie, origin: 'http://evil.example' }), 403);
   for (const method of ['GET', 'HEAD', 'PUT']) assert.equal(await status(method, `${HOME}/export`, { cookie }), 405);
