@@ -35,7 +35,7 @@ async function setTable(dm: DmClient): Promise<void> {
   for (let i = 0; i < 5; i++) {
     await dm.must({
       name: 'token.add', mapId, kind: 'monster', art: 'goblin', text: `Goblin ${i}`, label: `Gob ${i}`,
-      size: 'medium', count: i === 4 ? 19 : 20, near: { col: 88 + i * 6, row: 95 },
+      size: 'medium', count: i === 4 ? 19 : 20, near: { col: 88 + i * 6, row: 95 }, hp: null,
     });
   }
   for (const { id } of dm.view().open.tokens) await dm.must({ name: 'token.shown', tokenId: id, shown: true });

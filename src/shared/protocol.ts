@@ -22,6 +22,10 @@ export const LIMITS = {
   squares: 200, maps: 100, tokensOnMap: 200, addAtOnce: 20, undo: 20,
   name: 12, privateName: 40, mapName: 60,
 } as const;
+export const INFO_LIMITS = {
+  entries: 200, line: 40, minScore: -20, maxScore: 99, minModifier: -10, maxModifier: 20, hp: 999, targets: 200,
+  note: 5000, handouts: 200, handoutName: 60, handoutText: 600,
+} as const;
 
 /** In picture pixels. Square (c, r) starts at (x0 + c*cellW, y0 + r*cellH). */
 export interface Grid { x0: number; y0: number; cellW: number; cellH: number; cols: number; rows: number }
@@ -101,15 +105,77 @@ export interface SoundInfo {
   volume: number; loop: boolean; quick: number | null; missing: boolean;
 }
 
+export interface Hp { now: number; max: number; temp: number }
+export type HpAction = 'damage' | 'heal' | 'temp' | 'max';
+/** The newest change to one token. `fromTemp`: the part of the damage that temporary points took. */
+export interface HpChange { id: string; what: HpAction; amount: number; half: boolean; fromTemp: number }
+
+/** The turn as a DM device sees it, so that two of them cannot skip someone. */
+export interface Turn { round: number; entryId: string }
+export interface FightEntry {
+  id: string; name: string; score: number | null; out: boolean;
+  /** Null for a line without a token. */
+  token: null | {
+    id: string; kind: TokenKind; art: string; conditions: Condition[];
+    /** `note` is the note's version. */
+    hp: Hp | null; lastHpChange: HpChange | null; note: string | null;
+    /** Why players do not see it at the table now. Null: they do. */
+    unseen: null | 'not-shown' | 'hidden-area' | 'off-map' | 'other-map';
+  };
+}
+export interface DmFight {
+  id: string; mapId: string;
+  /** 0: not started. */
+  round: number;
+  turnId: string | null;
+  /** In order, with those that are out. */
+  entries: FightEntry[];
+  /** The entry whose turn the table shows. */
+  shownId: string | null;
+}
+/** Monsters without a score are rolled once for the group; players then have no number yet. */
+export interface FightGroup {
+  tokenIds: string[]; score: number | null;
+  /** Null: leave it as it is. */
+  modifier: number | null;
+}
+/** An entry without a token. */
+export interface FightLine { text: string; score: number }
+
+/** What a note belongs to. */
+export interface NotePlace { kind: 'token' | 'map'; id: string }
+
+export type QuarterTurn = 0 | 90 | 180 | 270;
+export type HandoutState = 'loading' | 'shown' | 'failed';
+export interface DmHandouts {
+  /** Changes when GET /api/handouts would answer differently. */
+  list: string;
+  /** `waiting`: there is no table. */
+  up: { id: string; name: string; state: HandoutState | 'waiting' } | null;
+}
+/** From GET /api/handouts. */
+export interface HandoutInfo {
+  id: string; name: string; turn: QuarterTurn;
+  picture: { thumbUrl: string; pictureUrl: string; widthPx: number; heightPx: number; missing: boolean } | null;
+  text: { body: string; version: string } | null;
+}
+
 export interface MapSummary {
   id: string; name: string; thumbUrl: string; pictureUrl: string; widthPx: number; heightPx: number;
   size: { cols: number; rows: number } | null;   // null: grid not set
   revealedCount: number;
+  /** The version of its note, or null without one. */
+  note: string | null;
 }
 export interface DmToken {
   id: string; kind: TokenKind; name: string; label: string; art: string; size: TokenSize;
   conditions: Condition[]; col: number; row: number;
   shown: boolean; inHiddenArea: boolean;
+  hp: Hp | null; lastHpChange: HpChange | null;
+  /** Added to an initiative roll. */
+  modifier: number;
+  /** The version of its note, or null without one. */
+  note: string | null;
 }
 export interface OpenMap {
   id: string;
@@ -170,7 +236,15 @@ export type DmActivity =
 export interface TableToken {
   id: string; kind: TokenKind; label: string; art: string; size: TokenSize;
   conditions: Condition[]; col: number; row: number; movable: boolean;
+  /** Always false while the DM does not show it to players. */
+  bloodied: boolean;
 }
+/** Whose turn players saw last. `name`: a known player out of sight. */
+export type TableTurn = { tokenId: string } | { name: string };
+/** The picture is at /handout/<id>. */
+export type TableHandout =
+  | { id: string; kind: 'picture'; w: number; h: number; turn: QuarterTurn }
+  | { id: string; kind: 'text'; text: string };
 export interface TableMap {
   /** Random. Changes with the map or its grid. */
   key: string;
@@ -182,15 +256,17 @@ export interface TableMap {
 export interface TableView {
   role: 'table'; rev: number; map: TableMap; tokens: TableToken[]; measure: Measure | null;
   playersMayMove: boolean; fit: Fit | null; activity: TableActivity; sound: SoundOut;
+  turn: TableTurn | null; handout: TableHandout | null;
 }
 export const TILE_SQUARES = 8;
 export interface TableStatus {
   screen: Screen; audioReady: boolean; map: 'loading' | 'ready' | 'failed';
+  handout: { id: string; state: HandoutState } | null;
 }
 export interface DmView {
   role: 'dm'; rev: number;
   maps: MapSummary[]; open: OpenMap;
-  campaign: { edition: Edition; playersMayMove: boolean };
+  campaign: { edition: Edition; playersMayMove: boolean; showBloodied: boolean };
   tableView: {
     mapId: string; centre: Point; scale: Scale; locked: boolean;
     following: 'me' | 'other' | 'none';
@@ -207,6 +283,7 @@ export interface DmView {
   table: TableStatus | null;
   fitState: 'none' | 'done' | 'screen-changed';
   activity: DmActivity; lastTest: TestResult | null; sound: DmSound;
+  fight: DmFight | null; handouts: DmHandouts;
 }
 export type View = DmView | TableView;
 
@@ -238,7 +315,7 @@ export type Command =
   | { name: 'map.grid'; mapId: string; grid: Grid; drawLines: boolean }
   | { name: 'map.delete'; mapId: string }
   | { name: 'token.add'; mapId: string; kind: TokenKind; art: string; text: string; label: string;
-      size: TokenSize; count: number; near: Square }
+      size: TokenSize; count: number; near: Square; hp: number | null }
   | { name: 'token.edit'; tokenId: string; text: string; label: string; size: TokenSize }
   | { name: 'token.shown'; tokenId: string; shown: boolean }
   | { name: 'token.condition'; tokenId: string; condition: Condition; on: boolean }
@@ -256,6 +333,26 @@ export type Command =
   | { name: 'measure.clear' }
   | { name: 'campaign.edition'; edition: Edition }
   | { name: 'campaign.moves'; allowed: boolean }
+  | { name: 'campaign.bloodied'; shown: boolean }
+  | { name: 'fight.make'; mapId: string; groups: FightGroup[]; lines: FightLine[] }
+  | { name: 'fight.add'; fightId: string; groups: FightGroup[]; lines: FightLine[] }
+  | { name: 'fight.start'; fightId: string }
+  | { name: 'fight.next'; seen: Turn }
+  | { name: 'fight.previous'; seen: Turn }
+  | { name: 'fight.score'; entryId: string; score: number }
+  | { name: 'fight.move'; entryId: string; beforeId: string | null }  // null: to the end
+  | { name: 'fight.out'; entryId: string; out: boolean }
+  | { name: 'fight.end'; fightId: string }
+  // half: for damage only. Result has the change's id
+  | { name: 'hp.change'; what: HpAction; amount: number; targets: { id: string; half: boolean }[] }
+  | { name: 'hp.undo'; changeId: string }                       // result has how many were put back
+  | { name: 'handout.text'; text: string; body: string }        // text: its name. Result has the id
+  // body and base are null for a picture. base: the version that was edited
+  | { name: 'handout.edit'; handoutId: string; text: string; body: string | null; base: string | null }
+  | { name: 'handout.turn'; handoutId: string; turn: QuarterTurn }
+  | { name: 'handout.show'; handoutId: string }
+  | { name: 'handout.hide'; handoutId: string }
+  | { name: 'handout.delete'; handoutId: string }
   | { name: 'backup.make' }
   | { name: 'backup.restore'; backupId: string }
   | { name: 'sound.play'; soundId: string; at: number }        // at: server time at the tap
@@ -278,6 +375,7 @@ export type Command =
   | { name: 'sound.youtube'; url: string; text: string; group: 'music' | 'ambience'; tags: string[]; onTable: boolean }
   | { name: 'sound.status'; status: SoundStatus };
 export type CommandName = Command['name'];
+export type CommandOf<K extends CommandName> = Extract<Command, { name: K }>;
 export type SoundCommand = Extract<Command, { name: `sound.${string}` }>;
 
 /** The only role table. A connection's role comes from the server, never from a message. */
@@ -297,7 +395,12 @@ export const COMMAND_ROLES: Record<CommandName, readonly Role[]> = {
   'table.show': ['dm'], 'table.move': ['dm'], 'table.scale': ['dm'], 'table.follow': ['dm'],
   'table.lock': ['dm'],
   'measure.show': ['dm'], 'measure.clear': ['dm'],
-  'campaign.edition': ['dm'], 'campaign.moves': ['dm'],
+  'campaign.edition': ['dm'], 'campaign.moves': ['dm'], 'campaign.bloodied': ['dm'],
+  'fight.make': ['dm'], 'fight.add': ['dm'], 'fight.start': ['dm'], 'fight.next': ['dm'],
+  'fight.previous': ['dm'], 'fight.score': ['dm'], 'fight.move': ['dm'], 'fight.out': ['dm'], 'fight.end': ['dm'],
+  'hp.change': ['dm'], 'hp.undo': ['dm'],
+  'handout.text': ['dm'], 'handout.edit': ['dm'], 'handout.turn': ['dm'], 'handout.show': ['dm'],
+  'handout.hide': ['dm'], 'handout.delete': ['dm'],
   'backup.make': ['dm'], 'backup.restore': ['dm'],
   'sound.play': ['dm'], 'sound.stop': ['dm'], 'sound.stopEffects': ['dm'], 'sound.stopAll': ['dm'],
   'sound.back': ['dm'], 'sound.starters': ['dm'], 'sound.volume': ['dm'], 'sound.output': ['dm'],
@@ -318,7 +421,8 @@ export type ErrorCode =
   | 'not-a-picture' | 'too-many-pixels' | 'damaged'
   | 'unknown-sound' | 'no-output' | 'late' | 'ambience-full' | 'quick-full' | 'too-long'
   | 'file-missing' | 'video-no-embed' | 'video-gone'
-  | 'no-laptop' | 'laptop-blocked';
+  | 'no-laptop' | 'laptop-blocked'
+  | 'no-fight' | 'no-hp' | 'unknown-handout' | 'bad-text';
 export type Result =
   | { ok: true; id?: string; count?: number; unchecked?: true }
   | { ok: false; error: ErrorCode };

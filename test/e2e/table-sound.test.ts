@@ -299,7 +299,7 @@ test('messages from any other window or origin are ignored on both sides', async
 test('a token is not put down under the video, by mouse or by touch', async (t) => {
   const server = await startFakeServer(t);
   server.tokens = [{
-    id: 'thora', kind: 'player', label: 'Thora', art: 'fighter', size: 'medium', conditions: [], col: 20, row: 15, movable: true,
+    id: 'thora', kind: 'player', label: 'Thora', art: 'fighter', size: 'medium', conditions: [], col: 20, row: 15, movable: true, bloodied: false,
   }];
   const { page } = await openSoundTable(t, server);
   server.show({ video: outVideo('v') });

@@ -3,12 +3,14 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { isGoodGrid } from '../shared/grid.ts';
-import { cleanTags, isSavedName } from '../shared/parse.ts';
-import { LIMITS, SOUND_LIMITS } from '../shared/protocol.ts';
+import { cleanTags, cleanText, isSavedName } from '../shared/parse.ts';
+import { INFO_LIMITS, LIMITS, SOUND_LIMITS } from '../shared/protocol.ts';
 import { decodeSet, encodeSet } from '../shared/squares.ts';
 import { snapCentre } from '../shared/table-view.ts';
-import { fitsOnMap, readCampaign, readMaps, readTokens } from './campaign.ts';
-import type { MapRow, TokenRow } from './campaign.ts';
+import { readHandouts } from './campaign-handouts.ts';
+import { fitsOnMap, readCampaign, readMaps, readState, readTokenInfo, readTokens } from './campaign.ts';
+import type { MapRow, TokenInfo, TokenRow } from './campaign.ts';
+import { text } from './rows.ts';
 import { MAX_DURATION_MS } from './sound-format.ts';
 import { readSettings, readSounds } from './sound-library.ts';
 import type { SoundRow, SoundSource } from './sound-library.ts';
@@ -19,6 +21,8 @@ const ART = /^[a-z0-9-]{1,40}$/;
 const VIDEO = /^[A-Za-z0-9_-]{11}$/;
 const ID_COLUMNS = [
   ['campaign', 'id'], ['map', 'id'], ['map', 'picture_id'], ['map', 'grid_id'], ['token', 'id'],
+  ['fight', 'id'], ['fight_entry', 'id'], ['note', 'version'],
+  ['handout', 'id'], ['handout', 'picture_id'], ['handout', 'version'],
 ] as const;
 
 /** True if the source names something that may be played or put into a path. */
@@ -60,6 +64,50 @@ function checkToken(token: TokenRow, { play }: MapRow): void {
   must(play !== null && fitsOnMap(play.grid, token.at, token.size), 'the place of a token');
 }
 
+const isIn = (value: number, min: number, max: number): boolean => value >= min && value <= max;
+
+/** What a token has on every map, and on none. */
+function checkTokenInfo({ hp, modifier }: TokenInfo): void {
+  must(isIn(modifier, INFO_LIMITS.minModifier, INFO_LIMITS.maxModifier), 'a modifier');
+  if (!hp) return;
+  must(isIn(hp.max, 1, INFO_LIMITS.hp) && isIn(hp.now, 0, hp.max) && isIn(hp.temp, 0, INFO_LIMITS.hp), 'hit points');
+}
+
+function checkFight(sql: DatabaseSync): void {
+  const { fight, fightTokens } = readState(sql, []);
+  const places = sql.prepare('SELECT place FROM fight_entry ORDER BY place').all();
+  must(places.length <= INFO_LIMITS.entries, 'too many in the fight');
+  must(places.every((row, i) => row.place === i), 'the order of the fight');
+  if (!fight) return must(places.length === 0, 'an order without a fight');
+  const { round, turnId, shownId, entries } = fight;
+  for (const { name, score } of entries) {
+    must(name === null || isSavedName(name, INFO_LIMITS.line), 'a line of the fight');
+    must(score === null || isIn(score, INFO_LIMITS.minScore, INFO_LIMITS.maxScore), 'an initiative number');
+  }
+  for (const token of fightTokens.values()) {
+    must(token.kind === 'player' || token.onFightMap, 'a monster of the fight is on another map');
+  }
+  const inIt = entries.filter((entry) => !entry.out);
+  must(round >= 0 && (round > 0 || (turnId === null && shownId === null)), 'a turn before the fight started');
+  must(turnId === null ? round === 0 || inIt.length === 0 : inIt.some(({ id }) => id === turnId), 'the turn');
+  must(shownId === null || inIt.some(({ id, tokenId }) => id === shownId && tokenId !== null), 'the turn at the table');
+}
+
+function checkTexts(sql: DatabaseSync): void {
+  for (const row of sql.prepare('SELECT body FROM note').all()) {
+    const body = text(row, 'body');
+    must(body !== '' && cleanText(body, INFO_LIMITS.note) === body, 'a note');
+  }
+  const handouts = readHandouts(sql);
+  must(handouts.length <= INFO_LIMITS.handouts, 'too many handouts');
+  for (const handout of handouts) {
+    must(isSavedName(handout.name, INFO_LIMITS.handoutName), 'the name of a handout');
+    // A missing picture is fine: the list says so.
+    if (handout.picture) must(handout.picture.widthPx > 0 && handout.picture.heightPx > 0, 'a picture size');
+    else must(handout.text.body !== '' && cleanText(handout.text.body, INFO_LIMITS.handoutText) === handout.text.body, 'the text of a handout');
+  }
+}
+
 function checkSound({ id, name, group, tags, source }: SoundRow): void {
   must(ID.test(id), 'an id');
   must(isSavedName(name, SOUND_LIMITS.name), 'a sound name');
@@ -97,6 +145,12 @@ export async function checkCampaign(sql: DatabaseSync, dataDir: string): Promise
     }
   }
   checkSounds(sql);
+  for (const { id } of sql.prepare('SELECT id FROM token').all()) {
+    const token = typeof id === 'string' ? readTokenInfo(sql, id) : null;
+    if (token) checkTokenInfo(token);
+  }
+  checkFight(sql);
+  checkTexts(sql);
   const maps = readMaps(sql);
   const { tableMapId } = readCampaign(sql);
   must(maps.length <= LIMITS.maps, 'too many maps');

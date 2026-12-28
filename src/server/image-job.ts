@@ -8,11 +8,11 @@ import sharp from 'sharp';
 import type { Sharp, SharpOptions } from 'sharp';
 import { LIMITS, TILE_SQUARES } from '../shared/protocol.ts';
 import type { Grid } from '../shared/protocol.ts';
-import { PICTURE_PX, tilePxFor } from './images.ts';
-import type { ImageError } from './images.ts';
+import { HANDOUT_PX, PICTURE_PX, tilePxFor } from './images.ts';
+import type { ImageError, PictureUse } from './images.ts';
 
 export type ImageJob =
-  | { kind: 'prepare'; file: string; outDir: string }
+  | { kind: 'prepare'; use: PictureUse; file: string; outDir: string }
   | {
     kind: 'cut'; file: string; out: string;
     picture: { widthPx: number; heightPx: number }; grid: Grid;
@@ -26,6 +26,7 @@ const CHANNELS = 3;
 const THUMB_PX = 160;
 const QUALITY = 85;
 const BLACK = '#000000';
+const WHITE = '#ffffff';
 const OPEN: SharpOptions = { limitInputPixels: LIMITS.pixels, failOn: 'error', pages: 1 };
 
 type Done = ImageJobReply & { ok: true };
@@ -53,9 +54,9 @@ async function save(path: string, parts: readonly Uint8Array[]): Promise<void> {
   }
 }
 
-/** Upright, on black, in sRGB, 8 bit. */
-function openOriginal(file: string): Sharp {
-  return sharp(file, OPEN).autoOrient().flatten({ background: BLACK }).toColourspace('srgb');
+/** Upright, in sRGB, 8 bit. */
+function openOriginal(file: string, background = BLACK): Sharp {
+  return sharp(file, OPEN).autoOrient().flatten({ background }).toColourspace('srgb');
 }
 
 async function checkSize(file: string): Promise<void> {
@@ -66,10 +67,12 @@ async function checkSize(file: string): Promise<void> {
   }
 }
 
-async function prepare({ file, outDir }: ImageJob & { kind: 'prepare' }): Promise<Done> {
+async function prepare({ use, file, outDir }: ImageJob & { kind: 'prepare' }): Promise<Done> {
   await checkSize(file);
-  const { data, info } = await openOriginal(file)
-    .resize({ width: PICTURE_PX, height: PICTURE_PX, fit: 'inside', withoutEnlargement: true })
+  const isHandout = use === 'handout';
+  const longest = isHandout ? HANDOUT_PX : PICTURE_PX;
+  const { data, info } = await openOriginal(file, isHandout ? WHITE : BLACK)
+    .resize({ width: longest, height: longest, fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: QUALITY })
     .toBuffer({ resolveWithObject: true });
   const picture = join(outDir, 'picture.jpg');

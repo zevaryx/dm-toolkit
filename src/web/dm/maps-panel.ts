@@ -6,9 +6,10 @@ import { STARTER_MAPS } from '../../shared/starters.ts';
 import type { DmContext } from './context.ts';
 import { announce, ask, setText } from './dom.ts';
 import { createGridSteps } from './grid-steps.ts';
+import { createHandouts } from './handouts.ts';
 import {
-  createNote, errorLine, errorText, h, icon, isOnScreen, isWide, keyedList, LOCKED, oneAtATime, onWidth,
-  pressButton, screenTitle, textField, tidy, uid,
+  choice, createNote, errorLine, errorText, h, icon, isOnScreen, isWide, keyedList, LOCKED, oneAtATime,
+  onWidth, pressButton, screenTitle, textField, tidy, uid,
 } from './panel-ui.ts';
 import type { IconName, Row } from './panel-ui.ts';
 import { showAtTable } from './table-tool.ts';
@@ -20,9 +21,33 @@ const AT_TABLE = 'Show another map at the table first.';
 const PREPARING = 'Preparing the map…';
 const STARTER_ICONS: Partial<Record<string, IconName>> = { 'forest-road': 'road', cave: 'cave', temple: 'temple' };
 
+type What = 'maps' | 'handouts';
+const WHAT_KEY = 'dm.maps-tab';
+
+/** Which of the two this device showed last. Without storage it is the maps. */
+function remembered(): What {
+  try {
+    return localStorage.getItem(WHAT_KEY) === 'handouts' ? 'handouts' : 'maps';
+  } catch {
+    return 'maps';
+  }
+}
+function remember(value: What): void {
+  try {
+    localStorage.setItem(WHAT_KEY, value);
+  } catch {
+    // Not kept, which only means that the maps come first next time.
+  }
+}
+
 const squares = ({ cols, rows }: { cols: number; rows: number }): string => `${cols} x ${rows} squares`;
 
-export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: DmContext): void {
+export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: DmContext): {
+  /** The DM has signed out: nothing that was typed for a handout stays here. */
+  forget(): void;
+  /** A handout, or what was typed for one, is not saved. */
+  unsaved(): boolean;
+} {
   const note = createNote(host);
   const problem = errorLine();
   const say = (text: string): void => {
@@ -40,6 +65,7 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
 
   const grid = createGridSteps(gridHost, ctx, (text) => {
     ctx.showTab('maps');
+    showWhat('maps');
     show('list');
     title.focus();
     if (text) say(text);
@@ -90,6 +116,7 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     const name = h('span', { class: 'pn-name' });
     const size = h('span', { class: 'pn-detail', id: uid() });
     const atTable = h('span', { class: 'pn-badge pn-at-table', id: uid() }, icon('screen'), 'At the table');
+    const noted = h('span', { class: 'pn-noted' }, icon('note'), h('span', { class: 'sr' }, 'has a note'));
     const here = h('span', { class: 'pn-badge', id: uid() }, icon('here'), 'Open here');
 
     const open = pressButton('Open', {}, () => openHere(id));
@@ -148,7 +175,12 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     });
     const remove = pressButton('Delete', { icon: 'remove', look: 'danger' }, oneAtATime(async () => {
       quiet();
-      const question = `Delete "${map.name}"? Its monsters and hidden areas are deleted too. This cannot be undone.`;
+      const question = [
+        `Delete "${map.name}"? Its monsters and hidden areas are deleted too.`,
+        ctx.view()?.fight?.mapId === id ? 'The fight on it ends.' : '',
+        map.note === null ? '' : 'Its note is deleted too.',
+        'This cannot be undone.',
+      ].filter(Boolean).join(' ');
       if (!(await ask(question, 'Keep', 'Delete'))) return;
       const result = await ctx.send({ name: 'map.delete', mapId: id });
       if (!result.ok) {
@@ -158,16 +190,18 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
       title.focus();
       say(`"${map.name}" deleted.`);
     }));
+    const mapNote = pressButton('Note', { icon: 'note' }, () => ctx.openNote({ kind: 'map', id }));
     const deleteWhy = h('p', { class: 'pn-hint', id: uid() }, AT_TABLE);
     const gridWhy = h('p', { class: 'pn-hint', id: uid() }, `Grid is off. ${LOCKED}`);
-    const actions = h('div', { class: 'pn-actions' }, rename, setGrid, remove);
+    const actions = h('div', { class: 'pn-actions' }, rename, setGrid, mapNote, remove);
     const extra = h('div', { class: 'pn-extra', id: uid(), hidden: true }, actions, form, gridWhy, deleteWhy);
     more.setAttribute('aria-expanded', 'false');
     more.setAttribute('aria-controls', extra.id);
 
     const element = h('li', { class: 'pn-map' },
       h('div', { class: 'pn-map-head' }, h('span', { class: 'pn-thumb' }, image),
-        h('span', { class: 'pn-row-text' }, name, size, h('span', { class: 'pn-badges' }, atTable, here))),
+        h('span', { class: 'pn-row-text' }, h('span', { class: 'pn-name-line' }, name, noted), size,
+          h('span', { class: 'pn-badges' }, atTable, here))),
       h('div', { class: 'pn-actions' }, open, showButton, more), extra);
     return {
       element,
@@ -185,6 +219,7 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
         size.toggleAttribute('data-warn', !now.size);
         atTable.hidden = !isAtTable;
         here.hidden = !isOpen;
+        noted.hidden = now.note === null;
         element.toggleAttribute('data-here', isOpen);
         // On a phone, Open still leads from the list to the map.
         describe(open, !live || (isOpen && isWide()), isOpen ? here : null);
@@ -198,7 +233,8 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
         deleteWhy.hidden = !isAtTable;
         gridWhy.hidden = !gridLocked;
         for (const [button, words] of [
-          [open, 'Open'], [showButton, 'Show at table'], [more, 'More'], [rename, 'Rename'], [setGrid, 'Grid'], [remove, 'Delete'],
+          [open, 'Open'], [showButton, 'Show at table'], [more, 'More'], [rename, 'Rename'], [setGrid, 'Grid'],
+          [mapNote, 'Note'], [remove, 'Delete'],
         ] as const) button.setAttribute('aria-label', `${words}: ${now.name}`);
       },
     };
@@ -330,7 +366,7 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     if (!arriving || !map) return;
     const { mapId, fileName: from } = arriving;
     arriving = null;
-    if (isOnScreen(host)) {
+    if (isOnScreen(mapScreens)) {
       grid.start({ mapId, fileName: from });
       return;
     }
@@ -379,12 +415,35 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     }
   }
 
+  // ---- Handouts
+
+  const handouts = createHandouts(ctx, (isList) => (what.element.hidden = !isList));
+  const what = choice<What>('Maps or handouts',
+    [{ value: 'maps', text: 'Maps' }, { value: 'handouts', text: 'Handouts' }], 'pn-segments', (value) => {
+      quiet();
+      remember(value);
+      showWhat(value);
+      host.scrollTop = 0;
+    });
+  what.element.classList.add('ho-what');
+  const mapScreens = h('div', {}, note.element, problem, listScreen, addScreen);
+
+  function showWhat(value: What): void {
+    what.set(value);
+    what.element.hidden = value === 'maps' && screen !== 'list';
+    mapScreens.hidden = value !== 'maps';
+    handouts.element.hidden = value !== 'handouts';
+    if (value === 'handouts') handouts.shown();
+  }
+
   // ---- What the server says
 
   let screen: 'list' | 'add' = 'list';
   function show(next: 'list' | 'add'): void {
     if (next !== screen) host.scrollTop = 0;
     screen = next;
+    // The choice stands over a list only, like the list's own title.
+    if (what.value() === 'maps') what.element.hidden = next !== 'list';
     listScreen.hidden = next !== 'list';
     addScreen.hidden = next !== 'add';
     update();
@@ -402,9 +461,11 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
     arrive();
   }
 
-  host.append(note.element, problem, listScreen, addScreen);
+  host.append(what.element, mapScreens, handouts.element);
   updateAdd();
   show('list');
+  showWhat(remembered());
   onWidth(update);
   ctx.onChange(update);
+  return { forget: handouts.forget, unsaved: handouts.unsaved };
 }

@@ -39,7 +39,7 @@ function everyCommand(r: CampaignRig): { [K in Command['name']]: Extract<Command
     'map.grid': { name: 'map.grid', mapId, grid: HALF, drawLines: true },
     'map.delete': { name: 'map.delete', mapId },
     'token.add': {
-      name: 'token.add', mapId, kind: 'player', art: 'goblin', text: 'x', label: '', size: 'tiny', count: 1, near: at,
+      name: 'token.add', mapId, kind: 'player', art: 'goblin', text: 'x', label: '', size: 'tiny', count: 1, near: at, hp: null,
     },
     'token.edit': { name: 'token.edit', tokenId, text: 'x', label: '', size: 'tiny' },
     'token.shown': { name: 'token.shown', tokenId, shown: true },
@@ -58,6 +58,24 @@ function everyCommand(r: CampaignRig): { [K in Command['name']]: Extract<Command
     'measure.clear': { name: 'measure.clear' },
     'campaign.edition': { name: 'campaign.edition', edition: '2014' },
     'campaign.moves': { name: 'campaign.moves', allowed: false },
+    'campaign.bloodied': { name: 'campaign.bloodied', shown: true },
+    'fight.make': { name: 'fight.make', mapId, groups: [], lines: [{ text: 'x', score: 20 }] },
+    'fight.add': { name: 'fight.add', fightId: 'none', groups: [], lines: [{ text: 'x', score: 20 }] },
+    'fight.start': { name: 'fight.start', fightId: 'none' },
+    'fight.next': { name: 'fight.next', seen: { round: 1, entryId: 'none' } },
+    'fight.previous': { name: 'fight.previous', seen: { round: 1, entryId: 'none' } },
+    'fight.score': { name: 'fight.score', entryId: 'none', score: 1 },
+    'fight.move': { name: 'fight.move', entryId: 'none', beforeId: null },
+    'fight.out': { name: 'fight.out', entryId: 'none', out: true },
+    'fight.end': { name: 'fight.end', fightId: 'none' },
+    'hp.change': { name: 'hp.change', what: 'damage', amount: 1, targets: [{ id: tokenId, half: false }] },
+    'hp.undo': { name: 'hp.undo', changeId: 'none' },
+    'handout.text': { name: 'handout.text', text: 'x', body: 'x' },
+    'handout.edit': { name: 'handout.edit', handoutId: 'none', text: 'x', body: null, base: null },
+    'handout.turn': { name: 'handout.turn', handoutId: 'none', turn: 90 },
+    'handout.show': { name: 'handout.show', handoutId: 'none' },
+    'handout.hide': { name: 'handout.hide', handoutId: 'none' },
+    'handout.delete': { name: 'handout.delete', handoutId: 'none' },
     'backup.make': { name: 'backup.make' }, 'backup.restore': { name: 'backup.restore', backupId: 'x' },
     'sound.play': { name: 'sound.play', soundId: 'none', at: 0 }, 'sound.stop': { name: 'sound.stop', playId: 'none' },
     'sound.stopEffects': { name: 'sound.stopEffects' }, 'sound.stopAll': { name: 'sound.stopAll' },
@@ -100,7 +118,7 @@ test('a first start shows the whole sample map', async (t) => {
   assert.match(maps[0].thumbUrl, /^\/pictures\/[A-Za-z0-9_-]{22}\/thumb\.jpg$/);
   assert.equal(open.id, tableView.mapId);
   assert.deepEqual(open.play?.grid, SAMPLE_GRID);
-  assert.deepEqual(campaign, { edition: '2024', playersMayMove: true });
+  assert.deepEqual(campaign, { edition: '2024', playersMayMove: true, showBloodied: false });
   assert.deepEqual([tableView.centre, tableView.scale, tableView.locked], [{ x: 20, y: 11 }, 1, false]);
   assert.ok(r.tableView().map.tiles.every((id) => id !== null));
 });

@@ -1,9 +1,9 @@
-/** What the Setup tab adds in phase 2: the rules edition and backups. */
+/** What the Setup tab adds: the rules edition, what players see of hit points, and backups. */
 import type { BackupInfo, Edition } from '../../shared/protocol.ts';
 import type { DmContext } from './context.ts';
 import { ask, setText } from './dom.ts';
 import {
-  choice, createNote, errorLine, errorText, h, keyedList, LOCKED, oneAtATime, pressButton, uid,
+  choice, createNote, errorLine, errorText, h, keyedList, LOCKED, oneAtATime, pressButton, toggle, uid,
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
 
@@ -36,8 +36,16 @@ export function createCampaignPanel(campaignHost: HTMLElement, backupsHost: HTML
         update();
       });
     });
+  const bloodiedError = errorLine();
+  const bloodied = toggle('Show Bloodied to players', async (shown) => {
+    setText(bloodiedError, '');
+    const result = await ctx.send({ name: 'campaign.bloodied', shown });
+    if (!result.ok) setText(bloodiedError, errorText(result.error));
+  });
+  const bloodiedBox = h('div', { class: 'pn-bloodied' }, bloodied.element,
+    h('p', { class: 'pn-hint' }, 'Adds the word Bloodied to tokens at half their hit points or fewer.'), bloodiedError);
   campaignHost.append(h('h3', {}, 'Campaign'), edition.element,
-    h('p', { class: 'pn-hint' }, 'Distances are the same in both.'), editionError);
+    h('p', { class: 'pn-hint' }, 'Distances are the same in both.'), editionError, bloodiedBox);
 
   const note = createNote(backupsHost);
   const problem = errorLine();
@@ -63,8 +71,8 @@ export function createCampaignPanel(campaignHost: HTMLElement, backupsHost: HTML
     if (restoring !== null) return;
     note.clear();
     setText(problem, '');
-    const question = `Go back to ${backupTime(backup.madeAt)}? Maps, tokens and hidden areas return to that time, `
-      + 'and the table may show a different map. Sound stops. A backup of now is made first.';
+    const question = `Go back to ${backupTime(backup.madeAt)}? Maps, tokens, hit points, notes, the fight, handouts and hidden `
+      + 'areas return to that time, and the table may show a different map. Sound stops. A backup of now is made first.';
     if (!(await ask(question, 'Keep current', 'Restore'))) return;
     restoring = backup.id;
     update();
@@ -114,6 +122,8 @@ export function createCampaignPanel(campaignHost: HTMLElement, backupsHost: HTML
     if (!view) return;
     if (settingEdition === 0) edition.set(view.campaign.edition);
     for (const input of edition.inputs) input.disabled = !ctx.live();
+    bloodied.set(view.campaign.showBloodied);
+    bloodied.element.disabled = !ctx.live();
     make.disabled = !ctx.live();
     const { backups } = view;
     // A row being restored stays in sight when the backup made first pushes it down the list.

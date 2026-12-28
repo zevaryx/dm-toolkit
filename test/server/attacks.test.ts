@@ -119,7 +119,10 @@ test('a restore and an upload never mix, whichever is first', async (t) => {
   const closed = new Promise((resolve) => stalled.once('close', resolve)); // `once` would reject on its error
   stalled.destroy();
   await closed;
-  for (let i = 0; (await other.send(restore)).ok === false; i += 1) assert.ok(i < 100, 'busy for ever');
+  for (let i = 0; (await other.send(restore)).ok === false; i += 1) {
+    assert.ok(i < 500, 'busy for ever');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 
   // Everything that comes while a restore runs.
   const [restored, late, starter, twice] = await Promise.all([

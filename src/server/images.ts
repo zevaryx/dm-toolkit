@@ -27,6 +27,9 @@ export class ImageFailure extends Error {
   }
 }
 
+/** Maps lie on black. A handout is smaller, and white where it is clear, or dark writing would vanish. */
+export type PictureUse = 'map' | 'handout';
+
 /** The size is that of picture.jpg. */
 export interface PreparedPicture { pictureId: string; widthPx: number; heightPx: number }
 export interface Images {
@@ -34,7 +37,9 @@ export interface Images {
    * Jobs run one at a time. Rejects with ImageFailure and leaves no files. `file` is copied and
    * stays where it is, so a starter map is prepared from assets/maps in the same way as an upload.
    */
-  prepare(file: string, signal?: AbortSignal): Promise<PreparedPicture>;
+  prepare(file: string, signal?: AbortSignal, use?: PictureUse): Promise<PreparedPicture>;
+  /** False if picture.jpg is missing or empty. */
+  has(pictureId: string): Promise<boolean>;
   /** `grid` is in picture.jpg pixels. */
   cut(picture: PreparedPicture, grid: Grid): Promise<{ gridId: string; tilePx: number }>;
   read(pictureId: string, file: 'picture.jpg' | 'thumb.jpg'): Promise<Buffer | null>;
@@ -49,6 +54,8 @@ export interface Images {
 
 /** Longest side of picture.jpg. */
 export const PICTURE_PX = 4096;
+/** The same for a handout. A Pi must decode it next to the map. */
+export const HANDOUT_PX = 1920;
 /** Long enough to tell PNG, JPEG and WebP apart. */
 export const HEAD_BYTES = 12;
 export const MIN_TILE_PX = 8;
@@ -227,7 +234,7 @@ export function createImages(dataDir: string): Images {
     }
   }
 
-  async function prepare(source: string, signal: AbortSignal): Promise<PreparedPicture> {
+  async function prepare(source: string, signal: AbortSignal, use: PictureUse): Promise<PreparedPicture> {
     if (!looksLikePicture(await readHead(source))) throw new ImageFailure('not-a-picture');
     const { size } = await stat(source);
     if (!(await hasRoomFor(dataDir, size + JOB_OUTPUT_BYTES))) throw new ImageFailure('save-failed');
@@ -239,7 +246,7 @@ export function createImages(dataDir: string): Images {
       await copyFile(source, original);
       await chmod(original, 0o600); // the copy has the mode of the source
       const { widthPx, heightPx } =
-        await runJob({ kind: 'prepare', file: original, outDir: ready }, dir, signal);
+        await runJob({ kind: 'prepare', use, file: original, outDir: ready }, dir, signal);
       for (const name of PICTURE_FILES) await flushFile(join(ready, name));
       await flushFolder(ready);
       if (signal.aborted) throw new ImageFailure('cancelled');
@@ -285,9 +292,9 @@ export function createImages(dataDir: string): Images {
   }
 
   return {
-    prepare(file, signal) {
+    prepare(file, signal, use = 'map') {
       const either = signal ? AbortSignal.any([signal, closing.signal]) : closing.signal;
-      return inTurn(either, () => prepare(file, either));
+      return inTurn(either, () => prepare(file, either, use));
     },
     cut: (picture, grid) => inTurn(closing.signal, () => cut(picture, grid)),
     async read(pictureId, file) {
@@ -298,6 +305,11 @@ export function createImages(dataDir: string): Images {
         if (codeOf(error) === 'ENOENT') return null;
         throw error;
       }
+    },
+    async has(pictureId) {
+      if (!isPictureId(pictureId)) return false;
+      const info = await stat(join(picturesDir, pictureId, 'picture.jpg')).catch(() => null);
+      return info !== null && info.isFile() && info.size > 0;
     },
     async cleanTile(pictureId, gridId, index) {
       if (!isPictureId(pictureId) || !isPictureId(gridId)) throw new Error('Not a picture id.');

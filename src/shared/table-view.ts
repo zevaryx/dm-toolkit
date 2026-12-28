@@ -5,7 +5,7 @@ import type { Corners, Fit, Point, ScreenCorner } from './protocol.ts';
 /** For rounding errors, in inches. */
 const SLACK_IN = 1e-6;
 /** The YouTube player at the table, in CSS pixels. */
-const VIDEO = { w: 356, h: 200, margin: 16 } as const;
+export const VIDEO = { w: 356, h: 200, margin: 16 } as const;
 
 /** Table point, in inches, of the map's square point (0, 0). */
 export function viewOrigin(widthIn: number, heightIn: number, centre: Point, scale: number): Point {

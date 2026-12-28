@@ -17,10 +17,12 @@ import type { Light, TableCamera } from './board.ts';
 import { createCornerControl } from './corners.ts';
 import { byId, el, setText } from './dom.ts';
 import { drawFit } from './fit-overlay.ts';
+import { createHandoutLayer } from './handout.ts';
 import { createHold } from './hold.ts';
 import { createLoadTest } from './load-test.ts';
 import { drawMeasure } from './measure.ts';
 import { createTokenLayer } from './tokens.ts';
+import { drawTurnMark, turnWords } from './turn.ts';
 
 /** The server refuses a status with a screen side outside these (src/shared/parse.ts). */
 const MIN_SCREEN_PX = 200;
@@ -44,6 +46,7 @@ const fitLayer = byId('fit-layer', SVGSVGElement);
 const measureLayer = byId('measure', SVGSVGElement);
 const landing = el('landing');
 const videoHost = el('youtube');
+const turnMark = byId('turn-mark', SVGSVGElement);
 
 let view: TableView | null = null;
 let status: ConnStatus['state'] = 'connecting';
@@ -138,7 +141,7 @@ function place(element: HTMLElement, x: number, y: number, width: number, height
 function drawMap(): void {
   const drawn = drawnMap();
   mapLayer.hidden = drawn === null;
-  if (!drawn || !view) return tokens.draw([], BOARD_PX_PER_IN, null);
+  if (!drawn || !view) return tokens.draw([], BOARD_PX_PER_IN, null, null);
   const { map, camera, origin, h } = drawn;
   const { scale } = camera;
   const unit = scale * BOARD_PX_PER_IN;
@@ -149,7 +152,11 @@ function drawMap(): void {
   // Tokens glide when they move, but not when the whole table view jumps.
   const at = JSON.stringify([map.key, camera]);
   if (at !== drawnCamera) mapLayer.classList.add('still');
-  tokens.draw(hold.placed(view.tokens), unit, hold.heldId());
+  const placed = hold.placed(view.tokens);
+  const turnId = view.turn && 'tokenId' in view.turn ? view.turn.tokenId : null;
+  tokens.draw(placed, unit, hold.heldId(), turnId);
+  const marked = placed.find(({ id }) => id === turnId);
+  drawTurnMark(turnMark, marked ?? null, unit);
   if (at !== drawnCamera) {
     drawnCamera = at;
     void mapLayer.offsetWidth; // applies the new places before gliding is allowed again
@@ -168,6 +175,8 @@ function drawMap(): void {
 
 function drawBoard(): void {
   board.hidden = view === null;
+  // It goes on being drawn under a handout, so that a hide has blacked out its squares by the take down.
+  board.style.visibility = handout.isUp() ? 'hidden' : '';
   if (!view) return;
   const { widthIn, heightIn, h } = geometry();
   const screen = screenSize();
@@ -227,6 +236,18 @@ function drawMessages(): void {
     if (a) setText(a, first);
     if (b) setText(b, second);
   }
+  drawTurnWords(first !== '' || second !== '');
+}
+
+/** Anything else that is said takes their place. */
+function drawTurnWords(hasMessage: boolean): void {
+  const isClear = !hasMessage && !lost && !handout.isUp() && view?.activity.kind === 'play';
+  const words = isClear && view?.turn ? turnWords(view.turn, view.tokens) : '';
+  for (const id of ['turn-top', 'turn-bottom']) {
+    const line = el(id);
+    line.hidden = words === '';
+    setText(line, words);
+  }
 }
 
 /** "Reconnecting…" goes in the dark margin beside the map, or in small tabs if there is none. */
@@ -257,7 +278,9 @@ function sendStatus(settled = false): void {
   if (status !== 'connected') return;
   const screen = screenSize();
   const size = JSON.stringify(screen);
-  const urgent = sentStatus === null || sentStatus.audioReady !== output.ready() || sentStatus.map !== picture.state();
+  const shownHandout = handout.status();
+  const urgent = sentStatus === null || sentStatus.audioReady !== output.ready() || sentStatus.map !== picture.state()
+    || JSON.stringify(sentStatus.handout) !== JSON.stringify(shownHandout);
   // A window squashed this small (or an enormous wall of screens) cannot be described to the server.
   const sendable = [screen.w, screen.h].every((n) => n >= MIN_SCREEN_PX && n <= MAX_SCREEN_PX);
   const resized = sentStatus !== null && size !== JSON.stringify(sentStatus.screen);
@@ -271,7 +294,7 @@ function sendStatus(settled = false): void {
   window.clearTimeout(resizeTimer);
   settling = '';
   if (!sendable || (!urgent && !resized)) return;
-  sentStatus = { screen, audioReady: output.ready(), map: picture.state() };
+  sentStatus = { screen, audioReady: output.ready(), map: picture.state(), handout: shownHandout };
   send({ name: 'table.status', status: sentStatus });
 }
 
@@ -290,6 +313,9 @@ function isOverVideo(x: number, y: number): boolean {
 
 function render(): void {
   drawVideo();
+  // A video that is fading out still counts.
+  handout.update(view?.handout ?? null, videoHost.hidden ? null : videoCorner, view?.activity.kind === 'play');
+  if (handout.isUp()) hold.end();
   drawBoard();
   drawMessages();
   drawLost();
@@ -301,6 +327,7 @@ function render(): void {
 }
 
 const art = loadArt(() => render());
+const handout = createHandoutLayer(el('handout'), () => render());
 const picture = createBoard(pictureLayer, () => render());
 const tokens = createTokenLayer(el('tokens'), art);
 const cornerControl = createCornerControl({
@@ -314,7 +341,8 @@ const cornerControl = createCornerControl({
   redraw: () => render(),
 });
 const hold = createHold({
-  view: () => (view?.activity.kind === 'play' && !mapLayer.hidden && el('start').hidden ? view : null),
+  view: () => (view?.activity.kind === 'play' && !mapLayer.hidden && !handout.isUp() && el('start').hidden
+    ? view : null),
   isConnected: () => status === 'connected',
   // A token that is dragged over the video cannot be put down under it.
   toSquare: (x, y) => (isOverVideo(x, y) ? null : toSquare(x, y)),
@@ -361,6 +389,7 @@ const connection = connect({
       window.clearTimeout(lostTimer);
       lostTimer = window.setTimeout(() => {
         lost = view !== null;
+        drawMessages();
         drawLost();
       }, Math.max(0, next.since + LOST_AFTER_MS - Date.now()));
     }

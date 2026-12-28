@@ -7,6 +7,7 @@ import type { Edition, Grid, Point, Scale, Square, TokenSize } from '../shared/p
 import { countSquares, emptySet, putSquare, sizeInSquares } from '../shared/squares.ts';
 import type { SquareSet } from '../shared/squares.ts';
 import { snapCentre } from '../shared/table-view.ts';
+import { endFightOn } from './campaign-fight.ts';
 import { newId, readCampaign, readMap, readTokens, Refused } from './campaign.ts';
 import type { CampaignRow, MapPlay, MapRow } from './campaign.ts';
 import type { PreparedPicture } from './images.ts';
@@ -110,6 +111,7 @@ export function renameMap(sql: DatabaseSync, mapId: string, text: string): void 
 export function deleteMap(sql: DatabaseSync, mapId: string): void {
   knownMap(sql, mapId);
   if (readCampaign(sql).tableMapId === mapId) throw new Refused('at-table');
+  endFightOn(sql, mapId);
   sql.prepare(`DELETE FROM token WHERE kind = 'monster'
     AND id IN (SELECT token_id FROM placement WHERE map_id = ?)`).run(mapId);
   sql.prepare('DELETE FROM map WHERE id = ?').run(mapId);
@@ -241,4 +243,8 @@ export function setEdition(sql: DatabaseSync, edition: Edition): void {
 
 export function setPlayersMove(sql: DatabaseSync, allowed: boolean): void {
   sql.prepare('UPDATE campaign SET players_move = ?').run(Number(allowed));
+}
+
+export function setShowBloodied(sql: DatabaseSync, shown: boolean): void {
+  sql.prepare('UPDATE campaign SET show_bloodied = ?').run(Number(shown));
 }

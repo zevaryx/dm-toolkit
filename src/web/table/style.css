@@ -14,9 +14,11 @@ p { margin: 0; }
 #map-layer { pointer-events: none; }
 #picture, #landing { position: absolute; box-sizing: border-box; }
 #picture canvas { display: block; width: 100%; height: 100%; }
+/* Over the tokens, the held one too, and under a measurement. */
+#turn-mark { position: absolute; left: 0; top: 0; overflow: visible; z-index: 10; }
 #measure { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; z-index: 11; font-weight: 700; }
 
-/* From the bottom up: picture, labels (1), tokens (2 to 9), held token (10), measurement (11), and
+/* From the bottom up: picture, labels (0, and 1 for the turn), tokens (2 to 9), held token (10), measurement (11), and
    the label of a token that was just pressed (12). */
 .token, .labels { position: absolute; left: 0; top: 0; transition: transform .08s linear; }
 .token { overflow: visible; font-weight: 700; }
@@ -24,7 +26,9 @@ p { margin: 0; }
 .still > #tokens * { transition: none; }
 @media (prefers-reduced-motion: reduce) { .token, .labels { transition: none; } }
 
-.labels { z-index: 1; line-height: 1.12; }
+.labels { z-index: 0; line-height: 1.12; }
+/* Where labels overlap, the one whose turn it is stays readable. */
+.labels.marked { z-index: 1; }
 .labels.front { z-index: 12; }
 /* The thin edge keeps the names apart where labels overlap. */
 .label { position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%); display: grid; justify-items: center; background: #000; color: #fff; outline: 1px solid #9a9a9a; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
@@ -32,6 +36,9 @@ p { margin: 0; }
 /* Clear of the ring of a held token. */
 .apart .label { top: calc(100% + 10px); }
 .apart .label.turned { top: auto; bottom: calc(100% + 10px); }
+/* Clear of the arrowheads of the turn, which reach further than the ring. */
+.marked .label { top: calc(100% + var(--clear)); }
+.marked .label.turned { top: auto; bottom: calc(100% + var(--clear)); }
 .label .name { font-weight: 700; }
 .label .conditions { color: #ffd400; }
 .front .label { width: max-content; max-width: 20em; white-space: normal; text-align: center; }
@@ -54,6 +61,20 @@ p { margin: 0; }
   font-size: 40px; font-weight: 700; line-height: 1.1; padding: 0 60px; background: #000; border-top: 10px solid #ffd23f;
 }
 
+/* Whose turn it is, for both long sides. */
+#turn-top, #turn-bottom { position: fixed; left: 0; right: 0; margin: 0 auto; width: fit-content; padding: 0 16px; overflow-wrap: anywhere; background: #000; font-size: 40px; font-weight: 700; text-align: center; pointer-events: none; z-index: 1; }
+#turn-top { top: 0; transform: rotate(180deg); }
+#turn-bottom { bottom: 0; }
+
+/* Over the board and the turn words, under the messages, Start session, Reconnecting and the video. */
+#handout { position: fixed; inset: 0; overflow: hidden; background: #000; z-index: 2; }
+#handout img, .handout-text { position: absolute; }
+#handout img { display: block; }
+.handout-text { display: flex; flex-direction: column; justify-content: center; }
+.handout-text.turned { transform: rotate(180deg); }
+/* As fitText measures it. A word is only broken if it does not fit at the smallest size. */
+.handout-text p { font-weight: 400; line-height: 1.2; white-space: pre-wrap; overflow-wrap: anywhere; text-align: center; }
+
 /* Outside the warped board, and above everything: nothing may cover the player. */
 .video { position: fixed; z-index: 6; background: #000; }
 .video iframe { display: block; border: 0; width: 100%; height: 100%; }
@@ -74,5 +95,5 @@ body.idle #start-button { cursor: none; }
 #lost p { position: absolute; left: 0; right: 0; margin: auto; width: max-content; padding: 0 16px; background: #000; color: #ffbf47; white-space: nowrap; }
 
 /* The words on the video's side of the screen keep to the width beside it. */
-[data-video="top-left"] :is(#message-top, #lost-top), [data-video="bottom-left"] :is(#message-bottom, #lost-bottom) { left: 388px; }
-[data-video="top-right"] :is(#message-top, #lost-top), [data-video="bottom-right"] :is(#message-bottom, #lost-bottom) { right: 388px; }
+[data-video="top-left"] :is(#message-top, #lost-top, #turn-top), [data-video="bottom-left"] :is(#message-bottom, #lost-bottom, #turn-bottom) { left: 388px; }
+[data-video="top-right"] :is(#message-top, #lost-top, #turn-top), [data-video="bottom-right"] :is(#message-bottom, #lost-bottom, #turn-bottom) { right: 388px; }

@@ -1,15 +1,18 @@
 /** The Tokens tab: the list, adding tokens, and one token's details. */
 import { cleanName } from '../../shared/parse.ts';
-import { CONDITIONS, LIMITS, TOKEN_SIZES } from '../../shared/protocol.ts';
-import type { Command, Condition, DmToken, DmView, TokenKind, TokenSize } from '../../shared/protocol.ts';
+import { CONDITIONS, INFO_LIMITS, LIMITS, TOKEN_SIZES } from '../../shared/protocol.ts';
+import type { Command, DmToken, DmView, TokenKind, TokenSize } from '../../shared/protocol.ts';
 import { STARTER_TOKENS } from '../../shared/starters.ts';
 import type { DmContext } from './context.ts';
 import { announce, ask, createSettle, setText } from './dom.ts';
+import { hpState, hpWords } from './hp-change.ts';
+import { noteText } from './notes.ts';
 import {
-  choice, createNote, errorLine, errorText, h, icon, isWide, keyedList, oneAtATime, pressButton,
-  screenTitle, sizeName, textField, tidy, toggle, tokenArt, TOKEN_DELETED, uid,
+  choice, conditionName, createNote, errorLine, errorText, h, icon, ignoreSecondPress, isWide, keyedList, oneAtATime,
+  pressButton, screenTitle, sizeName, textField, tidy, toggle, tokenArt, TOKEN_DELETED, uid, wholeNumber,
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
+import { createSeveral } from './several.ts';
 
 const NO_NAME = 'Enter a name.';
 const FULL_MAP = `This map has ${LIMITS.tokensOnMap} tokens. Delete some first.`;
@@ -20,7 +23,6 @@ const FIRST_ART: Record<TokenKind, string> = { player: 'fighter', monster: 'gobl
 
 export interface TokensPanel { open(tokenId: string): void }
 
-const conditionName = (c: Condition): string => `${c.charAt(0).toUpperCase()}${c.slice(1)}`;
 const whyNotSeen = (t: DmToken): string => (!t.shown ? HIDDEN : t.inHiddenArea ? IN_HIDDEN_AREA : '');
 
 function sizeField(): { box: HTMLElement; select: HTMLSelectElement; value(): TokenSize } {
@@ -43,31 +45,37 @@ function tokenRow(token: DmToken, open: (id: string) => void): Row<DmToken> {
   const art = tokenArt();
   const name = h('span', { class: 'pn-name' });
   const size = h('span', { class: 'pn-detail' });
+  const hp = h('span', { class: 'pn-detail' });
+  const hasNote = h('span', { class: 'fight-note-icon' }, icon('note'));
   const chips = h('span', { class: 'pn-chips' });
   const state = h('span', { class: 'pn-state' });
   const element = h('button', { type: 'button', class: 'pn-row' }, art.element,
-    h('span', { class: 'pn-row-text' }, h('span', { class: 'pn-row-line' }, name, size), chips, state),
-    icon('next'));
+    h('span', { class: 'pn-row-text' }, h('span', { class: 'pn-row-line' }, name, size, hp), chips, state),
+    hasNote, icon('next'));
   element.addEventListener('click', () => open(token.id));
   return {
     element: h('li', {}, element),
     update(t) {
       const why = whyNotSeen(t);
-      const conditions = t.conditions.map(conditionName);
+      const conditions = [hpState(t.hp), ...t.conditions.map(conditionName)].filter(Boolean);
       art.set(t.art, t.kind, !t.shown);
       setText(name, t.name);
       setText(size, sizeName(t.size));
+      setText(hp, t.hp ? hpWords(t.hp) : '');
+      hasNote.hidden = t.note === null;
       if (chips.textContent !== conditions.join('')) {
         chips.replaceChildren(...conditions.map((c) => h('span', { class: 'pn-chip' }, c)));
       }
       if (state.textContent !== why) state.replaceChildren(...(why ? [icon('hidden'), why] : []));
-      element.setAttribute('aria-label', [t.name, sizeName(t.size), ...conditions, why].filter(Boolean).join(', '));
+      element.setAttribute('aria-label', [
+        t.name, sizeName(t.size), t.hp ? `${hpWords(t.hp)} hit points` : '', ...conditions, why, t.note === null ? '' : 'has a note',
+      ].filter(Boolean).join(', '));
     },
   };
 }
 
 export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPanel {
-  type Screen = 'list' | 'add' | 'details';
+  type Screen = 'list' | 'add' | 'several' | 'details';
   let screen: Screen = 'list';
   const note = createNote(host);
 
@@ -82,6 +90,15 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   const addButton = pressButton('Add token', { icon: 'add', look: 'primary' }, () => {
     note.clear();
     show('add');
+  });
+  const severalButton = pressButton('Several tokens', {}, () => {
+    note.clear();
+    show('several');
+    several.shown();
+  });
+  const several = createSeveral(ctx, () => {
+    show('list');
+    severalButton.focus();
   });
   const noGrid = h('p', { class: 'pn-hint', id: uid() }, 'Grid not set. Set the grid of this map in Maps to add tokens.');
   const empty = h('p', { class: 'pn-empty' }, 'No tokens on this map. Add a player or a monster.');
@@ -127,7 +144,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   const players = group('Players');
   const monsters = group('Monsters');
   players.element.append(missing);
-  const listScreen = h('div', {}, h('div', { class: 'pn-title' }, listTitle), moves.element, addButton,
+  const listScreen = h('div', {}, h('div', { class: 'pn-title' }, listTitle), moves.element, addButton, severalButton,
     noGrid, empty, players.element, monsters.element);
 
   // ---- Adding
@@ -149,6 +166,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   const newSize = sizeField();
   const count = textField('How many', `1 to ${LIMITS.addAtOnce}. With more than 1, the names and labels get numbers.`,
     { inputmode: 'numeric', value: '1', maxlength: 3 });
+  const newHp = textField('Hit points', 'Leave empty if you do not track them.', { inputmode: 'numeric', maxlength: 3 });
   const step = (by: number): void => {
     const now = Number(count.input.value.trim());
     const from = Number.isInteger(now) ? now : 1;
@@ -166,7 +184,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   const submitAdd = pressButton('Add', { look: 'primary', submit: true });
   const cancelAdd = pressButton('Cancel', {}, () => leaveAdd());
   const addForm = h('form', { novalidate: true }, kind.element, art.element, newName.box, newPrivate.box,
-    newLabel.box, newSize.box, count.box,
+    newLabel.box, newSize.box, count.box, newHp.box,
     h('div', { class: 'pn-footer' }, addError, h('div', { class: 'pn-actions' }, cancelAdd, submitAdd)));
   const addScreen = h('div', {}, title.element, addForm);
 
@@ -180,7 +198,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     pickedArt = false;
     kind.set('player');
     art.set(FIRST_ART.player);
-    for (const field of [newName, newPrivate, newLabel, count]) {
+    for (const field of [newName, newPrivate, newLabel, count, newHp]) {
       field.input.value = '';
       field.fail('');
     }
@@ -197,15 +215,20 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   }
 
   /** Null after pointing at the field that is wrong. */
-  function readAdd(): { text: string; label: string; count: number } | null {
+  function readAdd(): { text: string; label: string; count: number; hp: number | null } | null {
     const fail = (field: typeof newName, text: string): null => {
       field.fail(text);
       field.input.focus();
       return null;
     };
+    const typedHp = newHp.input.value.trim();
+    const hp = typedHp === '' ? null : wholeNumber(typedHp, 1, INFO_LIMITS.hp);
+    const badHp = typedHp !== '' && hp === null;
+    const BAD_HP = `Enter a whole number from 1 to ${INFO_LIMITS.hp}.`;
     if (kind.value() === 'player') {
       const text = cleanName(tidy(newName.input.value), LIMITS.name);
-      return text === null ? fail(newName, NO_NAME) : { text, label: '', count: 1 };
+      if (text === null) return fail(newName, NO_NAME);
+      return badHp ? fail(newHp, BAD_HP) : { text, label: '', count: 1, hp };
     }
     const text = tidy(newPrivate.input.value);
     const label = tidy(newLabel.input.value);
@@ -223,7 +246,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     if (cleanName(label, LIMITS.name - room, 0) === null) {
       return fail(newLabel, `With numbers, the label can have at most ${LIMITS.name - room} characters.`);
     }
-    return { text, label, count: many };
+    return badHp ? fail(newHp, BAD_HP) : { text, label, count: many, hp };
   }
 
   const add = oneAtATime(async () => {
@@ -304,6 +327,38 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
       ...boxes.map(({ condition, input }) => h('label', {}, input, h('span', {}, conditionName(condition))))),
     conditionHint);
 
+  function infoRow(text: string, press: () => void): { element: HTMLButtonElement; value: HTMLElement } {
+    const value = h('span', { class: 'pn-detail' });
+    const element = h('button', { type: 'button', class: 'pn-row' },
+      h('span', { class: 'pn-row-text' }, h('span', { class: 'pn-name' }, text), ' ', value), icon('next'));
+    element.addEventListener('click', ignoreSecondPress);
+    element.addEventListener('click', press);
+    return { element, value };
+  }
+  const hitPoints = infoRow('Hit points', () => {
+    if (token) ctx.openHitPoints([token.id]);
+  });
+  const tokenNote = infoRow('Note', () => {
+    if (token) ctx.openNote({ kind: 'token', id: token.id });
+  });
+  const info = h('div', { class: 'pn-info' }, hitPoints.element, tokenNote.element);
+  /** The version whose first words are shown or on their way. */
+  let noteShown: string | null | undefined;
+  function showNote({ id, note: version }: DmToken): void {
+    const key = version === null ? null : `${id} ${version}`;
+    if (key === noteShown) return;
+    noteShown = key;
+    setText(tokenNote.value, version === null ? 'No note' : 'Has a note');
+    if (version === null) return;
+    void noteText({ kind: 'token', id }, version).then((text) => {
+      if (noteShown !== key) return;
+      const words = text?.trim().split('\n')[0] ?? '';
+      if (words !== '') setText(tokenNote.value, words);
+      // Asked for again with the next view.
+      if (text === null) noteShown = undefined;
+    });
+  }
+
   const name = nameField();
   const privateName = privateField();
   const label = labelField();
@@ -321,8 +376,10 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   }));
   const remove = pressButton('Delete', { icon: 'remove', look: 'danger' }, oneAtATime(async () => {
     if (!token) return;
-    const { id, name: gone, kind: goneKind } = token;
-    const question = goneKind === 'player' ? `Delete ${gone} from every map?` : `Delete ${gone}?`;
+    const { id, name: gone, kind: goneKind, note: goneNote } = token;
+    const question = [
+      goneKind === 'player' ? `Delete ${gone} from every map?` : `Delete ${gone}?`, goneNote === null ? '' : 'Its note is deleted too.',
+    ].filter(Boolean).join(' ');
     if (!(await ask(question, 'Keep', 'Delete'))) return;
     if (screen !== 'details' || token?.id !== id) return;
     if (!(await apply({ name: 'token.delete', tokenId: id }, true))) return;
@@ -330,7 +387,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   }));
   const detailsScreen = h('div', {}, details.element,
     h('div', { class: 'pn-identity' }, bigArt.element, h('div', {}, details.heading, about)),
-    detailsError, shown.element, unseen, conditionBox, editForm,
+    detailsError, shown.element, unseen, info, conditionBox, editForm,
     h('div', { class: 'pn-end' }, takeOff, remove));
 
   const edited = (): HTMLInputElement[] => [name.input, privateName.input, label.input];
@@ -418,6 +475,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     players.element.hidden = kinds.player.length === 0 && !hasMissing;
     monsters.element.hidden = kinds.monster.length === 0;
     empty.hidden = tokens.length > 0 || !play;
+    severalButton.hidden = tokens.length === 0;
     missing.hidden = !hasMissing;
     placeButton.disabled = !ctx.live();
     setText(elsewhere, `Not on this map: ${playersElsewhere.map((p) => p.name).join(', ')}.`);
@@ -448,6 +506,9 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     bigArt.set(found.art, found.kind, !found.shown);
     setText(unseen, !found.inHiddenArea ? ''
       : `${IN_HIDDEN_AREA}.${found.shown ? ' Players will see it when the area is revealed.' : ''}`);
+    const state = hpState(found.hp);
+    setText(hitPoints.value, found.hp ? `${hpWords(found.hp)}${state ? ` · ${state}` : ''}` : 'Not set');
+    showNote(found);
     if (sending === 0) {
       shown.set(found.shown);
       for (const { condition, input } of boxes) input.checked = found.conditions.includes(condition);
@@ -466,6 +527,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     screen = next;
     listScreen.hidden = next !== 'list';
     addScreen.hidden = next !== 'add';
+    several.element.hidden = next !== 'several';
     detailsScreen.hidden = next !== 'details';
     if (next === 'add') title.heading.focus();
     update();
@@ -487,7 +549,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     if (screen === 'details') updateDetails(view);
   }
 
-  host.append(note.element, listScreen, addScreen, detailsScreen);
+  host.append(note.element, listScreen, addScreen, several.element, detailsScreen);
   clearAdd();
   show('list');
   ctx.onChange(update);

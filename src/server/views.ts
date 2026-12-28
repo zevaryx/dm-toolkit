@@ -3,10 +3,13 @@
  * field added to the state later stays private until someone names it here.
  */
 import type {
-  BackupInfo, Corners, DmActivity, DmSound, DmToken, DmView, Fit, FitDraft, Grid, MapSummary, Measure,
-  OpenMap, Point, SoundOut, Square, TableActivity, TableStatus, TableToken, TableView, TestResult,
+  BackupInfo, Corners, DmActivity, DmFight, DmHandouts, DmSound, DmToken, DmView, FightEntry, Fit, FitDraft, Grid,
+  Hp, HpChange, MapSummary, Measure, OpenMap, Point, SoundOut, Square, TableActivity, TableHandout, TableStatus,
+  TableToken, TableTurn, TableView, TestResult,
 } from '../shared/protocol.ts';
+import { isBloodied } from '../shared/hit-points.ts';
 import { countSquares, encodeSet, hasSquare } from '../shared/squares.ts';
+import { tableTurn, whyUnseen } from './campaign-fight.ts';
 import { inHiddenArea } from './campaign.ts';
 import type { CampaignState, MapRow, TokenRow } from './campaign.ts';
 
@@ -39,7 +42,7 @@ const testResult = (r: TestResult): TestResult => ({
 
 const status = (s: TableStatus): TableStatus => ({
   screen: { w: s.screen.w, h: s.screen.h, dpr: s.screen.dpr },
-  audioReady: s.audioReady, map: s.map,
+  audioReady: s.audioReady, map: s.map, handout: s.handout && { id: s.handout.id, state: s.handout.state },
 });
 
 function tableActivity(a: TableActivity): TableActivity {
@@ -83,12 +86,25 @@ export interface TableParts {
   playersMayMove: boolean; fit: Fit | null; activity: TableActivity;
   /** From the sound desk, which builds it from named fields. */
   sound: SoundOut;
+  showBloodied: boolean;
+  /** With the public id. */
+  turn: TableTurn | null;
+  handout: TableHandout | null;
 }
 
-const tableToken = (id: string, t: TokenRow): TableToken => ({
+const tableToken = (id: string, t: TokenRow, showBloodied: boolean): TableToken => ({
   id, kind: t.kind, label: t.label, art: t.art, size: t.size, conditions: [...t.conditions],
   col: t.at.col, row: t.at.row, movable: t.kind === 'player',
+  bloodied: showBloodied && isBloodied(t.hp),
 });
+
+const turn = (t: TableTurn): TableTurn => ('name' in t ? { name: t.name } : { tokenId: t.tokenId });
+
+function handout(h: TableHandout): TableHandout {
+  return h.kind === 'text'
+    ? { id: h.id, kind: 'text', text: h.text }
+    : { id: h.id, kind: 'picture', w: h.w, h: h.h, turn: h.turn };
+}
 
 /** The measurement, if the table may see both ends. */
 export function shownMeasure(map: MapRow, m: Measure | null): Measure | null {
@@ -109,32 +125,64 @@ export function tableView(p: TableParts): TableView {
       centre: point(play.centre), scale: play.scale, gridLines: play.drawLines,
     },
     // Sorted by random id, so the order tells nothing.
-    tokens: p.tokens.map(({ publicId, token }) => tableToken(publicId, token))
+    tokens: p.tokens.map(({ publicId, token }) => tableToken(publicId, token, p.showBloodied))
       .sort((a, b) => (a.id < b.id ? -1 : 1)),
     measure: shownMeasure(p.map, p.measure),
     playersMayMove: p.playersMayMove,
     fit: p.fit && fit(p.fit),
     activity: tableActivity(p.activity),
     sound: p.sound,
+    turn: p.turn && turn(p.turn), handout: p.handout && handout(p.handout),
   };
 }
 
 // ---- The DM
 
-const summary = ({ id, name, picture, play }: MapRow): MapSummary => ({
+const summary = ({ id, name, picture, play, note }: MapRow): MapSummary => ({
   id, name,
   thumbUrl: `/pictures/${picture.pictureId}/thumb.jpg`,
   pictureUrl: `/pictures/${picture.pictureId}/picture.jpg`,
   widthPx: picture.widthPx, heightPx: picture.heightPx,
   size: play && { cols: play.grid.cols, rows: play.grid.rows },
   revealedCount: play ? countSquares(play.revealed) : 0,
+  note,
 });
 
-const dmToken = (t: TokenRow, map: MapRow): DmToken => ({
+const hitPoints = (hp: Hp): Hp => ({ now: hp.now, max: hp.max, temp: hp.temp });
+const hpChange = (c: HpChange): HpChange => ({
+  id: c.id, what: c.what, amount: c.amount, half: c.half, fromTemp: c.fromTemp,
+});
+
+const dmToken = (t: TokenRow, map: MapRow, lastHpChange: HpChange | null): DmToken => ({
   id: t.id, kind: t.kind, name: t.name, label: t.label, art: t.art, size: t.size,
   conditions: [...t.conditions], col: t.at.col, row: t.at.row,
   shown: t.shown, inHiddenArea: inHiddenArea(t, map),
+  hp: t.hp && hitPoints(t.hp), lastHpChange: lastHpChange && hpChange(lastHpChange),
+  modifier: t.modifier, note: t.note,
 });
+
+function dmFight(state: CampaignState, lastHpChange: DmParts['lastHpChange']): DmFight | null {
+  const { fight, fightTokens } = state;
+  if (!fight) return null;
+  const entryToken = (id: string): FightEntry['token'] => {
+    const t = fightTokens.get(id);
+    if (!t) throw new Error('A token of the fight is missing.');
+    const last = lastHpChange(id);
+    return {
+      id: t.id, kind: t.kind, art: t.art, conditions: [...t.conditions],
+      hp: t.hp && hitPoints(t.hp), lastHpChange: last && hpChange(last), note: t.note,
+      unseen: whyUnseen(state, t),
+    };
+  };
+  return {
+    id: fight.id, mapId: fight.mapId, round: fight.round, turnId: fight.turnId,
+    entries: fight.entries.map((e) => ({
+      id: e.id, name: e.name ?? fightTokens.get(e.tokenId ?? '')?.name ?? '', score: e.score, out: e.out,
+      token: e.tokenId === null ? null : entryToken(e.tokenId),
+    })),
+    shownId: tableTurn(state) ? fight.shownId : null,
+  };
+}
 
 export interface DmParts {
   rev: number; state: CampaignState;
@@ -147,11 +195,14 @@ export interface DmParts {
   activity: DmActivity; lastTest: TestResult | null;
   /** From the sound desk, which builds it from named fields. */
   sound: DmSound;
+  lastHpChange(tokenId: string): HpChange | null;
+  handouts: DmHandouts;
 }
 
 export function dmView(p: DmParts): DmView {
   const { state: { campaign, maps, players, tokens }, open, tableMap, lastAreaChange } = p;
   const here = tokens.get(open.id) ?? [];
+  const { up } = p.handouts;
   const placed = new Set(here.map((t) => t.id));
   return {
     role: 'dm',
@@ -163,11 +214,13 @@ export function dmView(p: DmParts): DmView {
         gridId: open.play.gridId, grid: grid(open.play.grid),
         drawLines: open.play.drawLines, revealed: encodeSet(open.play.revealed),
       },
-      tokens: here.map((t) => dmToken(t, open)),
+      tokens: here.map((t) => dmToken(t, open, p.lastHpChange(t.id))),
       playersElsewhere: players.filter((t) => !placed.has(t.id)).map(({ id, name }) => ({ id, name })),
       lastAreaChange: lastAreaChange && { id: lastAreaChange.id, action: lastAreaChange.action },
     },
-    campaign: { edition: campaign.edition, playersMayMove: campaign.playersMayMove },
+    campaign: {
+      edition: campaign.edition, playersMayMove: campaign.playersMayMove, showBloodied: campaign.showBloodied,
+    },
     tableView: {
       mapId: tableMap.id,
       centre: point(tableMap.play?.centre ?? { x: 0, y: 0 }), scale: tableMap.play?.scale ?? 1,
@@ -185,5 +238,7 @@ export function dmView(p: DmParts): DmView {
     activity: dmActivity(p.activity),
     lastTest: p.lastTest && testResult(p.lastTest),
     sound: p.sound,
+    fight: dmFight(p.state, p.lastHpChange),
+    handouts: { list: p.handouts.list, up: up && { id: up.id, name: up.name, state: up.state } },
   };
 }

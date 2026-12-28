@@ -139,11 +139,14 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
         : view.tableCount > 1 ? TWO_TABLES : view.tableView.locked && !testing ? UNLOCK_FIRST : '';
       setText(el('fit-state'), view.fitState === 'done' ? 'Done' : 'Not done');
       const stopsVideo = view.sound.video?.onTable === true;
-      setText(el('fit-why'), tableProblem || (stopsVideo ? 'Table fit stops the video at the table.' : ''));
+      const up = view.handouts.up !== null;
+      const fitTakes = [stopsVideo ? 'stops the video at the table' : '', up ? 'takes the handout down' : '']
+        .filter(Boolean).join(' and ');
+      setText(el('fit-why'), tableProblem || (fitTakes ? `Table fit ${fitTakes}.` : ''));
       button('fit-open').disabled = !live || testing || tableProblem !== '';
 
       const soundProblem = tableProblem || (view.table?.audioReady ? '' : 'Press Start session on the table first.');
-      setText(el('test-why'), soundProblem);
+      setText(el('test-why'), soundProblem || (up && !testing ? 'The load test takes the handout down.' : ''));
       usable = live && soundProblem === '';
       button('test-start').disabled = !usable;
 

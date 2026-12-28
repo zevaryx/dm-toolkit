@@ -4,7 +4,8 @@ import {
 } from '../shared/fit.ts';
 import { summarise } from '../shared/loadtest.ts';
 import type {
-  Command, CornerIndex, Corners, DmActivity, DmView, ErrorCode, Fit, FitDraft, Point, Result, Screen,
+  Command, CornerIndex, Corners, DmActivity, DmView, ErrorCode, Fit, FitDraft, HandoutState, Point,
+  Result, Screen,
   ScreenCorner, TableActivity, TableStatus, TestPhase, TestReason, TestResult, TestSample,
 } from '../shared/protocol.ts';
 import { litArea, videoArea } from '../shared/table-view.ts';
@@ -43,6 +44,12 @@ export interface Setup {
   dmPart(): Pick<DmView, 'tableCount' | 'table' | 'fitState' | 'activity' | 'lastTest'> & { lit: Corners | null };
   /** Where the video lies at the table. Null unless one table has told its screen. */
   videoArea(corner: ScreenCorner): Corners | null;
+  /**
+   * How the handout at this address is doing: `failed` if any table says so, else `loading` if any
+   * is not there yet, else `shown`. Null without a table.
+   */
+  handoutState(address: string): HandoutState | null;
+  /** Not called when only the state of a handout changes: compare handoutState. */
   onChange(listener: (urgency: Urgency) => void): void;
   /** Called when fit or the load test has opened, before the views of it are sent. */
   onOpen(listener: (kind: 'fit' | 'test') => void): void;
@@ -74,6 +81,7 @@ type Activity = { kind: 'play' } | FitActivity | TestActivity;
 const OK: Result = { ok: true };
 const no = (error: ErrorCode): Result => ({ ok: false, error });
 
+/** But for the handout, which has no part in what is here. */
 function sameStatus(a: TableStatus, b: TableStatus): boolean {
   return a.screen.w === b.screen.w && a.screen.h === b.screen.h && a.screen.dpr === b.screen.dpr &&
     a.audioReady === b.audioReady && a.map === b.map;
@@ -353,8 +361,9 @@ export function createSetup(o: SetupOptions): Setup {
   function setStatus(connId: string, status: TableStatus): Result {
     const table = tables.get(connId);
     if (!table) return no('not-allowed');
-    if (table.status && sameStatus(table.status, status)) return OK;
+    const isSame = table.status !== null && sameStatus(table.status, status);
     table.status = status;
+    if (isSame) return OK;
     // With two tables no screen shows either status, so there is nothing to send.
     if (tables.size === 1) {
       matchDraftToScreen();
@@ -460,6 +469,12 @@ export function createSetup(o: SetupOptions): Setup {
         fitState: fit === null ? 'none' : usable ? 'done' : 'screen-changed',
         lit: drawn && litArea(drawn),
       };
+    },
+    handoutState(address) {
+      if (tables.size === 0) return null;
+      const states = [...tables.values()].map(({ status }) =>
+        (status?.handout?.id === address ? status.handout.state : 'loading'));
+      return states.includes('failed') ? 'failed' : states.includes('loading') ? 'loading' : 'shown';
     },
     videoArea(corner) {
       const [only] = tables.values();

@@ -3,10 +3,10 @@ import { beforeEach, mock, test } from 'node:test';
 import { createSetup, isSetupCommand } from '../../src/server/setup.ts';
 import type { Setup, SetupCommand, SetupState } from '../../src/server/setup.ts';
 import { defaultCorners } from '../../src/shared/fit.ts';
-import type { ErrorCode, Fit, FitDraft, Result, TableStatus } from '../../src/shared/protocol.ts';
+import type { ErrorCode, Fit, FitDraft, HandoutState, Result, TableStatus } from '../../src/shared/protocol.ts';
 
 const VIDEO = 'https://youtu.be/M7lc1UVf-VE';
-const FULL_HD: TableStatus = { screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready' };
+const FULL_HD: TableStatus = { screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready', handout: null };
 
 const savedFit = (): Fit => ({
   screen: { w: 1920, h: 1080 },
@@ -418,6 +418,29 @@ test('opening fit or the load test is told before the views are sent, and only i
   await ok(r.dm({ name: 'fit.cancel' }));
   await ok(r.dm({ name: 'test.start', url: null }));
   assert.deepEqual(heard, ['fit', 'views', 'views', 'test', 'views']);
+});
+
+test('the state of a handout: failed at any table, then loading, then shown; and it sends no views', async () => {
+  const r = rig();
+  const say = (connId: string, state: HandoutState, id = 'here'): unknown =>
+    r.setup.run(connId, { name: 'table.status', status: { ...FULL_HD, handout: { id, state } } });
+  assert.equal(r.setup.handoutState('here'), null, 'no table');
+  r.setup.tableJoined('t1');
+  assert.equal(r.setup.handoutState('here'), 'loading', 'it has said nothing yet');
+  say('t1', 'shown');
+  const before = r.changes;
+  for (const state of ['failed', 'loading', 'shown'] as const) {
+    say('t1', state);
+    assert.equal(r.setup.handoutState('here'), state);
+  }
+  assert.equal(r.changes, before);
+  assert.equal(r.setup.handoutState('another'), 'loading');
+  r.setup.tableJoined('t2');
+  assert.equal(r.setup.handoutState('here'), 'loading');
+  say('t2', 'failed');
+  assert.equal(r.setup.handoutState('here'), 'failed');
+  say('t2', 'shown');
+  assert.equal(r.setup.handoutState('here'), 'shown');
 });
 
 test('only fit, test and status commands belong here', () => {

@@ -9,16 +9,18 @@ A two-screen toolkit for in-person D&D: the DM controls the game from a laptop o
 - Keeps areas of a map hidden until you reveal them.
 - Adds player and monster tokens, with conditions. Players can move their own tokens with the table computer's mouse.
 - Measures distances, and moves, scales or locks what the table shows.
+- Runs initiative and turns, and keeps track of hit points. See [Run a fight](#run-a-fight).
+- Keeps your notes on maps and tokens. See [Notes](#notes).
+- Shows handouts (a picture or a short text) at the table. See [Handouts](#handouts).
 - Saves every change, and makes backups you can go back to.
 - Fits the picture to your table (**Table fit**) and checks whether the table computer is fast enough (**Load test**). Both are in the **Setup** tab.
 - Reconnects by itself after a Wi-Fi drop or a sleeping phone.
 
 It does **not** yet:
 
-- Track initiative or hit points, or keep notes and handouts (phase 4).
 - Let players use their own phones (phase 5).
 
-**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. The [table test](docs/table-test.md) is the checklist for trying these at your table.
+**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. Phase 4 (fights, notes and handouts) has not been tried on real devices yet. The [table test](docs/table-test.md) is the checklist for trying these at your table.
 
 ## What you need
 
@@ -57,7 +59,7 @@ Keep this window open. Press Ctrl+C to stop.
 
 On Windows, if a firewall question appears, allow access on **private networks**.
 
-## Update from phase 1 or 2
+## Update from an earlier phase
 
 Stop the app (Ctrl+C). In the `dm-toolkit` folder, run these one at a time:
 
@@ -67,7 +69,7 @@ npm install
 npm start
 ```
 
-The app makes a backup first, then adds the starter sounds. Your table fit and signed-in devices are kept. It makes a backup before any update that changes your saved data.
+The app makes a backup first, then updates your saved data. Coming from phase 1 or 2, it also adds the starter sounds. Your table fit and signed-in devices are kept. It makes a backup before any update that changes your saved data.
 
 Coming from phase 1, the sample map is fully revealed, and your token is where you left it, as a player named `Token`.
 
@@ -81,7 +83,7 @@ The app now also uses port 3001 (3444 with HTTPS), for YouTube. If you opened po
 
 The join code changes every time the app starts. With **Remember this device** ticked (the default), a device stays signed in for 180 days, across restarts.
 
-The DM page has the tools **Move**, **Measure**, **Areas** and **Table** above the map, and the tabs **Tokens**, **Sound**, **Maps** and **Setup**. On a phone, the tabs are at the bottom, with a **Map** tab.
+The DM page has the tools **Move**, **Measure**, **Areas** and **Table** above the map, and the tabs **Tokens**, **Initiative**, **Sound**, **Maps** and **Setup**. On a phone, the tabs are at the bottom, with a **Map** tab.
 
 ## Run a game
 
@@ -152,6 +154,55 @@ If a DM device shows `Sound is off on this device until you tap.` or `YouTube is
 ### Starter sounds
 
 The 27 starter sounds are music, ambience and effects. They are public domain (CC0). See [the credits](assets/sounds/CREDITS.md). If you delete some, **Add sound** shows **Put back starter sounds**.
+
+## Run a fight
+
+The app runs one fight at a time, on the map you have open when you start it. The fight and hit points are kept when the app restarts.
+
+1. **Start.** Open **Initiative** and press **New fight**. Tick who is in it. Type each player's total. Leave a monster's number empty and the app rolls, adding the **Modifier**. Monsters with the same name, such as `Goblin 1` and `Goblin 2`, share one roll. **Add a line** adds something with no token, such as a lair action.
+2. **Check the order.** Press **Make the order**. To change it, press **More**, then **Change order**. Then press **Start round 1**.
+3. **Take turns.** Press **Next turn**. It is on the **Initiative** tab and above the map. **Previous turn** goes back, but does not undo damage.
+4. **Change the fight.** Under **More**, **Add to fight** adds tokens that arrive late, and **End fight** clears the order. In **Change order**, **Take out** passes over a creature's turns. **Bring back** returns it.
+
+At the table, four arrowheads point at the token whose turn it is. Words such as `Kira's turn` show at both long edges. A monster shows its label, or `A monster's turn` if it has none.
+
+**On a hidden creature's turn, the table keeps showing the last turn.** The same goes for a line with no token. Your list says, for example, `The table still shows Kira's turn.`
+
+### Hit points
+
+Hit points are optional. Type them in **Hit points** when you add a token. For a token you already have, tap it with the **Move** tool, press **Hit points**, type the maximum and press **Set maximum**.
+
+- **Damage or heal.** Press the creature's row in **Initiative**, or tap its token and press **Hit points**. Type the number, then press **Damage** or **Heal**. **Temporary** gives temporary hit points.
+- **Several at once.** Press **Several tokens** (in **Tokens** or **Initiative**). Tick who is hit, press **Half** for those who take half, then press **Hit points for …**.
+- **Undo** takes back the last change. It is gone after a restart.
+- **At 0** nothing happens by itself. On the **Hit points** screen, **Take out** takes a creature out of the fight.
+
+Players never see the numbers. To let them see the word `Bloodied` on tokens at half their hit points or fewer, open **Setup** and switch on **Show Bloodied to players**. It is off to begin with.
+
+## Notes
+
+Only you see notes. A token or a map can have one.
+
+- **A map:** press the note button at the top right of the map.
+- **A token:** tap it with the **Move** tool and press **Note**.
+
+Just type. The note saves by itself and then says `Saved.` Wait for that before you close the page. If something is not saved yet, **Sign out this device** asks first, because signing out drops it.
+
+If you changed the same note on two devices, the app asks which to keep: **Use that one** or **Keep mine**. Deleting a token or a map deletes its note.
+
+## Handouts
+
+A handout is a picture or a short text that covers the map at the table, such as a letter or a portrait.
+
+1. Open **Maps** and choose **Handouts** at the top. Press **Add handout**.
+2. **For a picture,** press **Choose a picture**, or **Take a photo** on a phone or tablet. Type a name and press **Add**.
+   **For a text,** choose **Text**, type the name and up to 600 characters, and press **Add**.
+3. Check the preview, then press **Show at table**. To remove it, press **Take down**, which is at the top of every tab while a handout is up.
+
+- A text shows twice, once for each long side of the table. A picture shows once. Press **Turn** to face it toward someone.
+- While a handout is up, players see no map or turn words and cannot move tokens. A video at the table stays in view.
+- Players do not see handout names.
+- **After a restart, no handout is up.** **Table fit** and **Load test** also take it down.
 
 ## Table display on a Raspberry Pi
 
@@ -345,7 +396,10 @@ If the laptop's address changes, make the certificate again.
 - The table page is never sent sound names, tags, file names or your library. It does get the sounds that play there, and can fetch a sound it has played again until the app restarts, the sound is deleted or a backup is restored.
 - The table page is sent nothing about a video that plays on your laptop. A video with **Show on the table** ticked shows the video and its title to everyone who can see the table.
 - Sound plays on one table page only. If someone else opens the table page before your table computer does, the sound goes to their screen. The DM page then warns `Two table displays are open. Close one.` once both are open.
-- Map names, sound names and monsters' private names are shown only on the DM page. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read them and other DM traffic, including hidden things.
+- Hit points, initiative numbers, the order, the round and notes are never sent to the table page. The one exception is the word `Bloodied`, if you switch it on.
+- The table page is not told about a hidden creature's turn. Players may still guess from a long wait, or when the turn mark goes and no new one appears. A player's token that they have seen before still gets the turn words if it moves out of sight, unless you hide it from players.
+- The table page gets only the handout that is up, never its name. Anyone who opens the table page can see it. The copy of a photo sent to the table does not include where or when it was taken. The original stays on the laptop.
+- Map names, sound names, handout names and monsters' private names are shown only on the DM page. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read them and other DM traffic, including notes and hidden things.
 
 ## Your data
 
@@ -353,8 +407,8 @@ The app saves each change as you make it, in the `data` folder inside `dm-toolki
 
 | Name | Holds |
 |---|---|
-| `campaign.db` | Maps, tokens, hidden areas, what the table shows, and the sound library |
-| `pictures` | Map pictures |
+| `campaign.db` | Maps, tokens, hidden areas, hit points, the fight, notes, handouts, what the table shows, and the sound library |
+| `pictures` | Map and handout pictures |
 | `sounds` | Sound files you uploaded |
 | `backups` | Backups |
 | `state.json` | Table fit, last load test result |
@@ -364,11 +418,11 @@ None of this is encrypted.
 
 ### Backups and restore
 
-A backup holds your maps, tokens and hidden areas at one moment. The app makes one before a restore and before an update that changes saved data. To make one yourself, open **Setup** and press **Make backup now**. It does not make them on a timer.
+A backup holds your maps, tokens, hidden areas, hit points, notes, the fight and your handouts at one moment, but not the handout pictures. The app makes one before a restore and before an update that changes saved data. To make one yourself, open **Setup** and press **Make backup now**. It does not make them on a timer.
 
 Sound files are not copied into backups. Restoring a backup stops all sound and keeps your current sound library. A sound you added since the backup stays, and a deleted one does not come back. (The one exception: if the current data is too damaged to read, you get the backup's library.)
 
-Backups use the pictures in `data/pictures` and are on the same laptop. To protect against a lost or broken laptop, stop the app and copy the whole `data` folder somewhere else.
+Backups use the map and handout pictures in `data/pictures` and are on the same laptop. Restoring takes down any handout. To protect against a lost or broken laptop, stop the app and copy the whole `data` folder somewhere else.
 
 To go back, press **Restore** next to a backup in **Setup** (unlock the table view first). Table fit and signed-in devices do not change.
 
@@ -383,7 +437,7 @@ npm start -- --restore 2026-05-03T19-40-12-345Z.made-by-you.db
 
 ### Free up space
 
-The app never deletes backups. A deleted map's picture stays on disk while a backup still uses it. A deleted sound's file stays in `data/sounds` while a backup still names it. To free space, stop the app, delete the backups you no longer need from `data/backups`, and delete any `data/unreadable-…` folders. These hold copies of old or damaged data kept during a restore, and while one exists no old pictures or sounds are removed. Then start the app, which removes the unused files. What you delete cannot be brought back.
+The app never deletes backups. A deleted map's or handout's picture stays on disk while a backup still uses it. A deleted sound's file stays in `data/sounds` while a backup still names it. To free space, stop the app, delete the backups you no longer need from `data/backups`, and delete any `data/unreadable-…` folders. These hold copies of old or damaged data kept during a restore, and while one exists no old pictures or sounds are removed. Then start the app, which removes the unused files. What you delete cannot be brought back.
 
 ### Reset
 
@@ -397,6 +451,8 @@ If the app cannot read `state.json` or `devices.json`, it renames it to end in `
 - Up to 12000 pixels on the longest side, and 100 million pixels in total.
 - A grid can be up to 200 x 200 squares.
 - Up to 100 maps, and 200 tokens on one map.
+- Handout pictures have the same file types and size limits. Up to 200 handouts.
+- A note can have up to 5,000 characters.
 
 ## Troubleshooting
 
@@ -475,4 +531,4 @@ npm run test:e2e                   # browser tests
 npm run test:kiosk   # Pi setup script tests (needs bash)
 ```
 
-Design notes are in [docs/design](docs/design/phase-3.md).
+Design notes are in [docs/design](docs/design/phase-4.md).

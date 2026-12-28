@@ -21,6 +21,9 @@ export function text(row: Row, name: string): string {
   if (typeof value !== 'string') throw wrong(name);
   return value;
 }
+export function textOrNull(row: Row, name: string): string | null {
+  return row[name] === null ? null : text(row, name);
+}
 export function num(row: Row, name: string): number {
   const value = row[name];
   if (typeof value !== 'number' || !Number.isFinite(value)) throw wrong(name);

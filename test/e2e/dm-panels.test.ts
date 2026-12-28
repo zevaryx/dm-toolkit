@@ -560,7 +560,7 @@ test('the edition is saved, and a backup brings a deleted token back', async (t)
   const restore = backups.getByRole('button', { name: /^Restore \d+ \w+, \d\d:\d\d$/ }).last();
   d.wire.failNext('backup.restore', 'save-failed');
   await restore.click();
-  await dialog.getByText(/^Go back to \d+ \w+, \d\d:\d\d\? Maps, tokens and hidden areas/).waitFor();
+  await dialog.getByText(/^Go back to \d+ \w+, \d\d:\d\d\? Maps, tokens, hit points, notes, the fight, handouts and hidden areas return to that time/).waitFor();
   assert.equal(await focused(dialog.getByRole('button', { name: 'Keep current' })), true);
   await press(dialog, 'Restore');
   await backups.getByText('Could not restore. Nothing was changed.').waitFor();
@@ -652,7 +652,7 @@ test('players who do not fit the map are named', async (t) => {
   };
   const mapId = d.view().open.id;
   for (const [text, size] of [['Tom', 'medium'], ['Kira', 'gargantuan']] as const) {
-    await must({ name: 'token.add', mapId, kind: 'player', art: 'fighter', text, label: '', size, count: 1, near: { col: 5, row: 5 } });
+    await must({ name: 'token.add', mapId, kind: 'player', art: 'fighter', text, label: '', size, count: 1, near: { col: 5, row: 5 }, hp: null });
   }
   const small = await must({ name: 'map.starter', starterId: 'cave' });
   await until(() => d.view().maps.some((m) => m.id === small), 'the cave');

@@ -12,6 +12,7 @@ import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Browser, BrowserContextOptions, Locator, Page } from 'playwright';
 import { WebSocket } from 'ws';
+import { makeOlder } from '../server/old-campaign.ts';
 import {
   HD, joinAsDm, openPage, pictureReady, sleep, startBrowser, startProxy, startServer, tempDir, until,
 } from './real-helpers.ts';
@@ -832,12 +833,11 @@ describe('sound at the table', { concurrency: 4 }, () => {
   test('the 27 starter sounds come with a first start and an update from version 1, and all decode', async (t) => {
     const server = await startServer(t);
     await server.stop();
-    // Version 1 is today's database without the two tables that version 2 adds.
     const db = new DatabaseSync(join(server.dataDir, 'campaign.db'));
     const count = db.prepare('SELECT count(*) AS n FROM sound').get()?.['n'];
-    db.exec('DROP TABLE sound; DROP TABLE sound_settings; PRAGMA user_version = 1');
     db.close();
     assert.equal(count, 27, 'after the first start');
+    await makeOlder(server.dataDir, 1);
     await server.start();
     assert.ok(server.lines.some((line) => /before-update/.test(line)), server.lines.join('\n'));
 

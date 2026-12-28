@@ -1,0 +1,57 @@
+/* Handouts: the list and screens in the Maps tab (panels.css has the rest), and the bar under the header. */
+#maps .ho-what { margin-bottom: 16px; }
+#maps .ho-what legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#maps .ho > .pn-note:empty { display: none; }
+/* One cell of the box's own size, or a tall picture makes it as tall as itself and is cut. */
+#maps .ho-thumb { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
+/* The whole picture, on the thumbnail's black: a cut one may lose the faces. Beats .pn-thumb img in panels.css. */
+#maps .ho-thumb.pn-thumb img { object-fit: contain; }
+#maps .ho-thumb .pn-icon { width: 32px; height: 32px; color: var(--muted); }
+#maps .ho-thumb [hidden] { display: none; }
+#maps .ho .pn-title + .pn-button { width: 100%; }
+#maps .ho .pn-map > .pn-actions { flex-wrap: wrap; }
+
+#maps .ho .pn-choice { margin-bottom: 16px; }
+#maps .ho .pn-choice legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#maps .ho-pick { display: flex; flex-direction: column; gap: 8px; }
+#maps .ho-pick .pn-hint { margin: -2px 0 4px; }
+#maps .ho-chosen { display: block; max-width: 100%; max-height: 200px; margin: 0 auto; object-fit: contain; background: #000; border-radius: 6px; }
+
+#maps .ho-page { display: flex; flex-direction: column; gap: 14px; }
+#maps .ho-page .pn-hint { margin: 0; }
+#maps .ho-page > .pn-error:empty { display: none; }
+#maps .ho-main { width: 100%; min-height: 52px; }
+#maps .ho-turn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+#maps .ho-saved { flex: 1; min-width: 0; }
+#maps .ho-page form .pn-primary { margin-left: auto; }
+#maps .ho-end { padding-top: 16px; border-top: 1px solid var(--line); }
+
+.ho-preview { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.ho-top { font-size: .75rem; font-weight: 700; letter-spacing: .1em; color: var(--muted); }
+.ho-screen {
+  position: relative; width: 100%; overflow: hidden; background: #000; border: 1px solid var(--border);
+  border-top: 3px solid var(--muted); border-radius: 4px;
+}
+.ho-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; direction: ltr; }
+.ho-stage > * { position: absolute; }
+.ho-stage img { max-width: none; }
+.ho-words { display: flex; flex-direction: column; justify-content: center; overflow: hidden; color: #fff; }
+.ho-words > div { white-space: pre-wrap; overflow-wrap: anywhere; text-align: center; line-height: 1.2; }
+.ho-turned { transform: rotate(180deg); }
+.ho-measure { position: fixed; left: 0; top: 0; visibility: hidden; pointer-events: none; z-index: -1; }
+
+#handout-bar {
+  display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); padding: var(--s1) var(--s3);
+  background: var(--tint); border-bottom: 1px solid var(--accent);
+}
+#handout-bar[data-failed] { border-bottom-color: var(--warn); }
+#handout-bar p { margin: 0; overflow-wrap: anywhere; font-size: var(--t-small); }
+#handout-bar .ho-bar-text { flex: 1 1 12rem; min-width: 0; font-weight: 600; }
+#handout-bar .ho-bar-actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-left: auto; }
+#handout-bar .ho-bar-error { flex-basis: 100%; color: var(--error); font-weight: 600; }
+#handout-bar .ho-bar-error:empty { display: none; }
+#handout-bar .pn-icon { width: 20px; height: 20px; }
+/* The bar's words may take a whole row on a short screen held sideways. */
+@media (max-width: 899px) and (orientation: landscape) {
+  #handout-bar { padding-block: 0; }
+}

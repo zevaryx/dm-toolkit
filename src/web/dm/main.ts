@@ -6,21 +6,28 @@ import type { ConnStatus, Connection } from '../common/connection.ts';
 import { createAreas } from './areas.ts';
 import { createCampaignPanel } from './campaign-panel.ts';
 import type { DmContext, Tab } from './context.ts';
-import { announce, button, el, setText, setUpDialog } from './dom.ts';
+import { announce, ask, button, el, setText, setUpDialog } from './dom.ts';
+import { createFightPanel } from './fight-panel.ts';
 import { createFit } from './fit.ts';
 import type { Ask } from './fit.ts';
+import { createHandoutBar } from './handout-bar.ts';
+import { createHpSheet } from './hp-sheet.ts';
 import { createJoin, readSession } from './join.ts';
 import { createMoveTool } from './map.ts';
 import { createMapsPanel } from './maps-panel.ts';
 import { createMeasure } from './measure.ts';
-import { isWide, onWidth, STORAGE_FAILED, WIDE } from './panel-ui.ts';
+import { createMessage } from './message.ts';
+import { createNoteSheet } from './note-sheet.ts';
+import { ignoreSecondPress, isWide, onWidth, STORAGE_FAILED, WIDE } from './panel-ui.ts';
 import { createSetup } from './setup.ts';
+import { closeSheet } from './sheet.ts';
 import { createSoundPanel } from './sound-panel.ts';
 import { createStage } from './stage.ts';
 import { createTableTool, showAtTable } from './table-tool.ts';
 import { createTokensPanel } from './tokens-panel.ts';
 import { createTools, UNLOCK_FIRST } from './tools.ts';
 import type { Tools } from './tools.ts';
+import { createTurnStrip } from './turn-strip.ts';
 
 /** A drop shorter than this is not shown, so waking a phone looks seamless. */
 const QUIET_MS = 1000;
@@ -28,7 +35,9 @@ const QUIET_MS = 1000;
 const OFFLINE_MS = 5000;
 const SAVED_MS = 5000;
 const NOTICE_MS = 10_000;
-const TABS: readonly Tab[] = ['map', 'tokens', 'sound', 'maps', 'setup'];
+const IN_FLIGHT_MS = 1000;
+const UNSAVED = 'Notes or handout changes that are not saved yet will be lost.';
+const TABS: readonly Tab[] = ['map', 'tokens', 'fight', 'sound', 'maps', 'setup'];
 
 type Link = 'live' | 'quiet' | 'reconnecting' | 'offline';
 
@@ -40,6 +49,8 @@ let savedTimer = 0;
 let wasFitting = false;
 let everLost = false;
 let signingOut = false;
+/** When a sign-out got no answer. The server may have done it all the same. */
+let signOutLostAt: number | null = null;
 /** The map this device wants open. The server forgets it when the connection is lost. */
 let wantedMap: string | null = null;
 let opening = false;
@@ -60,6 +71,7 @@ const isLive = (): boolean => link === 'live' || (link === 'quiet' && view !== n
 
 setUpDialog();
 const stage = createStage();
+const message = createMessage(el('message'));
 const ctx: DmContext = {
   send,
   view: () => view,
@@ -75,21 +87,36 @@ const ctx: DmContext = {
     return stage.nearestSquare({ x: w / 2, y: h / 2 });
   },
   showTab,
+  openHitPoints: (tokenIds, halfIds = []) => hpSheet.open(tokenIds, halfIds),
+  openNote: (at) => noteSheet.open(at),
+  editToken: (tokenId) => tokensPanel.open(tokenId),
+  message: (text, actions) => message.show(text, actions),
   stage,
 };
+const hpSheet = createHpSheet(ctx);
+const noteSheet = createNoteSheet(ctx);
 const parts = { ctx, stage };
 const isOn = (name: ReturnType<Tools['current']>) => (): boolean => tools?.current() === name;
 let tools: Tools | null = null;
-const moveTool = createMoveTool(parts, () => tools === null || tools.current() === 'move', (tokenId) => {
-  tokensPanel.open(tokenId);
-  showTab('tokens');
-});
+const moveTool = createMoveTool(parts, () => tools === null || tools.current() === 'move', (tokenId) => ctx.editToken(tokenId));
 const measure = createMeasure(parts, isOn('measure'));
 tools = createTools(parts, {
   move: moveTool, measure, areas: createAreas(parts, isOn('areas')), table: createTableTool(parts, isOn('table'), notify),
 });
 tools.render();
+createHandoutBar(el('handout-bar'), ctx);
+createTurnStrip(el('turn-strip'), ctx);
+button('map-note').addEventListener('click', ignoreSecondPress);
+button('map-note').addEventListener('click', () => {
+  if (view) ctx.openNote({ kind: 'map', id: view.open.id });
+});
+function renderMapNote(now: DmView): void {
+  const hasNote = (now.maps.find((m) => m.id === now.open.id)?.note ?? null) !== null;
+  button('map-note').toggleAttribute('data-on', hasNote);
+  button('map-note').setAttribute('aria-label', hasNote ? 'Map note, has a note' : 'Map note');
+}
 const tokensPanel = createTokensPanel(el('tokens'), ctx);
+createFightPanel(el('fight'), ctx);
 /** The page's one player. It stays outside the tabs, so that a video is never taken out of the page. */
 const output = createOutput({
   videoHost: el('youtube'),
@@ -98,7 +125,7 @@ const output = createOutput({
   room: WIDE,
 });
 const soundPanel = createSoundPanel(el('sound'), ctx, output);
-createMapsPanel(el('maps'), el('grid-steps'), ctx);
+const mapsPanel = createMapsPanel(el('maps'), el('grid-steps'), ctx);
 createCampaignPanel(el('campaign'), el('backups'), ctx);
 const setup = createSetup(send, () => {
   showTab('setup');
@@ -118,6 +145,10 @@ const join = createJoin(start);
 let shownTab: Tab = 'map';
 let panelTab: Exclude<Tab, 'map'> = 'tokens';
 function showTab(tab: Tab): void {
+  closeSheet();
+  placeTab(tab);
+}
+function placeTab(tab: Tab): void {
   const hadSound = !el('sound').hidden && el('app').dataset['tab'] !== 'map';
   shownTab = tab;
   if (tab !== 'map') panelTab = tab;
@@ -132,7 +163,7 @@ function showTab(tab: Tab): void {
   if (hasSound && !hadSound) soundPanel.shown();
   if (!hasSound && hadSound) soundPanel.left();
 }
-onWidth(() => showTab(shownTab));
+onWidth(() => placeTab(shownTab));
 
 /** A message on every tab that goes by itself. */
 function notify(text: string): void {
@@ -218,6 +249,7 @@ function render(): void {
   el('notice-storage').hidden = !view.storageFailed;
   setText(el('notice-storage'), view.storageFailed ? STORAGE_FAILED : '');
   renderOther(view);
+  renderMapNote(view);
   renderSoundOff(view);
   setup.update(view, live || link === 'quiet');
   fit.update(view, live || link === 'quiet');
@@ -229,7 +261,13 @@ function render(): void {
 function onStatus(status: ConnStatus): void {
   if (status.state === 'signed-out') {
     signedOut(signingOut ? 'none' : 'expired');
+    // The answer to the sign-out was lost, and this is the first sign that it was done.
+    if (signingOut && signOutLostAt !== null) window.location.reload();
     return;
+  }
+  if (status.state === 'connected') {
+    noteSheet.connected();
+    stillSignedIn();
   }
   // "connected" changes nothing yet: the picture is current only once a view arrives.
   if (status.state === 'connected') return;
@@ -260,7 +298,16 @@ function onStatus(status: ConnStatus): void {
   render();
 }
 
+/** The server still talks to this device, so a sign-out without an answer did not happen. */
+function stillSignedIn(): void {
+  // What the server sent before it closed the connection may still be on its way for a moment.
+  if (signOutLostAt === null || performance.now() - signOutLostAt < IN_FLIGHT_MS) return;
+  signOutLostAt = null;
+  signingOut = false;
+}
+
 function onView(next: DmView, lateMs = 0): void {
+  stillSignedIn();
   output.lost(null);
   output.update(next.sound.out, lateMs);
   if (wantedMap !== null && next.open.id !== wantedMap) {
@@ -314,11 +361,18 @@ function start(): void {
   showTab('map');
   link = 'quiet';
   view = null;
-  connection = connect({ role: 'dm', onView, onStatus });
+  connection = connect({ role: 'dm', onView, onStatus, onBeat: stillSignedIn });
 }
 
 function signedOut(state: 'none' | 'expired'): void {
   window.clearTimeout(linkTimer);
+  if (state === 'none') {
+    noteSheet.forget();
+    mapsPanel.forget();
+  } else {
+    noteSheet.signedOut();
+  }
+  closeSheet();
   const old = connection;
   connection = null;
   old?.close();
@@ -329,6 +383,7 @@ function signedOut(state: 'none' | 'expired'): void {
   wantedMap = null;
   wasFitting = false;
   notify('');
+  message.hide();
   el('app').hidden = true;
   join.show(state);
 }
@@ -337,20 +392,36 @@ button('try-now').addEventListener('click', () => connection?.retryNow());
 for (const name of TABS) button(`tab-${name}`).addEventListener('click', () => showTab(name));
 button('fit-open').addEventListener('click', () => void send({ name: 'fit.open' }));
 button('sign-out').addEventListener('click', async () => {
+  if ((noteSheet.unsaved() || mapsPanel.unsaved())
+    && !(await ask(`Sign out this device? ${UNSAVED}`, 'Stay signed in', 'Sign out'))) return;
   // The server closes this device's sockets as it signs out; that must not read as "expired".
   signingOut = true;
+  signOutLostAt = null;
   setText(el('signout-error'), '');
-  const failed = (): void => setText(el('signout-error'), 'Not sent. Try again.');
+  /** The answer may be lost although the server has signed this device out and closed its connection. */
+  const lost = (): void => {
+    if (!connection) window.location.reload();
+    else {
+      // The connection may still be about to close: until it does, or proves live, it is a sign-out.
+      signOutLostAt = performance.now();
+      setText(el('signout-error'), 'Not sent. Try again.');
+    }
+  };
   try {
     const response = await fetch('/api/signout', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
     });
-    if (response.ok) signedOut('none');
-    else failed();
+    if (response.ok) {
+      signedOut('none');
+      // Nothing of the campaign stays in the page's memory for whoever has the device next.
+      window.location.reload();
+    } else {
+      signingOut = false;
+      setText(el('signout-error'), 'Not sent. Try again.');
+    }
   } catch {
-    failed();
+    lost();
   }
-  signingOut = false;
 });
 
 const session = await readSession();

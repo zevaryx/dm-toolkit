@@ -8,7 +8,7 @@ import { callerOf, isAllowedHost } from './network.ts';
 import type { Caller } from './network.ts';
 import { messageOf } from './store.ts';
 
-const MAX_BODY_BYTES = 1024;
+const MAX_JOIN_BYTES = 1024;
 /** For the whole body of any request. An accepted upload gets more, through giveBodyTime. */
 export const BODY_TIME_MS = 10_000;
 /** How long a refused client may go on sending, so that it can read the answer. */
@@ -153,13 +153,13 @@ export function sendFile(req: IncomingMessage, res: ServerResponse, file: Static
 }
 
 /** Null if it is larger than allowed. Rejects if the client goes away. */
-function readBody(req: IncomingMessage): Promise<string | null> {
+function readBody(req: IncomingMessage, maxBytes: number): Promise<string | null> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     const add = (chunk: Buffer): void => {
       size += chunk.length;
-      if (size <= MAX_BODY_BYTES) return void chunks.push(chunk);
+      if (size <= maxBytes) return void chunks.push(chunk);
       req.off('data', add);
       resolve(null);
     };
@@ -168,6 +168,23 @@ function readBody(req: IncomingMessage): Promise<string | null> {
     req.on('error', reject);
     req.on('close', () => reject(new Error('The request was cut short.')));
   });
+}
+
+/** The JSON text of a body, or null after answering the request because it cannot be used. */
+export async function acceptBody(
+  req: IncomingMessage, res: ServerResponse, maxBytes: number,
+): Promise<string | null> {
+  const text = await readBody(req, maxBytes);
+  if (text === null) {
+    answerText(req, res, 413, 'Too large');
+    return null;
+  }
+  const type = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
+  if (text !== '' && type !== 'application/json') {
+    answerText(req, res, 415, 'Send application/json');
+    return null;
+  }
+  return text;
 }
 
 function parseJoin(text: string): { code: unknown; remember: boolean } | null {
@@ -186,25 +203,10 @@ function parseJoin(text: string): { code: unknown; remember: boolean } | null {
 export function createHttp(o: HttpOptions): {
   handle(req: IncomingMessage, res: ServerResponse, secure: boolean): void;
 } {
-  /** The body, or null after answering the request because it cannot be used. */
-  async function acceptBody(req: IncomingMessage, res: ServerResponse): Promise<string | null> {
-    const text = await readBody(req);
-    if (text === null) {
-      answerText(req, res, 413, 'Too large');
-      return null;
-    }
-    const type = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
-    if (text !== '' && type !== 'application/json') {
-      answerText(req, res, 415, 'Send application/json');
-      return null;
-    }
-    return text;
-  }
-
   async function join(
     req: IncomingMessage, res: ServerResponse, secure: boolean, caller: Caller,
   ): Promise<void> {
-    const text = await acceptBody(req, res);
+    const text = await acceptBody(req, res, MAX_JOIN_BYTES);
     if (text === null) return;
     const body = parseJoin(text);
     if (!body) return answerText(req, res, 400, 'Bad request');
@@ -222,7 +224,7 @@ export function createHttp(o: HttpOptions): {
   }
 
   async function signOut(req: IncomingMessage, res: ServerResponse, secure: boolean): Promise<void> {
-    if ((await acceptBody(req, res)) === null) return;
+    if ((await acceptBody(req, res, MAX_JOIN_BYTES)) === null) return;
     const device = o.auth.check(req.headers.cookie, secure);
     if ('id' in device) {
       o.auth.remove(device.id);

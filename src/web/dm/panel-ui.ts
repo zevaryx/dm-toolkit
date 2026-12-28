@@ -1,5 +1,5 @@
 /** Building blocks shared by the panels. */
-import type { ErrorCode, TokenKind, TokenSize } from '../../shared/protocol.ts';
+import type { Condition, ErrorCode, TokenKind, TokenSize } from '../../shared/protocol.ts';
 import { announce, ignoreHeldEnter, setText } from './dom.ts';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -32,6 +32,10 @@ const ERRORS: Errors = {
   'video-gone': 'This video is private or was removed.',
   'no-laptop': 'Open this app on your laptop to play YouTube, or tick Show on the table.',
   'laptop-blocked': 'YouTube needs a tap on your laptop. Open the app there and press Turn on sound.',
+  'no-fight': 'There is no fight now.',
+  'no-hp': 'No hit points yet. Set the maximum first.',
+  'unknown-handout': 'This handout was deleted.',
+  'bad-text': 'Enter a text.',
 };
 
 export function errorText(error: ErrorCode | 'lost', special: Errors = {}): string {
@@ -90,6 +94,17 @@ const ICONS = {
   link: 'M14 4h6v6M20 4l-9 9M10 5H4v15h15v-6',
   road: 'M9 4L4 20M15 4l5 16M12 5v2M12 11v2.5M12 17.5V20',
   temple: 'M3 9l9-5 9 5zM5 9v9M10 9v9M14 9v9M19 9v9M3 20h18',
+  note: 'M5 3h10l4 4v14H5zM15 3v4h4M8.5 12h7M8.5 16h5',
+  damage: 'M20 4L9 15M20 4h-4L7 13M20 4v4l-9 9M5 12l7 7M8.5 15.5L4 20',
+  heal: 'M12 20C6 15.5 3 12.5 3 8.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 9 1.8c0 3.7-3 6.7-9 11.2zM12 9.5v5M9.5 12h5',
+  erase: 'M8 5h13v14H8l-6-7zM11.5 9l6 6M17.5 9l-6 6',
+  undo: 'M8 5L4 9l4 4M4 9h10a5.5 5.5 0 0 1 0 11H8',
+  now: 'M4 12h15M13 6l6 6-6 6',
+  up: 'M6 15l6-6 6 6',
+  down: 'M6 9l6 6 6-6',
+  text: 'M5 7V4h14v3M12 4v16M9 20h6',
+  turn: 'M4 11h11v10H4zM8 5h7a5 5 0 0 1 5 5v3M17 10.5l3 3 3-3',
+  camera: 'M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
 } as const;
 export type IconName = keyof typeof ICONS;
 
@@ -273,6 +288,7 @@ export function keyedList<T extends { id: string }>(
   return {
     row: (id) => rows.get(id),
     update(items) {
+      const active = document.activeElement;
       const wanted = new Set(items.map((item) => item.id));
       for (const [id, row] of rows) {
         if (wanted.has(id)) continue;
@@ -290,6 +306,10 @@ export function keyedList<T extends { id: string }>(
         if (row.element === at) at = at.nextElementSibling;
         else list.insertBefore(row.element, at);
       }
+      // A row that was moved in the page has lost the focus.
+      if (active instanceof HTMLElement && active !== document.activeElement && list.contains(active)) {
+        active.focus({ preventScroll: true });
+      }
     },
   };
 }
@@ -303,6 +323,19 @@ export function screenTitle(text: string, backTo: string, back: () => void): {
 }
 
 export const sizeName = (size: TokenSize): string => `${size.charAt(0).toUpperCase()}${size.slice(1)}`;
+
+export const conditionName = (c: Condition): string => `${c.charAt(0).toUpperCase()}${c.slice(1)}`;
+
+/** `Kira`, `Kira and Tom`, `Kira, Tom and Ash`. */
+export const nameList = (names: readonly string[]): string =>
+  (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** Null unless it is a whole number within the limits. */
+export function wholeNumber(text: string, min: number, max: number): number | null {
+  const typed = text.trim().replace('\u2212', '-');
+  const n = /^[+-]?\d{1,6}$/.test(typed) ? Number(typed) : NaN;
+  return n >= min && n <= max ? n + 0 : null;
+}
 
 export interface Art { element: HTMLElement; set(art: string, kind: TokenKind, faded: boolean): void }
 
@@ -325,3 +358,26 @@ export function tokenArt(): Art {
 export const WIDE = window.matchMedia('(min-width: 900px)');
 export const isWide = (): boolean => WIDE.matches;
 export const onWidth = (run: () => void): void => WIDE.addEventListener('change', run);
+
+const SECOND_PRESS_MS = 300;
+const SAME_PLACE_PX = 24;
+let pressed = { until: 0, x: 0, y: 0 };
+function dropSecondPress(e: Event): void {
+  if (!(e instanceof MouseEvent) || performance.now() > pressed.until) return;
+  if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > SAME_PLACE_PX) return;
+  // The rest of this press belongs to it.
+  if (e.type === 'pointerdown') pressed.until = performance.now() + SECOND_PRESS_MS;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}
+for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click']) {
+  window.addEventListener(type, dropSecondPress, { capture: true });
+}
+
+/**
+ * For a press that puts another screen under the finger. The second press of a double tap must not
+ * work whatever is there now, such as a digit, a row or a square of the map.
+ */
+export function ignoreSecondPress(e: MouseEvent): void {
+  if (e.detail > 0) pressed = { until: performance.now() + SECOND_PRESS_MS, x: e.clientX, y: e.clientY };
+}
