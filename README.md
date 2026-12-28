@@ -17,9 +17,11 @@ A two-screen toolkit for in-person D&D: the DM controls the game from a laptop o
 - Fits the picture to your table (**Table fit**) and checks whether the table computer is fast enough (**Load test**). Both are in the **Setup** tab.
 - Reconnects by itself after a Wi-Fi drop or a sleeping phone.
 
-**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. Phase 4 (fights, notes and handouts) and phase 5 (player phones) have not been tried on real devices yet. The [table test](docs/table-test.md) is the checklist for trying these at your table.
+**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. Phase 4 (fights, notes and handouts) and phase 5 (player phones) have not been tried on real devices yet. Phase 7 (installers, password, public address and Docker) has not been tried on a real Windows computer, Mac, home server or router. The [table test](docs/table-test.md) is the checklist for trying these at your table.
 
 ## What you need
+
+If you install the app with the [install guide](docs/install.md) or the [self-host guide](docs/self-host.md), you do not need Node.js or Git.
 
 - A laptop (Windows, macOS or Linux) with [Node.js](https://nodejs.org) 22.18 or newer (24 or 26 advised) and [Git](https://git-scm.com). To check your Node version, run `node --version`.
 - A table computer connected to the projector. This guide uses a Raspberry Pi 4. [Other computers](#table-display-on-another-computer) work too.
@@ -28,6 +30,16 @@ A two-screen toolkit for in-person D&D: the DM controls the game from a laptop o
 - Optional: a phone for the DM, and one for each player.
 
 ## Start the app
+
+**New here?** Follow one of these guides instead of the steps below:
+
+- [Install on Windows, macOS or Linux](docs/install.md)
+- [Run it on a Linux home server with Docker](docs/self-host.md)
+
+<!-- Delete the next line once the repository is public and the first release is out. -->
+The downloads in these guides work only after the repository is public and the first release is out. Neither has happened yet.
+
+The steps below are for people who work from the code.
 
 On the laptop, open a terminal (a window where you type commands) and run these one at a time:
 
@@ -58,6 +70,8 @@ On Windows, if a firewall question appears, allow access on **private networks**
 
 ## Update from an earlier phase
 
+This is for the code. To update an installed app, see [Update](docs/install.md#update). For Docker, see [Update](docs/self-host.md#update). To switch from the code to the installed app, see [Move your data](docs/install.md#move-your-data).
+
 Stop the app (Ctrl+C). In the `dm-toolkit` folder, run these one at a time:
 
 ```sh
@@ -81,6 +95,8 @@ The app now also uses port 3001 (3444 with HTTPS), for YouTube. If you opened po
 3. On the phone, connect to the same Wi-Fi, open the phone address the app printed, and join with the same code.
 
 The join code changes every time the app starts. With **Remember this device** ticked (the default), a device stays signed in for 180 days, across restarts.
+
+**Password (optional).** To sign in with your own password instead of the code, open **Setup** and, under **DM password**, press **Set a password**. It needs 12 to 128 characters. Setting or changing it signs out your other DM devices. To go back to the code, stop the app and run `npm start -- --reset-password` once, then start as usual.
 
 The DM page has the tools **Move**, **Measure**, **Areas** and **Table** above the map, and the tabs **Tokens**, **Initiative**, **Sound**, **Maps** and **Setup**. On a phone, the tabs are at the bottom, with a **Map** tab.
 
@@ -393,10 +409,24 @@ npm start -- --port 3010
 | `--cert <file>` | Certificate for HTTPS. Needs `--key`. |
 | `--key <file>` | Private key for HTTPS. Needs `--cert`. |
 | `--restore <name>` | Go back to a backup, then stop. See [Your data](#your-data). |
+| `--data <folder>` | Folder for your maps, sounds and settings. Default: `data` in the `dm-toolkit` folder. |
+| `--public-url <address>` | The `https://` address people open from the internet, such as `https://dnd.example.com`. It needs a proxy on the same computer that sends it to port 3080. See the [self-host guide](docs/self-host.md#public-address). |
+| `--open` | Open the DM page in the browser. If the app already runs on this data, open that one and stop. |
+| `--reset-password` | Remove the DM password and sign out all DM devices, then stop. Maps and sounds are kept. Stop the app first. |
 | `-h`, `--help` | Show help. |
 | `-v`, `--version` | Show the version. |
 
-With HTTPS on, the HTTPS port is the port plus 443 (3443 by default). YouTube's player uses the next port after each: 3001, and 3444 with HTTPS. `--port` can be 1 to 65534, or at most 65091 with HTTPS.
+With HTTPS on, the HTTPS port is the port plus 443 (3443 by default). YouTube's player uses the next port after each: 3001, and 3444 with HTTPS. A public address uses the port plus 80 and the one after it (3080 and 3081), on this computer only. `--port` can be 1 to 65534, at most 65454 with a public address, or at most 65091 with HTTPS.
+
+Some settings can also be environment variables. A flag wins over its variable.
+
+| Variable | Same as |
+|---|---|
+| `DMTK_DATA` | `--data` |
+| `DMTK_PUBLIC_URL` | `--public-url` |
+| `DMTK_HOME_ADDRESS` | No flag. The home address to show for the table and phones, such as `192.168.1.20`, in place of the one the app finds. |
+
+An installed app takes the same options: `~/.local/bin/dm-toolkit` on macOS and Linux, `launch.cmd` on Windows (see [the install guide](docs/install.md#port-3000-is-already-in-use)).
 
 ## Optional: HTTPS
 
@@ -428,7 +458,7 @@ These steps use [mkcert](https://github.com/FiloSottile/mkcert), a tool that mak
 
 What changes:
 
-- The phone uses the `https://` address the app prints, on port 3443. YouTube also needs port 3444. Join again with the code, and always open the `https://` address itself.
+- The phone uses the `https://` address the app prints, on port 3443. YouTube also needs port 3444. Join again with the code (or your password), and always open the `https://` address itself.
 - Give `--cert` and `--key` every time. A plain `npm start` goes back to HTTP.
 - When you first switch, stop the app and delete `data/devices.json`. Otherwise sign-ins made over plain HTTP work again whenever you start without HTTPS.
 - Only the laptop itself can use the DM page over plain HTTP.
@@ -439,7 +469,8 @@ If the laptop's address changes, make the certificate again.
 
 ## Who can see what
 
-- The DM page needs the join code.
+- The DM page needs the join code, or your password once you set one. A password does not encrypt anything: without [HTTPS](#optional-https), it crosses your Wi-Fi as plain text when you sign in.
+- With a [public address](docs/self-host.md#public-address), the sign-in page is open to the whole internet, and the password is the only lock on the DM page. The table page and player page do not work there.
 - The table page needs **no code**. Anyone on your Wi-Fi can open it and see what players see. Only the screen you [allowed](#the-tables-mouse) can move player tokens. While an extra table page is open, table fit and the load test do not work.
 - The player page needs the code for phones and your **Approve**. Anyone who sees the code can ask to join, and is told the names and pictures of the characters on the list, and which of them have a phone. They see nothing of the map before you approve them.
 - An approved phone gets what the table page shows of the map, the tokens and the turn, for the whole revealed map. While a handout is up it is told only that, and gets no map.
@@ -456,7 +487,7 @@ If the laptop's address changes, make the certificate again.
 
 ## Your data
 
-The app saves each change as you make it, in the `data` folder inside `dm-toolkit`:
+The app saves each change as you make it, in the data folder. From the code, that is the `data` folder inside `dm-toolkit`. For an installed app, see [Your data](docs/install.md#your-data) in the install guide. With Docker, it is the volume `dm-toolkit-data`.
 
 | Name | Holds |
 |---|---|
@@ -467,8 +498,11 @@ The app saves each change as you make it, in the `data` folder inside `dm-toolki
 | `state.json` | Table fit, the direction of the table's text, last load test result |
 | `devices.json` | Remembered DM devices |
 | `phones.json` | Approved player phones, and the table screen that may move tokens |
+| `password.json` | The DM password, only as a scrambled form (a hash) that it can be checked against |
+| `running.json` | While the app runs: its port, and a one-time key that lets the shortcut sign in this computer's browser |
+| `first-run` | On a new install, until you close the welcome page |
 
-None of this is encrypted.
+None of this is encrypted. Backups in **Setup** do not include the last three, and a restore does not change them.
 
 ### Backups and restore
 
@@ -497,7 +531,7 @@ The app never deletes backups. A deleted map's or handout's picture stays on dis
 
 Stop the app (Ctrl+C), then delete the `data` folder. This removes everything, including your maps, uploaded sounds and backups. To only sign out every remembered DM device, delete `devices.json`. To only forget every player phone and the allowed table, delete `phones.json`: everyone joins again, and the table's mouse needs **Allow**. To sign out one device, use **Sign out this device** on it.
 
-If the app cannot read `state.json`, `devices.json` or `phones.json`, it renames it to end in `.bad`, says so in the terminal, and starts without it.
+If the app cannot read `state.json`, `devices.json` or `phones.json`, it renames it to end in `.bad`, says so in the terminal, and starts without it. If it cannot read `password.json`, it does not start. Run `npm start -- --reset-password`, then `npm start`.
 
 ## Picture limits
 
@@ -595,5 +629,30 @@ npx playwright install chromium    # once, before the browser tests
 npm run test:e2e                   # browser tests
 npm run test:kiosk   # Pi setup script tests (needs bash)
 ```
+
+Packages, installers and Docker (on Linux):
+
+```sh
+# The packages. Needs curl, tar, gzip, unzip, and nsis for the Windows installer.
+node scripts/package.ts --out /tmp/dmtk
+# A higher version, for the update tests.
+node scripts/package.ts --out /tmp/dmtk-next --version 99.0.0
+# Try install.sh and this computer's package.
+sh test/install/unix.test.sh /tmp/dmtk /tmp/dmtk-next
+# Try the image and compose.yaml. Needs Docker, curl and several free ports (see the script).
+sh test/docker/docker.test.sh
+```
+
+The Windows installer test needs PowerShell 7 on a Windows computer you can throw away, with the two folders copied to it: `./test/install/windows.ps1 <folder> <folder of 99.0.0>`.
+
+### Make a release
+
+This is for the owner of the repository.
+
+1. Raise the version, then commit and push. For example: `npm version 0.2.0 --no-git-tag-version`. The first release can use the version that is there.
+2. Tag that commit and push the tag: `git tag v0.2.0`, then `git push origin v0.2.0`. The tag must be `v` and the version in `package.json`.
+3. Wait for the **Release** workflow under **Actions**. It tests, builds, pushes the Docker image under the version number, and makes a **draft** release.
+4. Open the draft under **Releases** and publish it as the latest release. This also moves the image tag `latest`.
+5. The first time only: on GitHub, open the `dm-toolkit` package's settings and change its visibility to **Public**.
 
 Design notes are in [docs/design](docs/design/phase-7.md).
