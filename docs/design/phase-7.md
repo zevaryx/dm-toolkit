@@ -31,7 +31,7 @@ The app gets a data folder setting, a password, and a third kind of listener for
 | `packaging/{launch.sh,launch.cmd,check.mjs,windows.nsi}` | Launchers, self-check, installer | new | C |
 | `install.sh` | Installs and updates on macOS and Linux | new | C |
 | `.gitattributes` | `*.cmd` and `*.nsi` with CRLF, `*.sh` with LF | changed | C |
-| `Dockerfile`, `.dockerignore`, `compose.yaml`, `.env.example` | Image and compose file | new | D |
+| `Dockerfile`, `.dockerignore`, `compose.yaml`, `env.example` | Image and compose file | new | D |
 | `.github/workflows/{installers,release}.yml` | Section 11 | new | E |
 | `docs/install.md`, `docs/self-host.md`, `README.md` | Guides | new, changed | last |
 
@@ -192,7 +192,7 @@ node scripts/package.ts --out <dir> [--target <t>]... [--version <v>] [--app-onl
   --app-only  writes <dir>/app without Node and launchers, for Docker. One linux target
 ```
 
-Results: `dm-toolkit-<target>.tar.gz` for macOS and Linux, `dm-toolkit-setup.exe`, copies of `install.sh`, `compose.yaml` and `.env.example`, and `SHA256SUMS`. All are made on one Linux machine:
+Results: `dm-toolkit-<target>.tar.gz` for macOS and Linux, `dm-toolkit-setup.exe`, copies of `install.sh`, `compose.yaml` and `env.example`, and `SHA256SUMS`. All are made on one Linux machine:
 - Production dependencies: `npm ci --omit=dev --ignore-scripts --os=<os> --cpu=<cpu>`, with `--libc=glibc` for Linux, in an empty folder. The script fails unless the right `@img/sharp-<os>-<cpu>` is there.
 - Node comes from nodejs.org and must match the SHA-256 in `packaging/node.json`. Its files are not changed, because macOS needs their signatures.
 - The `.exe` needs `makensis` (apt package `nsis`). Without it the script skips the `.exe` with a clear line, or fails if `win-x64` was asked for by name.
@@ -205,7 +205,7 @@ dm-toolkit/
 ```
 
 - **`check.mjs`** prints the version after it has loaded `src/server/app.ts`, opened a database in memory with `node:sqlite`, and made a small JPEG with `sharp`. Exit code 0 means that this package works on this computer.
-- **Launchers** set `DMTK_COMMAND`, then run Node with `--disable-warning=ExperimentalWarning src/server/main.ts --data "<DMTK_DATA or the default>"` and all their own arguments. `launch.sh` ends in `exec`. `launch.cmd` waits for a key after an error.
+- **Launchers** set `DMTK_COMMAND`, then run Node with `--disable-warning=ExperimentalWarning src/server/main.ts --data "<DMTK_DATA or the default>"` and all their own arguments. `launch.sh` ends in `exec`, except when a shortcut started it (`DMTK_WINDOW=1`): then it waits for Enter after an error. `launch.cmd` waits for a key after an error.
 - **Shortcuts** pass `--open`. Windows: Start menu and desktop, and **Reset DM password** in the Start menu. macOS: `~/Applications/DM Toolkit.command`. Linux: `~/.local/share/applications/dm-toolkit.desktop` with `Terminal=true`. Both Unix systems also get `~/.local/bin/dm-toolkit`, which passes its arguments and does not open a browser by itself.
 
 **macOS and Linux:** `curl -fsSL <base>/install.sh | sh`. The base is `${DMTK_DOWNLOAD:-https://github.com/zevaryx/dm-toolkit/releases/latest/download}`; a `file://` address works too, and any other than the default is printed. POSIX `sh`, everything in functions called on the last line, so a cut download does nothing. Refuses root.
