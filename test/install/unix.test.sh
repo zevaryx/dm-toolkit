@@ -218,6 +218,9 @@ head -c 9000 "$first/install.sh" | as_user DMTK_DOWNLOAD="file://$first" sh >"$w
 check 'a cut script does nothing' test ! -e "$lib"
 
 # First install.
+# The clock stands still until the second install, as when both run in one second.
+rm -- "${bin:?}/date"
+stub date 'echo 1798452000'
 install_from "$first"
 check 'install exits 0' status_is 0
 check 'install: says the version' says "Installing D&D DM Toolkit $first_version for "
@@ -244,6 +247,8 @@ else
   fi
 fi
 install_from "$first"
+rm -- "${bin:?}/date"
+ln -s "$(command -v date)" "$bin/date"
 check 'same version again exits 0' status_is 0
 check 'same version again: says so' says "Installing $first_version again."
 check 'same version again: one copy' one_version

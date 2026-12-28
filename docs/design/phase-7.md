@@ -210,7 +210,7 @@ dm-toolkit/
 
 **macOS and Linux:** `curl -fsSL <base>/install.sh | sh`. The base is `${DMTK_DOWNLOAD:-https://github.com/zevaryx/dm-toolkit/releases/latest/download}`; a `file://` address works too, and any other than the default is printed. POSIX `sh`, everything in functions called on the last line, so a cut download does nothing. Refuses root.
 
-`~/.local/lib/dm-toolkit/versions/<version>-<unix time>/`, and `current` links to one of them.
+`~/.local/lib/dm-toolkit/versions/<version>-<unix time>-<process id>/`, and `current` links to one of them.
 1. Find the system. Stop if the app is running.
 2. Download the package and `SHA256SUMS` into a new folder from `mktemp -d` there. Compare, and unpack into `versions/`.
 3. Run `check.mjs` with the new Node.

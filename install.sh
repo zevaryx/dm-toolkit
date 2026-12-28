@@ -360,7 +360,7 @@ main() {
   # The package decides, whatever version this script came with.
   if [ "$version" != "$release" ]; then headline "$version"; fi
   printf 'Installing…\n'
-  goal="$lib/versions/$version-$(date +%s)"
+  goal="$lib/versions/$version-$(date +%s)-$$"
   # mv would put it inside a folder that is there already.
   [ ! -e "$goal" ] || die 'Another install is running. Wait a moment, then run the command again.'
   fresh=$goal
