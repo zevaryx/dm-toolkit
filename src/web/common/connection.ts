@@ -8,7 +8,7 @@ export type ConnStatus =
   | { state: 'connecting' } | { state: 'connected' }
   | { state: 'lost'; since: number } // Date.now() of the last message heard
   | { state: 'signed-out' } | { state: 'replaced' }
-  /** No room for another page. */
+  /** No room for another page. It goes on trying by itself. */
   | { state: 'full' };
 
 export interface Connection {
@@ -209,17 +209,18 @@ export function connect<R extends Role>(
     if (state !== 'lost') setStatus({ state: 'lost', since: lastHeard });
   }
 
-  function fail(): void {
+  function fail(isFull = false): void {
     // Not reset on welcome: a server that drops us at once must not be hammered.
     if (welcomed && env.now() - welcomedAt >= STABLE_MS) attempts = 0;
     drop();
     scheduleRetry(); // before the callback, so the page may call retryNow() or close() in it
-    reportLost();
+    if (!isFull) reportLost();
+    else if (state !== 'full') setStatus({ state: 'full' });
   }
 
   function setDeadline(ms: number): void {
     cancelDeadline?.();
-    cancelDeadline = env.after(ms, fail);
+    cancelDeadline = env.after(ms, () => fail());
   }
 
   function open(): void {
@@ -239,7 +240,7 @@ export function connect<R extends Role>(
           if (code === CLOSE.replaced && o.role === 'table') client = clientId(o.role, env.storage, true);
           setStatus({ state: code === CLOSE.signedOut ? 'signed-out' : 'replaced' });
         } else {
-          fail();
+          fail(code === CLOSE.full);
         }
       },
     });

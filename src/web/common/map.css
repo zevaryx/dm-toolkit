@@ -17,6 +17,9 @@
 /* Clear of the ring of a held token. */
 .apart .label { top: calc(100% + 10px); }
 .apart .label.turned { top: auto; bottom: calc(100% + 10px); }
+/* Clear of the double ring around a phone's own token. */
+.labels.own { z-index: 1; }
+.own .label { top: calc(100% + 8px); }
 /* Clear of the arrowheads of the turn, which reach further than the ring. */
 .marked .label { top: calc(100% + var(--clear)); }
 .marked .label.turned { top: auto; bottom: calc(100% + var(--clear)); }
