@@ -20,6 +20,8 @@ function setup(
   const stored = options.stored ?? new Map<string, string>();
   const statuses: ConnStatus[] = [];
   const views: TableView[] = [];
+  /** The table's number and whether its mouse works, as they came. */
+  const about: (number | boolean)[] = [];
   const lates: number[] = [];
   const log = { reloads: 0, unsubscribed: false };
 
@@ -74,14 +76,15 @@ function setup(
     return socket;
   };
   const say = (message: unknown): void => latest().message(JSON.stringify(message));
-  const welcome = (build = 'b1'): void => say({ t: 'welcome', role: 'table', build });
+  const welcome = (build = 'b1'): void => say({ t: 'welcome', role: 'table', build, screen: 47 });
 
   const connection = connect(
-    { role: 'table', onView: (v, lateMs) => { views.push(v); lates.push(lateMs); }, onStatus: (s) => statuses.push(s) },
+    { role: 'table', onView: (v, lateMs) => { views.push(v); lates.push(lateMs); }, onStatus: (s) => statuses.push(s),
+      onScreen: (n) => about.push(n), onMouse: (allowed) => about.push(allowed) },
     env,
   );
   return {
-    connection, sockets, statuses, views, lates, log, stored, tick, latest, say, welcome,
+    connection, sockets, statuses, about, views, lates, log, stored, tick, latest, say, welcome,
     wake: () => wake(),
     /** Moves the clock without running timers, as a sleeping phone does. */
     sleep: (ms: number) => { now += ms; },
@@ -118,6 +121,20 @@ test('ignores a lower rev, another role and junk; welcome resets rev', () => {
   t.welcome();
   t.say(view(0));
   assert.deepEqual(t.views.map((v) => v.rev), [5, 0]);
+});
+
+test('a table hears its number at each welcome, and when its mouse is allowed', () => {
+  const t = setup();
+  t.say({ t: 'mouse', allowed: true }); // before the welcome
+  t.welcome();
+  t.say({ t: 'mouse', allowed: false });
+  t.say({ t: 'mouse' });
+  t.say({ t: 'mouse', allowed: true });
+  assert.deepEqual(t.about, [47, false, true]);
+  t.latest().close(1006);
+  t.tick(250);
+  t.say({ t: 'welcome', role: 'table', build: 'b1', screen: null });
+  assert.deepEqual(t.about, [47, false, true], 'other roles have no number');
 });
 
 test('request resolves with the result', async () => {
@@ -235,6 +252,26 @@ for (const [code, state] of [[4401, 'signed-out'], [4409, 'replaced']] as const)
     assert.equal(t.states().at(-1), 'connecting');
   });
 }
+
+test('close 4429 says that there is no room, and is retried until there is', () => {
+  const t = setup();
+  t.latest().close(4429);
+  assert.deepEqual(t.states(), ['connecting', 'full']);
+  t.tick(250);
+  assert.equal(t.sockets.length, 2);
+  t.latest().close(4429);
+  t.tick(500);
+  assert.equal(t.sockets.length, 3);
+  assert.deepEqual(t.states(), ['connecting', 'full'], 'said once');
+  t.latest().close(1006);
+  assert.equal(t.states().at(-1), 'lost');
+  t.tick(1000);
+  t.latest().close(4429);
+  assert.equal(t.states().at(-1), 'full');
+  t.tick(2000);
+  t.welcome();
+  assert.equal(t.states().at(-1), 'connected');
+});
 
 test('close 4400 is retried', () => {
   const t = setup();

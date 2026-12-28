@@ -1,7 +1,7 @@
 /** Adding a handout, and the screen of one handout with its preview. */
 import type { Size } from '../../shared/camera.ts';
-import { minLetterPx, pictureBox, textBoxes } from '../../shared/handout-box.ts';
-import type { Box } from '../../shared/handout-box.ts';
+import { minLetterPx, pictureBox, textPlaces } from '../../shared/handout-box.ts';
+import type { Box, TextPlace } from '../../shared/handout-box.ts';
 import { cleanName, cleanText } from '../../shared/parse.ts';
 import { INFO_LIMITS } from '../../shared/protocol.ts';
 import type { DmView, HandoutInfo, QuarterTurn, ScreenCorner } from '../../shared/protocol.ts';
@@ -38,15 +38,15 @@ const videoCorner = (view: DmView | null): ScreenCorner | null =>
 
 /** Where text is measured: the size of the table's screen, out of sight and whatever tab is open. */
 let measurer: HTMLElement | null = null;
-function measured(view: DmView | null, text: string): { size: number; boxes: { upper: Box; lower: Box }; long: boolean } {
+function measured(view: DmView | null, text: string): { size: number; places: readonly TextPlace[]; long: boolean } {
   if (!measurer) {
     measurer = h('div', { class: 'ho-measure', 'aria-hidden': 'true' });
     document.body.append(measurer);
   }
   const screen = tableScreen(view);
-  const boxes = textBoxes(screen, videoCorner(view));
-  const size = fitText(measurer, text, boxes.upper);
-  return { size, boxes, long: text !== '' && size < minLetterPx(screen) };
+  const places = textPlaces(screen, videoCorner(view), view?.textBothSides ?? true);
+  const size = fitText(measurer, text, places[0].box);
+  return { size, places, long: text !== '' && size < minLetterPx(screen) };
 }
 
 type Content =
@@ -75,7 +75,7 @@ function createPreview(): { element: HTMLElement; set(view: DmView, content: Con
     set(view, content) {
       const size = tableScreen(view);
       const corner = videoCorner(view);
-      const key = JSON.stringify([size, corner, content]);
+      const key = JSON.stringify([size, corner, content, view.textBothSides]);
       if (key === drawn) return;
       drawn = key;
       width = size.w;
@@ -83,11 +83,11 @@ function createPreview(): { element: HTMLElement; set(view: DmView, content: Con
       screen.style.aspectRatio = `${size.w} / ${size.h}`;
       stage.replaceChildren();
       if (content?.kind === 'text') {
-        const { size: letters, boxes } = measured(view, content.text);
-        for (const [box, turned] of [[boxes.upper, true], [boxes.lower, false]] as const) {
+        const { size: letters, places } = measured(view, content.text);
+        for (const { box, isTurned } of places) {
           const words = h('div', { dir: 'auto' });
           words.textContent = content.text;
-          const holder = h('div', { class: turned ? 'ho-words ho-turned' : 'ho-words' }, words);
+          const holder = h('div', { class: isTurned ? 'ho-words ho-turned' : 'ho-words' }, words);
           place(holder, box);
           holder.style.fontSize = `${letters}px`;
           stage.append(holder);
@@ -596,6 +596,7 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
     clash.hidden = conflict === null;
     const long = saved.text !== null && measured(view, words).long;
     if (long) body.fail(TOO_LONG);
+    else if (body.input.getAttribute('aria-invalid') !== null && words !== '') body.fail(''); // the table has changed
     save.disabled = !live || long || conflict !== null;
     useTheirs.disabled = !live;
     keepMine.disabled = !live;

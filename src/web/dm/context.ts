@@ -22,6 +22,7 @@ export interface DmContext {
   showTab(tab: Tab): void;                  // closes the small screen that is open
   openHitPoints(tokenIds: readonly string[], halfIds?: readonly string[]): void;
   openNote(at: NotePlace): void;
+  openPhones(): void;
   editToken(tokenId: string): void;         // its details, in the Tokens tab
   /** At the top, on every tab, for 10 s. Read out too, and never takes the focus. */
   message(text: string, actions?: readonly MessageAction[]): void;

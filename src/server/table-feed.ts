@@ -1,15 +1,15 @@
-/** What the table was last told: tile addresses, public token ids, and whether anything changed. */
-import type { Fit, Measure, SoundOut, TableActivity, TableHandout, TableView } from '../shared/protocol.ts';
+/** What the table and the phones were last told: tile addresses, public token ids, and whether anything changed. */
+import type { Fit, GameView, Measure, SoundOut, TableActivity, TableHandout, TableView } from '../shared/protocol.ts';
 import { emptySet } from '../shared/squares.ts';
 import { tableTurn } from './campaign-fight.ts';
 import { isVisible, newId, tableMapOf } from './campaign.ts';
 import type { CampaignState, MapRow } from './campaign.ts';
 import type { ShownMap, Tiles } from './tiles.ts';
-import { silentOut, tableView } from './views.ts';
+import { gameView, silentOut, tableView } from './views.ts';
 import type { TableParts } from './views.ts';
 
 export interface TableInput {
-  state: CampaignState; measure: Measure | null; fit: Fit | null; activity: TableActivity;
+  state: CampaignState; measure: Measure | null; fit: Fit | null; activity: TableActivity; textBothSides: boolean;
   /** The table that plays, and what it hears. */
   sounding: { clientId: string | null; out: SoundOut };
   /** The one that is up, under its address. */
@@ -23,6 +23,10 @@ export interface TableFeed {
    * of table changes, passing time not counted.
    */
   view(activity: TableActivity, sound: SoundOut | null): TableView;
+  /** For the phone that plays this token. */
+  player(own: { tokenId: string; name: string; art: string }): Omit<GameView, 'rev'>;
+  /** Of the map in the latest view. */
+  mapKey(): string;
   /** Only ids in the latest view are known. */
   tokenIdOf(publicId: string): string | null;
   /** Makes the next update a map switch, even for the same map. */
@@ -47,6 +51,8 @@ function timelessSound(out: SoundOut): SoundOut {
 
 export function createTableFeed(tiles: Tiles): TableFeed {
   let publicIds = new Map<string, string>();
+  /** The private id of the token whose turn the table shows. */
+  let turnTokenId: string | null = null;
   let gridId = '';
   let shown: { key: string; tiles: (string | null)[] } = { key: '', tiles: [] };
   let parts: Omit<TableParts, 'rev' | 'sound'> | null = null;
@@ -80,18 +86,20 @@ export function createTableFeed(tiles: Tiles): TableFeed {
   /** With the public id. Call after nameTokens. */
   function turnFor(state: CampaignState): TableParts['turn'] {
     const turn = tableTurn(state);
+    const { fight } = state;
+    turnTokenId = (turn && fight?.entries.find(({ id }) => id === fight.shownId)?.tokenId) ?? null;
     if (!turn || 'name' in turn) return turn;
     const publicId = publicIds.get(turn.tokenId);
     return publicId === undefined ? null : { tokenId: publicId };
   }
 
   return {
-    update({ state, measure, fit, activity, sounding, handout }) {
+    update({ state, measure, fit, activity, textBothSides, sounding, handout }) {
       const map = tableMapOf(state);
       if (parts?.map !== map) showTiles(map); // the state is read again after each commit
       const base = {
         map, key: shown.key, tiles: shown.tiles, tokens: nameTokens(state, map), measure,
-        playersMayMove: state.campaign.playersMayMove, fit, activity,
+        playersMayMove: state.campaign.playersMayMove, fit, activity, textBothSides,
         showBloodied: state.campaign.showBloodied, turn: turnFor(state), handout,
       };
       parts = base;
@@ -116,6 +124,13 @@ export function createTableFeed(tiles: Tiles): TableFeed {
       const { rev } = sound ? versions.sounding : versions.silent;
       return tableView({ ...parts, rev, activity, sound: sound ?? silentOut() });
     },
+    player({ tokenId, name, art }) {
+      if (!parts) throw new Error('Nothing is at the table yet.');
+      return gameView(parts, {
+        publicId: publicIds.get(tokenId) ?? null, name, art, hasTurn: tokenId === turnTokenId,
+      });
+    },
+    mapKey: () => shown.key,
     tokenIdOf(publicId) {
       for (const [id, known] of publicIds) if (known === publicId) return id;
       return null;

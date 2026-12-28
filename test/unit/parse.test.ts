@@ -58,6 +58,7 @@ const valid: { [K in CommandName]: Extract<Command, { name: K }> } = {
     name: 'measure.show', mapId: 'm1', from: { col: 2, row: 3 }, to: { col: 9, row: 5 },
   },
   'measure.clear': { name: 'measure.clear' },
+  'table.text': { name: 'table.text', bothSides: false },
   'sound.play': { name: 'sound.play', soundId: 's1', at: 1234.5 },
   'sound.stop': { name: 'sound.stop', playId: 'p1' },
   'sound.stopEffects': { name: 'sound.stopEffects' },
@@ -114,6 +115,17 @@ const valid: { [K in CommandName]: Extract<Command, { name: K }> } = {
   'handout.show': { name: 'handout.show', handoutId: 'h1' },
   'handout.hide': { name: 'handout.hide', handoutId: 'h1' },
   'handout.delete': { name: 'handout.delete', handoutId: 'h1' },
+  'handout.code': { name: 'handout.code' },
+  'player.ask': { name: 'player.ask', characterId: 'c1' },
+  'player.cancel': { name: 'player.cancel' },
+  'player.release': { name: 'player.release' },
+  'player.move': { name: 'player.move', key: 'k1', from: { col: 3, row: 4 }, to: { col: 5, row: -1 }, input: 'pad' },
+  'phone.approve': { name: 'phone.approve', requestId: 'r1', replaces: 'p1' },
+  'phone.refuse': { name: 'phone.refuse', requestId: 'r1' },
+  'phone.remove': { name: 'phone.remove', phoneId: 'p1' },
+  'phone.address': { name: 'phone.address', index: 1 },
+  'phone.newCode': { name: 'phone.newCode' },
+  'table.allow': { name: 'table.allow', tableId: 't1' },
   'backup.make': { name: 'backup.make' },
   'backup.restore': {
     name: 'backup.restore', backupId: '2026-05-03T19-40-12-345Z.made-by-you.db',
@@ -237,11 +249,13 @@ test('token.move takes an optional mapId and whole squares', () => {
 });
 
 test('every id field is checked', () => {
-  const fields = ['mapId', 'tokenId', 'gridId', 'changeId', 'soundId', 'playId', 'fightId', 'entryId', 'beforeId', 'handoutId'];
+  const fields = ['mapId', 'tokenId', 'gridId', 'changeId', 'soundId', 'playId', 'fightId', 'entryId', 'beforeId', 'handoutId',
+    'characterId', 'key', 'requestId', 'replaces', 'phoneId', 'tableId'];
   for (const cmd of Object.values(valid)) {
     for (const field of Object.keys(cmd).filter((key) => fields.includes(key))) {
       for (const bad of ['', 'x'.repeat(65), 'a b', '../x', 7, null]) {
         if (field === 'beforeId' && bad === null) continue; // to the end
+        if (field === 'replaces' && bad === null) continue; // nobody has the character
         assert.equal(send({ ...cmd, [field]: bad }), null, `${cmd.name} ${field} ${String(bad)}`);
       }
     }
@@ -250,7 +264,7 @@ test('every id field is checked', () => {
 
 test('every field of a new command is required', () => {
   for (const cmd of Object.values(valid)) {
-    if (!/^(map|token|areas|table|measure|campaign|backup|sound|fight|hp|handout)\./.test(cmd.name)) continue;
+    if (!/^(map|token|areas|table|measure|campaign|backup|sound|fight|hp|handout|player|phone)\./.test(cmd.name)) continue;
     if (cmd.name === 'table.status') continue;
     for (const key of Object.keys(cmd).filter((k) => k !== 'name')) {
       const missing: unknown = Object.fromEntries(Object.entries(cmd).filter(([k]) => k !== key));
@@ -522,6 +536,7 @@ test('turns, numbers and places in a fight', () => {
   assert.ok(send({ ...valid['fight.move'], beforeId: null }));
   assert.equal(send({ ...valid['fight.out'], out: 1 }), null);
   assert.equal(send({ ...valid['campaign.bloodied'], shown: 'yes' }), null);
+  for (const bothSides of [undefined, null, 1, 'false']) assert.equal(send({ ...valid['table.text'], bothSides }), null);
 });
 
 test('a change of hit points: amounts, targets, and half for damage only', () => {
@@ -542,6 +557,30 @@ test('a change of hit points: amounts, targets, and half for damage only', () =>
   const largest = Array.from({ length: 200 }, (_, i) => ({ id: String(i).padStart(22, 'x'), half: false }));
   const raw = JSON.stringify({ t: 'cmd', id: 1e6, cmd: { ...change, targets: largest } });
   assert.ok(parseClientMessage(raw) && raw.length < 16 * 1024, `${raw.length}`);
+});
+
+test('only its own four commands are open to a phone, and nobody else has them', () => {
+  const open = Object.entries(COMMAND_ROLES).filter(([, roles]) => roles.includes('player'));
+  assert.deepEqual(open.map(([name]) => name).sort(), ['player.ask', 'player.cancel', 'player.move', 'player.release']);
+  assert.ok(open.every(([, roles]) => roles.length === 1));
+});
+
+test('commands of phones: squares, input, nobody to replace, and the address', () => {
+  const move = valid['player.move'];
+  assert.deepEqual(cmdOf({ ...move, tokenId: 't1', mapId: 'm1' }), move, 'it cannot name a token or a map');
+  for (const square of [null, {}, { col: 1 }, { col: 1.5, row: 0 }, { col: '1', row: 0 }, { col: 1e300, row: 0 }]) {
+    for (const field of ['from', 'to']) {
+      assert.equal(send({ ...move, [field]: square }), null, `${field} ${JSON.stringify(square)}`);
+    }
+  }
+  for (const input of ['drag', 'tap', 'keys', 'pad']) assert.ok(send({ ...move, input }), input);
+  for (const input of ['camera', '', null]) assert.equal(send({ ...move, input }), null, String(input));
+  const approve = { ...valid['phone.approve'], replaces: null };
+  assert.deepEqual(cmdOf(approve), approve);
+  for (const index of [0, 7]) assert.ok(send({ ...valid['phone.address'], index }), String(index));
+  for (const index of [-1, 0.5, '0', null, 1e300]) {
+    assert.equal(send({ ...valid['phone.address'], index }), null, String(index));
+  }
 });
 
 test('handouts: names, texts and turns', () => {

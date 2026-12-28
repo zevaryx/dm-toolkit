@@ -1,6 +1,7 @@
 /** The commands for handouts: the list, which is kept in memory too, and the one that is up. */
 import type { DatabaseSync } from 'node:sqlite';
-import type { Command, ErrorCode, Result } from '../shared/protocol.ts';
+import { CODE_ID } from '../shared/protocol.ts';
+import type { Command, ErrorCode, QrCode, Result } from '../shared/protocol.ts';
 import { addHandout, deleteHandout, editHandout, readHandouts, turnHandout } from './campaign-handouts.ts';
 import type { HandoutRow, NewHandout } from './campaign-handouts.ts';
 import { newId } from './campaign.ts';
@@ -21,6 +22,8 @@ export interface HandoutDesk extends Pick<ShownHandout, 'up' | 'picture'> {
   all(): { list: string; rows: HandoutRow[] };
   /** Also ends a show that is still loading. False if none was up. */
   takeDown(): boolean;
+  /** The code for phones is another one: puts it up again if it is up. The caller sends the views. */
+  refreshCode(): void;
   /** Reads the rows of another database. */
   reload(): void;
 }
@@ -29,6 +32,8 @@ export interface HandoutDeskOptions {
   db: Pick<Db, 'change'>; images: Pick<Images, 'read'>;
   /** Table fit or the load test is open. */
   isBusy(): boolean;
+  /** The code for phones. Null: no network. */
+  code(): QrCode | null;
   /** Runs work that a restore must not begin during. */
   withJob<T>(work: () => Promise<T>): Promise<T>;
   /** Sends the views. */
@@ -91,6 +96,19 @@ export function createHandoutDesk(o: HandoutDeskOptions): HandoutDesk {
     return OK;
   }
 
+  function putCode(code: QrCode): void {
+    shown.put({ id: CODE_ID, name: '' }, { kind: 'code', code });
+  }
+  function showCode(): Result {
+    if (o.isBusy()) return no('busy');
+    const code = o.code();
+    if (!code) return no('no-network');
+    latest += 1; // a picture that is still loading gives way
+    putCode(code);
+    o.changed();
+    return OK;
+  }
+
   function hide(handoutId: string): Result {
     const up = shown.up();
     if (up && up.id !== handoutId) return no('stale');
@@ -102,6 +120,10 @@ export function createHandoutDesk(o: HandoutDeskOptions): HandoutDesk {
     up: shown.up, picture: shown.picture, takeDown,
     all: () => ({ list, rows }),
     add: (handout) => save((sql) => addHandout(sql, handout)),
+    refreshCode() {
+      const code = shown.up()?.id === CODE_ID ? o.code() : null;
+      if (code) putCode(code); // one that is still loading comes up after it
+    },
     reload() {
       takeDown();
       save(() => undefined);
@@ -110,6 +132,7 @@ export function createHandoutDesk(o: HandoutDeskOptions): HandoutDesk {
       switch (cmd.name) {
         case 'handout.show': return show(cmd.handoutId);
         case 'handout.hide': return hide(cmd.handoutId);
+        case 'handout.code': return showCode();
         case 'handout.text': {
           const id = save((sql) => addHandout(sql, { name: cmd.text, body: cmd.body }));
           o.changed();

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, symlink } from 'node:fs/promises';
+import { cp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -140,9 +140,13 @@ test('start, busy port, Ctrl+C, and going back to a backup', { skip: process.pla
     return col;
   };
   assert.equal(await colOf(), 2);
+  const phonesPath = join(root, 'data', 'phones.json');
+  const phones = { version: 1, table: 'hash of a table', seen: true, phones: [] };
+  await writeFile(phonesPath, JSON.stringify(phones));
   const restore = run(t, root, '--restore', 'latest');
   assert.equal(await restore.exit, 0, restore.err());
   assert.equal(restore.out(), 'Backup restored. Start the app with: npm start\n');
+  assert.deepEqual(JSON.parse(await readFile(phonesPath, 'utf8')), { ...phones, seen: false });
   assert.equal(await colOf(), 1);
 });
 

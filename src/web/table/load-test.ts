@@ -1,9 +1,9 @@
 /** Runs the load test the server asks for and reports one sample per second. */
 import type { Command, TableActivity } from '../../shared/protocol.ts';
+import { byId, el } from '../common/dom.ts';
 import { createPlayerFrame } from '../common/player-frame.ts';
 import type { PlayerFrame } from '../common/player-frame.ts';
 import type { FromPlayer } from '../common/video-messages.ts';
-import { byId, el } from './dom.ts';
 import { playTone, testMapUrl } from './test-media.ts';
 
 const SECONDS = 120;

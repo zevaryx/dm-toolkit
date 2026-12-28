@@ -1,4 +1,4 @@
-export type Role = 'dm' | 'table'; // phase 5 adds 'player'
+export type Role = 'dm' | 'table' | 'player';
 export interface Point { x: number; y: number }
 /** Integers from 0; shown to people as +1. */
 export interface Square { col: number; row: number }
@@ -147,10 +147,12 @@ export interface NotePlace { kind: 'token' | 'map'; id: string }
 
 export type QuarterTurn = 0 | 90 | 180 | 270;
 export type HandoutState = 'loading' | 'shown' | 'failed';
+/** The id of the code for phones among handouts. */
+export const CODE_ID = 'code';
 export interface DmHandouts {
   /** Changes when GET /api/handouts would answer differently. */
   list: string;
-  /** `waiting`: there is no table. */
+  /** `waiting`: there is no table. For the code, `id` is CODE_ID and `name` is empty. */
   up: { id: string; name: string; state: HandoutState | 'waiting' } | null;
 }
 /** From GET /api/handouts. */
@@ -241,10 +243,13 @@ export interface TableToken {
 }
 /** Whose turn players saw last. `name`: a known player out of sight. */
 export type TableTurn = { tokenId: string } | { name: string };
-/** The picture is at /handout/<id>. */
+/** `modules` is encodeSet of size x size squares; a set bit is dark. Without the quiet zone. */
+export interface QrCode { size: number; modules: string }
+/** The picture is at /handout/<id>. `code`: the one that phones scan to join. */
 export type TableHandout =
   | { id: string; kind: 'picture'; w: number; h: number; turn: QuarterTurn }
-  | { id: string; kind: 'text'; text: string };
+  | { id: string; kind: 'text'; text: string }
+  | { id: string; kind: 'code'; code: QrCode };
 export interface TableMap {
   /** Random. Changes with the map or its grid. */
   key: string;
@@ -256,6 +261,8 @@ export interface TableMap {
 export interface TableView {
   role: 'table'; rev: number; map: TableMap; tokens: TableToken[]; measure: Measure | null;
   playersMayMove: boolean; fit: Fit | null; activity: TableActivity; sound: SoundOut;
+  /** Words lie there twice, for both long sides. False for a TV that stands or hangs: once, upright. */
+  textBothSides: boolean;
   turn: TableTurn | null; handout: TableHandout | null;
 }
 export const TILE_SQUARES = 8;
@@ -263,6 +270,65 @@ export interface TableStatus {
   screen: Screen; audioReady: boolean; map: 'loading' | 'ready' | 'failed';
   handout: { id: string; state: HandoutState } | null;
 }
+
+export const PHONE_LIMITS = { pages: 24, approved: 24, waiting: 8, askAgainMs: 30_000, awayMs: 600_000 } as const;
+export type DeviceWord = 'iPhone' | 'iPad' | 'Android' | 'Mac or iPad' | 'Computer' | null;
+
+export type PlayerToken = Omit<TableToken, 'movable'>;
+/** `mine`: of the phone's own character, also while its token is out of sight. Two of them can share a name. */
+export type PlayerTurn = TableTurn & { mine: boolean };
+export type PlayerMap = Omit<TableMap, 'centre' | 'scale'>;
+/** `id` is random, for this run of the app. */
+export interface PickRow { id: string; name: string; art: string; taken: boolean }
+/** Why this phone has no character. `gone`: deleted or hidden while it waited. `deleted`: while it played. */
+export interface PlayerNews {
+  id: number; kind: 'refused' | 'removed' | 'given' | 'gone' | 'moved' | 'deleted'; name: string;
+}
+export interface GuestView {
+  role: 'player'; rev: number; stage: 'guest';
+  /** In the order of the Tokens tab. */
+  characters: PickRow[];
+  asked: { name: string; phone: number } | null;
+  /** Stays until the next request. The page hides one that was dismissed. */
+  news: PlayerNews | null;
+  /** Server time from which it may ask. 0: now. */
+  mayAskAt: number;
+}
+export interface GameView {
+  role: 'player'; rev: number; stage: 'playing';
+  /** `tokenId` is the public id, in `tokens`. Null: not visible, whatever the reason. */
+  me: { name: string; art: string; tokenId: string | null };
+  /** Not null: `map` is null, and there are no tokens, no turn and no `me.tokenId`. */
+  cover: 'handout' | 'setup' | null;
+  map: PlayerMap | null; tokens: PlayerToken[]; turn: PlayerTurn | null; playersMayMove: boolean;
+}
+export type PlayerView = GuestView | GameView;
+
+export interface WaitingPhone {
+  /** Of the request: new with every choice. */
+  id: string;
+  tokenId: string; name: string; art: string; number: number; device: DeviceWord;
+  /** The phone that has this character now. */
+  current: { id: string; number: number } | null;
+}
+export interface PlayingPhone {
+  id: string; tokenId: string; name: string; art: string; number: number; device: DeviceWord; connected: boolean;
+}
+export interface DmPhones {
+  /** Oldest first. */
+  waiting: WaitingPhone[];
+  /** In the order of the Tokens tab. */
+  playing: PlayingPhone[];
+  /** Names that phones can pick. */
+  offered: string[];
+  /** Some player token is shown to players but not offered. */
+  leftOut: boolean;
+  /** `address` counts from 0. Null: no network. */
+  code: { qr: QrCode; address: number; addresses: number } | null;
+}
+/** `number` is also in that connection's `welcome`. */
+export interface TableScreen { id: string; number: number; mayMove: boolean }
+
 export interface DmView {
   role: 'dm'; rev: number;
   maps: MapSummary[]; open: OpenMap;
@@ -282,10 +348,13 @@ export interface DmView {
   /** Only when tableCount is 1. */
   table: TableStatus | null;
   fitState: 'none' | 'done' | 'screen-changed';
+  /** As in TableView. */
+  textBothSides: boolean;
   activity: DmActivity; lastTest: TestResult | null; sound: DmSound;
   fight: DmFight | null; handouts: DmHandouts;
+  phones: DmPhones; tables: TableScreen[];
 }
-export type View = DmView | TableView;
+export type View = DmView | TableView | PlayerView;
 
 export type MoveInput = 'drag' | 'tap' | 'keys' | 'pad'; // later: 'camera'
 
@@ -329,6 +398,7 @@ export type Command =
   | { name: 'table.scale'; mapId: string; scale: Scale }
   | { name: 'table.follow'; on: boolean; centre: Point | null }
   | { name: 'table.lock'; locked: boolean }
+  | { name: 'table.text'; bothSides: boolean }                  // kept with the table fit, not in the campaign
   | { name: 'measure.show'; mapId: string; from: Square; to: Square }
   | { name: 'measure.clear' }
   | { name: 'campaign.edition'; edition: Edition }
@@ -353,6 +423,18 @@ export type Command =
   | { name: 'handout.show'; handoutId: string }
   | { name: 'handout.hide'; handoutId: string }
   | { name: 'handout.delete'; handoutId: string }
+  | { name: 'handout.code' }                                    // handout.hide with CODE_ID takes it down
+  | { name: 'player.ask'; characterId: string }                 // the id of a PickRow
+  | { name: 'player.cancel' }
+  | { name: 'player.release' }
+  // key: of the map. from: where the phone saw its token
+  | { name: 'player.move'; key: string; from: Square; to: Square; input: MoveInput }
+  | { name: 'phone.approve'; requestId: string; replaces: string | null }  // replaces: current.id as the DM saw it
+  | { name: 'phone.refuse'; requestId: string }
+  | { name: 'phone.remove'; phoneId: string }
+  | { name: 'phone.address'; index: number }                    // the final value, not a step
+  | { name: 'phone.newCode' }
+  | { name: 'table.allow'; tableId: string }                    // the id of a TableScreen
   | { name: 'backup.make' }
   | { name: 'backup.restore'; backupId: string }
   | { name: 'sound.play'; soundId: string; at: number }        // at: server time at the tap
@@ -393,14 +475,17 @@ export const COMMAND_ROLES: Record<CommandName, readonly Role[]> = {
   'token.place': ['dm'], 'token.takeOff': ['dm'], 'token.delete': ['dm'],
   'areas.set': ['dm'], 'areas.undo': ['dm'],
   'table.show': ['dm'], 'table.move': ['dm'], 'table.scale': ['dm'], 'table.follow': ['dm'],
-  'table.lock': ['dm'],
+  'table.lock': ['dm'], 'table.text': ['dm'],
   'measure.show': ['dm'], 'measure.clear': ['dm'],
   'campaign.edition': ['dm'], 'campaign.moves': ['dm'], 'campaign.bloodied': ['dm'],
   'fight.make': ['dm'], 'fight.add': ['dm'], 'fight.start': ['dm'], 'fight.next': ['dm'],
   'fight.previous': ['dm'], 'fight.score': ['dm'], 'fight.move': ['dm'], 'fight.out': ['dm'], 'fight.end': ['dm'],
   'hp.change': ['dm'], 'hp.undo': ['dm'],
   'handout.text': ['dm'], 'handout.edit': ['dm'], 'handout.turn': ['dm'], 'handout.show': ['dm'],
-  'handout.hide': ['dm'], 'handout.delete': ['dm'],
+  'handout.hide': ['dm'], 'handout.delete': ['dm'], 'handout.code': ['dm'],
+  'player.ask': ['player'], 'player.cancel': ['player'], 'player.release': ['player'], 'player.move': ['player'],
+  'phone.approve': ['dm'], 'phone.refuse': ['dm'], 'phone.remove': ['dm'], 'phone.address': ['dm'],
+  'phone.newCode': ['dm'], 'table.allow': ['dm'],
   'backup.make': ['dm'], 'backup.restore': ['dm'],
   'sound.play': ['dm'], 'sound.stop': ['dm'], 'sound.stopEffects': ['dm'], 'sound.stopAll': ['dm'],
   'sound.back': ['dm'], 'sound.starters': ['dm'], 'sound.volume': ['dm'], 'sound.output': ['dm'],
@@ -422,20 +507,25 @@ export type ErrorCode =
   | 'unknown-sound' | 'no-output' | 'late' | 'ambience-full' | 'quick-full' | 'too-long'
   | 'file-missing' | 'video-no-embed' | 'video-gone'
   | 'no-laptop' | 'laptop-blocked'
-  | 'no-fight' | 'no-hp' | 'unknown-handout' | 'bad-text';
+  | 'no-fight' | 'no-hp' | 'unknown-handout' | 'bad-text'
+  | 'mouse-off' // a table that is not the allowed one
+  | 'unknown-character' | 'wait' | 'answered' | 'cancelled' | 'no-network';
 export type Result =
   | { ok: true; id?: string; count?: number; unchecked?: true }
   | { ok: false; error: ErrorCode };
 
 export interface ClientMessage { t: 'cmd'; id: number; cmd: Command }
 export type ServerMessage =
-  | { t: 'welcome'; role: Role; build: string }
+  /** `screen`: the table's number. Null for other roles. */
+  | { t: 'welcome'; role: Role; build: string; screen: number | null }
+  /** To a table, after `welcome` and when it changes. Not in TableView, which all tables share. */
+  | { t: 'mouse'; allowed: boolean }
   /** `now` is a server clock that only goes forward, in ms. */
   | { t: 'view'; view: View; now: number }
   | { t: 'result'; id: number; result: Result }
   | { t: 'beat'; now: number };
 
-export const CLOSE = { badMessage: 4400, signedOut: 4401, replaced: 4409 } as const;
+export const CLOSE = { badMessage: 4400, signedOut: 4401, replaced: 4409, full: 4429 } as const;
 export const TIMING = {
   beatMs: 2000, clientDeadMs: 5000, serverDeadMs: 6000,
   connectTimeoutMs: 4000, retryMs: [250, 500, 1000, 2000, 3000], wakeStaleMs: 2500,

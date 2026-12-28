@@ -130,7 +130,7 @@ export async function startFakeServer(t: TestContext, sounds: Record<string, Buf
   const now = (): number => Math.round(performance.now());
 
   const view = (): TableView => ({
-    role: 'table', rev: rev++, tokens: rig.tokens, measure: null, playersMayMove: true, fit: null, activity, sound,
+    role: 'table', rev: rev++, tokens: rig.tokens, measure: null, playersMayMove: true, textBothSides: true, fit: null, activity, sound,
     turn: null, handout: null,
     map: {
       key: 'map', cols: 40, rows: 22, tilePx: 64, tiles: Array<null>(15).fill(null),
@@ -149,7 +149,7 @@ export async function startFakeServer(t: TestContext, sounds: Record<string, Buf
       commands.push(cmd);
       say(ws, { t: 'result', id, result: { ok: true } });
     });
-    say(ws, { t: 'welcome', role: 'table', build });
+    say(ws, { t: 'welcome', role: 'table', build, screen: null });
     say(ws, { t: 'view', view: view(), now: now() });
   });
   const beats = setInterval(() => {

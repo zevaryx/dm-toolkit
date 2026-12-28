@@ -1,13 +1,13 @@
 /** Move tool and the tokens on the map: drag, tap, keyboard and pad. */
 import type { DmToken, MoveInput, Point, Square } from '../../shared/protocol.ts';
 import { sizeInSquares } from '../../shared/squares.ts';
+import type { Gesture } from '../common/gestures.ts';
+import { buildPad } from '../common/pad.ts';
 import { announce, button, byId, createSettle, el, focusMap, ignoreHeldEnter, setText } from './dom.ts';
 import { hpWords } from './hp-change.ts';
 import { svg } from './marks.ts';
 import { h, ignoreSecondPress } from './panel-ui.ts';
-import { buildPad } from './pad.ts';
 import { placeLabel } from './stage.ts';
-import type { Gesture } from './stage.ts';
 import { describe, NOT_SENT, panMap } from './tools.ts';
 import type { MapParts, Tool } from './tools.ts';
 

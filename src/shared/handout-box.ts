@@ -45,11 +45,22 @@ export function pictureBox(
   return { left: room.left + (room.w - w) / 2, top: room.top + (room.h - h) / 2, w, h };
 }
 
-/** A text lies there twice, once for each long side. */
+/** A text lies there twice, once for each long side of the table. */
 export function textBoxes(screen: Size, corner: ScreenCorner | null): { upper: Box; lower: Box } {
   const { left, top, w, h } = beside(screen, corner);
   const half = Math.max(0, (h - GAP) / 2);
   return { upper: { left, top, w, h: half }, lower: { left, top: top + half + GAP, w, h: half } };
+}
+
+export interface TextPlace { box: Box; isTurned: boolean }
+
+/** Where a text lies: for both long sides, or once on the whole free area. All boxes are the same size. */
+export function textPlaces(
+  screen: Size, corner: ScreenCorner | null, bothSides: boolean,
+): readonly [TextPlace, ...TextPlace[]] {
+  if (!bothSides) return [{ box: beside(screen, corner), isTurned: false }];
+  const { upper, lower } = textBoxes(screen, corner);
+  return [{ box: upper, isTurned: true }, { box: lower, isTurned: false }];
 }
 
 /** Smaller letters are too hard to read at the table. */

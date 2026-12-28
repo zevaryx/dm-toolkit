@@ -195,7 +195,7 @@ test('signing out during the upload stops it', async (t) => {
     },
   });
   const server = await startServer(t, {
-    routes: [{ handle: (req, res, isDm) => pictures.handle(req, res, () => signedIn && isDm()) }],
+    routes: [{ handle: (req, res, isDm, secure) => pictures.handle(req, res, () => signedIn && isDm(), secure) }],
   });
   assertRefused(await upload(server, png), 401, { error: 'signed-out' });
   await assertNoFiles({ ...server, dataDir, images, added });

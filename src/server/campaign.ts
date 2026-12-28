@@ -10,11 +10,16 @@ import type { SquareSet } from '../shared/squares.ts';
 import type { Db } from './db.ts';
 import type { Entry, Fight } from './fight.ts';
 import type { PreparedPicture } from './images.ts';
+import type { Character } from './phones.ts';
 import { bytes, flag, int, num, oneOf, text, textOrNull, Unreadable } from './rows.ts';
 import type { Row } from './rows.ts';
 
 export interface Actor { kind: 'screen'; role: Role; connId: string; clientId: string }
-export interface MoveRequest { actor: Actor; input: MoveInput; tokenId: string; to: Square }
+export interface MoveRequest {
+  actor: Actor; input: MoveInput; tokenId: string; to: Square;
+  /** For a phone: where it saw its token. */
+  from?: Square;
+}
 
 /** Thrown inside a transaction, so nothing is half done. */
 export class Refused extends Error {
@@ -51,7 +56,7 @@ export interface CampaignRow {
   showBloodied: boolean;
 }
 export interface CampaignState {
-  campaign: CampaignRow; maps: MapRow[]; players: { id: string; name: string }[];
+  campaign: CampaignRow; maps: MapRow[]; players: Character[];
   /** By map id. Only the maps that were asked for, and the one at the table. */
   tokens: Map<string, TokenRow[]>;
   fight: Fight | null;
@@ -189,9 +194,12 @@ function readFightTokens(sql: DatabaseSync, mapId: string): Map<string, FightTok
   return new Map(rows.map((row) => [text(row, 'id'), { ...toInfo(row), onFightMap: flag(row, 'on_map') }]));
 }
 
-export function readPlayers(sql: DatabaseSync): { id: string; name: string }[] {
-  return sql.prepare("SELECT id, name FROM token WHERE kind = 'player' ORDER BY rowid").all()
-    .map((row) => ({ id: text(row, 'id'), name: text(row, 'name') }));
+export function readPlayers(sql: DatabaseSync): Character[] {
+  return sql.prepare("SELECT id, name, art, shown, known FROM token WHERE kind = 'player' ORDER BY rowid").all()
+    .map((row) => ({
+      id: text(row, 'id'), name: text(row, 'name'), art: text(row, 'art'),
+      shown: flag(row, 'shown'), known: flag(row, 'known'),
+    }));
 }
 
 export function readState(sql: DatabaseSync, openMapIds: Iterable<string>): CampaignState {
@@ -241,24 +249,30 @@ export function mayMoveToken(
 }
 
 /**
- * The only code that moves one token. A table hears `cannot-move` whatever the reason, so that a
- * refusal tells nothing about hidden tokens or squares.
+ * The only code that moves one token. A table or a phone hears `cannot-move` whatever the reason, so
+ * that a refusal tells nothing about hidden tokens or squares. A phone hears `stale` too, but only
+ * about a token that it sees: someone else has moved it.
  */
 export function applyMove(db: Pick<Db, 'change'>, req: MoveRequest & { mapId: string }): Result {
-  const { actor, tokenId, to, mapId } = req;
-  const isTable = actor.role !== 'dm';
+  const { actor, tokenId, to, from, mapId } = req;
+  const isDm = actor.role === 'dm';
+  let wasMoved = false;
   try {
     db.change((sql) => {
       const { playersMayMove, tableMapId } = readCampaign(sql);
-      if (isTable && !playersMayMove) throw new Refused('moves-off');
+      if (!isDm && !playersMayMove) throw new Refused('moves-off');
       const map = readMap(sql, mapId);
-      if (!map || (isTable && mapId !== tableMapId)) throw new Refused('unknown-map');
+      if (!map || (!isDm && mapId !== tableMapId)) throw new Refused('unknown-map');
       if (!map.play) throw new Refused('no-grid');
       const token = readToken(sql, mapId, tokenId);
       if (!token) throw new Refused('unknown-token');
       if (!mayMoveToken(actor, token, map, playersMayMove)) throw new Refused('not-allowed');
+      if (actor.role === 'player' && (from?.col !== token.at.col || from.row !== token.at.row)) {
+        wasMoved = true;
+        throw new Refused('stale');
+      }
       if (!fitsOnMap(map.play.grid, to, token.size)) throw new Refused('off-map');
-      if (isTable && !isRevealed(map.play, to, token.size)) throw new Refused('cannot-move');
+      if (!isDm && !isRevealed(map.play, to, token.size)) throw new Refused('cannot-move');
       if (to.col === token.at.col && to.row === token.at.row) return; // no write, so no disk flush
       sql.prepare('UPDATE placement SET col = ?, row = ? WHERE token_id = ? AND map_id = ?')
         .run(to.col, to.row, tokenId, mapId);
@@ -266,6 +280,6 @@ export function applyMove(db: Pick<Db, 'change'>, req: MoveRequest & { mapId: st
     return { ok: true };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
-    return { ok: false, error: isTable && error.code !== 'moves-off' ? 'cannot-move' : error.code };
+    return { ok: false, error: isDm || wasMoved || error.code === 'moves-off' ? error.code : 'cannot-move' };
   }
 }

@@ -15,16 +15,20 @@ import type { Browser, BrowserContextOptions, Page } from 'playwright';
 import { buildWeb } from '../../scripts/build.ts';
 import { createApp } from '../../src/server/app.ts';
 import type { App } from '../../src/server/app.ts';
+import { allowTable, PHONE_KEY, TABLE_COOKIE } from '../server/helpers.ts';
 import { joinAsClient } from './dm-client.ts';
 import type { DmClient } from './dm-client.ts';
+import { openPhoneClient } from './phone-client.ts';
+import type { PhoneClient } from './phone-client.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+export { PHONE_KEY };
 export const CODE = '482913';
 export const HD = { viewport: { width: 1920, height: 1080 } };
 
 export async function tempDir(t: TestContext, name: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), `dmtk-qa-${name}-`));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
   return dir;
 }
 
@@ -38,12 +42,16 @@ export interface Server {
   start(): Promise<void>;
 }
 
-/** The real server. `stop` then `start` is a restart on the same port and data directory. */
-export async function startServer(t: TestContext): Promise<Server> {
+/**
+ * The real server. `stop` then `start` is a restart on the same port and data directory. Pages of `openPage` may move
+ * tokens at the table, unless `noTable`: then no table may until a DM allows one.
+ */
+export async function startServer(t: TestContext, { noTable = false } = {}): Promise<Server> {
   const root = await tempDir(t, 'root');
   await cp(join(ROOT, 'src'), join(root, 'src'), { recursive: true });
   await buildWeb(root);
   const dataDir = await tempDir(t, 'data');
+  if (!noTable) await allowTable(dataDir);
   const lines: string[] = [];
   let app: App | null = null;
   const server: Server = {
@@ -63,7 +71,7 @@ export async function startServer(t: TestContext): Promise<Server> {
     },
     async start() {
       app = await createApp({
-        port: server.port, dataDir, host: '127.0.0.1', joinCode: CODE,
+        port: server.port, dataDir, host: '127.0.0.1', joinCode: CODE, phoneKey: PHONE_KEY,
         webDir: join(root, 'dist', 'web'), log: (line) => lines.push(line),
       });
       server.port = app.port;
@@ -80,15 +88,21 @@ export async function startBrowser(t: TestContext, policy = 'no-user-gesture-req
   return browser;
 }
 
+/** `newTable`: a browser without the cookie of the table that may move tokens. */
+export type PageOptions = BrowserContextOptions & { newTable?: boolean };
 export interface Opened { page: Page; problems: string[] }
 
 export async function openPage(
   browser: Browser,
   url: string,
-  options: BrowserContextOptions = {},
+  { newTable = false, ...options }: PageOptions = {},
   prepare?: (page: Page) => Promise<void>,
 ): Promise<Opened> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options });
+  if (!newTable) {
+    const [name = '', value = ''] = TABLE_COOKIE.split('=');
+    await context.addCookies([{ name, value, domain: new URL(url).hostname, path: '/', httpOnly: true, sameSite: 'Strict' }]);
+  }
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   const problems: string[] = [];
@@ -136,10 +150,17 @@ export async function startDmClient(t: TestContext, url: string): Promise<DmClie
   return dm;
 }
 
+/** A phone without the page. Closed when the test ends. */
+export async function startPhoneClient(t: TestContext, url: string, key: string | { cookie: string } = PHONE_KEY): Promise<PhoneClient> {
+  const phone = await openPhoneClient(url, key);
+  t.after(() => phone.close());
+  return phone;
+}
+
 /** A table page that is connected, showing the map, with sound allowed. */
 export async function openTable(
   browser: Browser, url: string, prepare?: (page: Page) => Promise<void>,
-  options: BrowserContextOptions = HD,
+  options: PageOptions = HD,
 ): Promise<Opened> {
   const table = await openPage(browser, `${url}/table`, options, prepare);
   await pictureReady(table.page);

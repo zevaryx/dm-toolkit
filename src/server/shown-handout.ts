@@ -1,9 +1,10 @@
 /** The handout that is up. In memory only and synchronous, so its address dies in the step that takes it down. */
-import type { QuarterTurn, TableHandout } from '../shared/protocol.ts';
+import type { QrCode, QuarterTurn, TableHandout } from '../shared/protocol.ts';
 import { newId } from './campaign.ts';
 
 export type HandoutContent =
   | { kind: 'text'; text: string }
+  | { kind: 'code'; code: QrCode }
   | { kind: 'picture'; w: number; h: number; turn: QuarterTurn; jpeg: Buffer };
 
 export interface ShownHandout {
@@ -23,8 +24,11 @@ export function createShownHandout(): ShownHandout {
   let shown: { id: string; name: string; address: string; content: HandoutContent } | null = null;
 
   function view(address: string, content: HandoutContent): TableHandout {
-    if (content.kind === 'text') return { id: address, kind: 'text', text: content.text };
-    return { id: address, kind: 'picture', w: content.w, h: content.h, turn: content.turn };
+    switch (content.kind) {
+      case 'text': return { id: address, kind: 'text', text: content.text };
+      case 'code': return { id: address, kind: 'code', code: content.code };
+      case 'picture': return { id: address, kind: 'picture', w: content.w, h: content.h, turn: content.turn };
+    }
   }
 
   return {
@@ -32,7 +36,7 @@ export function createShownHandout(): ShownHandout {
       shown = { id, name, address: newId(), content };
     },
     update(handoutId, { name, text, turn }) {
-      if (shown?.id !== handoutId) return;
+      if (shown?.id !== handoutId || shown.content.kind === 'code') return;
       const { content } = shown;
       shown = {
         ...shown, name: name ?? shown.name,

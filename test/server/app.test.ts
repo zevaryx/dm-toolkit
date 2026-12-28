@@ -15,12 +15,13 @@ import type { AppOptions } from '../../src/server/app.ts';
 import { createAuth } from '../../src/server/auth.ts';
 import { createHttp, staticFile } from '../../src/server/http.ts';
 import type { HttpOptions } from '../../src/server/http.ts';
+import { createPlayRoutes } from '../../src/server/play-http.ts';
 import { createSockets } from '../../src/server/sockets.ts';
 import type { Command } from '../../src/shared/protocol.ts';
-import { campaignRig } from './campaign-rig.ts';
+import { campaignRig, ok } from './campaign-rig.ts';
 import { fakeImages } from './fake-images.ts';
 import {
-  CODE, Client, SCREEN, cookieOf, fakePages, http, join6, openDm, openTable, post, startApp, tempDir, until,
+  CODE, Client, PHONE_KEY, SCREEN, cookieOf, fakePages, http, join6, openDm, openPhone, openTable, post, startApp, tempDir, until,
 } from './helpers.ts';
 import type { TestApp } from './helpers.ts';
 
@@ -59,6 +60,9 @@ test('serves only the fixed list, with safe headers', async (t) => {
   const table = await http(port, 'GET', '/table?x=1');
   assert.equal(table.body, 'table html');
   assert.equal(table.headers['content-security-policy'], csp, 'YouTube runs in neither page');
+  const phone = await http(port, 'GET', '/play');
+  assert.deepEqual([phone.body, phone.headers['content-security-policy']], ['phone html', csp]);
+  for (const type of ['js', 'css']) assert.equal((await http(port, 'GET', `/web/phone.${type}`)).body, `phone ${type}`);
   const script = await http(port, 'GET', '/web/dm.js');
   const again = await http(port, 'GET', '/web/dm.js', { headers: { 'if-none-match': String(script.headers.etag) } });
   assert.equal(again.status, 304);
@@ -108,6 +112,13 @@ test('bad WebSocket addresses are refused', async (t) => {
   ] as const) {
     assert.equal(await new Client(port, 'table', { path }).refused(), status, path);
   }
+});
+
+test('a phone is told to join before any data', async (t) => {
+  const { port } = await startApp(t);
+  const phone = new Client(port, 'player', { cookie: await join6(port) });
+  assert.equal(await phone.closed(), 4401);
+  assert.deepEqual(phone.messages, []);
 });
 
 // ---- Joining
@@ -183,7 +194,7 @@ test('a move reaches both screens, and the view comes before the result', async 
   const table = await openTable(port);
   const dm = await openDm(port, await join6(port));
   assert.deepEqual(lines, ['Table display connected.', 'DM screen connected.']);
-  assert.deepEqual(dm.messages[0], { t: 'welcome', role: 'dm', build: 'build-1' });
+  assert.deepEqual(dm.messages[0], { t: 'welcome', role: 'dm', build: 'build-1', screen: null });
   assert.equal(dm.messages[1]?.t, 'view');
   assert.equal(dm.dm.joinCode, CODE);
   assert.equal(dm.dm.tableUrl, `http://127.0.0.1:${port}/table`);
@@ -215,7 +226,7 @@ test('the table is refused DM commands and never sees DM facts', async (t) => {
   }
   await dm.send({ name: 'fit.open' });
   await dm.send({ name: 'fit.cancel' });
-  await until(() => table.table.activity.kind === 'play' && table.messages.some((m) => m.t === 'view' && m.view.activity.kind === 'fit'), 'the end of fit');
+  await until(() => table.table.activity.kind === 'play' && table.messages.some((m) => m.t === 'view' && m.view.role === 'table' && m.view.activity.kind === 'fit'), 'the end of fit');
   const all = table.raw.join('\n');
   assert.ok(!/918273|joinCode|tableUrl|lastTest|otherDmCount|tableCount/.test(all), all);
 });
@@ -426,6 +437,44 @@ test('the campaign survives a restart, and unused pictures are removed', async (
   assert.equal((await readdir(pictures)).length, 1);
 });
 
+test('which way the words of the table face: both at first, kept with the fit, untouched by a restore', async (t) => {
+  const first = await startApp(t);
+  const cookie = await join6(first.port);
+  const dm = await openDm(first.port, cookie);
+  const table = await openTable(first.port);
+  assert.deepEqual([dm.dm.textBothSides, table.table.textBothSides], [true, true]);
+  assert.deepEqual(await dm.send({ name: 'backup.make' }), { ok: true, id: dm.dm.backups[0]?.id });
+  assert.deepEqual(await table.send({ name: 'table.text', bothSides: false }), { ok: false, error: 'not-allowed' });
+  // Also while the table view is locked, and with something up.
+  assert.ok((await dm.send({ name: 'handout.code' })).ok);
+  assert.ok((await dm.send({ name: 'table.lock', locked: true })).ok);
+  assert.deepEqual(await dm.send({ name: 'table.text', bothSides: false }), { ok: true });
+  assert.equal(dm.dm.textBothSides, false);
+  await until(() => !table.table.textBothSides, 'the table');
+  assert.equal(table.table.handout?.kind, 'code');
+  const onDisk = async (): Promise<unknown> => JSON.parse(await readFile(join(first.dataDir, 'state.json'), 'utf8')).textBothSides;
+  assert.equal(await onDisk(), false, 'saved before the answer');
+  await dm.send({ name: 'table.lock', locked: false });
+  await first.close();
+
+  const second = await startApp(t, {}, first.dir);
+  const back = await openDm(second.port, cookie);
+  const other = await openTable(second.port);
+  assert.deepEqual([back.dm.textBothSides, other.table.textBothSides], [false, false]);
+  assert.deepEqual(await back.send({ name: 'backup.restore', backupId: back.dm.backups[0]?.id ?? '' }), { ok: true });
+  assert.deepEqual([back.dm.textBothSides, other.table.textBothSides, await onDisk()], [false, false, false]);
+  // The last of two quick presses counts.
+  await Promise.all([true, false, true].map((bothSides) => back.send({ name: 'table.text', bothSides })));
+  assert.deepEqual([back.dm.textBothSides, await onDisk()], [true, true]);
+
+  const phone = await openPhone(second.port);
+  await mkdir(join(first.dataDir, 'state.json.tmp', 'in-the-way'), { recursive: true });
+  assert.deepEqual(await back.send({ name: 'table.text', bothSides: false }), { ok: false, error: 'save-failed' });
+  assert.equal(back.dm.textBothSides, true);
+  await rm(join(first.dataDir, 'state.json.tmp'), { recursive: true });
+  assert.ok(!phone.raw.join().includes('textBothSides'));
+});
+
 test('when the fit cannot be saved, the draft stays and saving can be tried again', async (t) => {
   const { port, dataDir, lines, close } = await appWithToken(t);
   const dm = await openDm(port, await join6(port));
@@ -474,6 +523,15 @@ test('with HTTPS, each listener keeps its own cookie and credential', async (t) 
   const cookie = joined.cookie.split(';')[0] ?? '';
   assert.deepEqual(JSON.parse((await https('GET', '/api/session', { cookie })).body), { signedIn: true });
 
+  // A phone and a table get cookies for HTTPS only there.
+  for (const [path, sent, name] of [['/api/play', { key: PHONE_KEY }, 'player'], ['/api/table', {}, 'table']] as const) {
+    const reply = await https('POST', path, { ...json, origin: `https://127.0.0.1:${tlsPort}` }, JSON.stringify(sent));
+    assert.equal(reply.status, 200);
+    assert.match(reply.cookie, new RegExp(`^__Host-dmtk-${name}=.*; Secure`));
+    const [secret = ''] = reply.cookie.split(';');
+    if (name === 'player') assert.equal(await new Client(port, 'player', { cookie: secret.replace('__Host-', '') }).closed(), 4401);
+  }
+
   // The same secret does not work on plain HTTP, under either name.
   for (const reused of [cookie, cookie.replace('__Host-', '')]) {
     assert.equal(await new Client(port, 'dm', { cookie: reused }).closed(), 4401);
@@ -491,10 +549,11 @@ test('with HTTPS, plain HTTP serves no DM functions to other computers', async (
   assert.ok(joined.ok);
   const cookie = joined.cookie.split(';')[0] ?? '';
   const log = (): void => undefined;
-  const { session } = await campaignRig(t);
+  const rig = await campaignRig(t);
+  const { session } = rig;
   const sockets = createSockets({ session, auth, build: 'b', tlsOn: true, log });
   const options: HttpOptions = {
-    routes: [],
+    routes: [createPlayRoutes(session.phones)],
     files: new Map([['/', staticFile('text/html', Buffer.from('dm'))], ['/table', staticFile('text/html', Buffer.from('table'))]]),
     auth, saveDevices: () => Promise.resolve(), closeDevice: log, tlsPort: () => 3443, log,
   };
@@ -530,6 +589,19 @@ test('with HTTPS, plain HTTP serves no DM functions to other computers', async (
   await table.ready();
   table.ws.close();
   await table.closed();
+
+  // A phone joins and moves there.
+  const kira = await rig.add({ name: 'Kira', near: { col: 4, row: 4 } });
+  const phone = await openPhone(port);
+  assert.match(phone.cookie, /^dmtk-player=/);
+  assert.deepEqual(await phone.send({ name: 'player.ask', characterId: phone.guest.characters[0]?.id ?? '' }), { ok: true });
+  await ok(rig.dm({ name: 'phone.approve', requestId: rig.view().phones.waiting[0]?.id ?? '', replaces: null }));
+  await until(() => phone.raw.some((text) => text.includes('"playing"')), 'the map');
+  const move = { name: 'player.move', key: phone.game.map?.key ?? '', from: { col: 4, row: 4 }, to: { col: 5, row: 4 }, input: 'tap' };
+  assert.deepEqual(await phone.send(move), { ok: true });
+  assert.equal(rig.token(kira.id).col, 5);
+  // Its cookie is no key to the DM page.
+  assert.equal(await new Client(port, 'dm', { cookie: phone.cookie }).closed(), 4401);
 });
 
 test('signing out and joining neither wait for a restore nor stop one', async (t) => {

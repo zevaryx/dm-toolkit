@@ -19,6 +19,8 @@ import { createMeasure } from './measure.ts';
 import { createMessage } from './message.ts';
 import { createNoteSheet } from './note-sheet.ts';
 import { ignoreSecondPress, isWide, onWidth, STORAGE_FAILED, WIDE } from './panel-ui.ts';
+import { createPhones } from './phones.ts';
+import { createScreens } from './screens.ts';
 import { createSetup } from './setup.ts';
 import { closeSheet } from './sheet.ts';
 import { createSoundPanel } from './sound-panel.ts';
@@ -89,12 +91,14 @@ const ctx: DmContext = {
   showTab,
   openHitPoints: (tokenIds, halfIds = []) => hpSheet.open(tokenIds, halfIds),
   openNote: (at) => noteSheet.open(at),
+  openPhones: () => phones.open(),
   editToken: (tokenId) => tokensPanel.open(tokenId),
   message: (text, actions) => message.show(text, actions),
   stage,
 };
 const hpSheet = createHpSheet(ctx);
 const noteSheet = createNoteSheet(ctx);
+const phones = createPhones(ctx);
 const parts = { ctx, stage };
 const isOn = (name: ReturnType<Tools['current']>) => (): boolean => tools?.current() === name;
 let tools: Tools | null = null;
@@ -106,6 +110,7 @@ tools = createTools(parts, {
 tools.render();
 createHandoutBar(el('handout-bar'), ctx);
 createTurnStrip(el('turn-strip'), ctx);
+createScreens(ctx);
 button('map-note').addEventListener('click', ignoreSecondPress);
 button('map-note').addEventListener('click', () => {
   if (view) ctx.openNote({ kind: 'map', id: view.open.id });

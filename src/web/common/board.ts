@@ -9,7 +9,7 @@ import type { SquareSet } from '../../shared/squares.ts';
 
 const MAX_SIDE_PX = 4096;
 /** Canvas pixels per projector pixel. More would only cost memory. */
-const DETAIL = 1.25;
+export const DETAIL = 1.25;
 const HOLD_MS = 2000;
 /** The server lets one address have 8 waiting. A browser's sixth connection stays free for a handout. */
 const MAX_JOBS = 5;
@@ -36,6 +36,8 @@ export interface Board {
   state(): 'loading' | 'ready' | 'failed';
   /** True if every needed tile is drawn. */
   isComplete(): boolean;
+  /** Drops the map and its pictures, and stops loading. */
+  clear(): void;
 }
 
 /** The lit part of the map, in squares, and how it is drawn. */
@@ -189,11 +191,27 @@ export function createBoard(host: HTMLElement, onChange: () => void): Board {
     on.drawn.set(index, id);
   }
 
+  /** The old picture scaled, with its black squares, until the tiles have come at the new detail. */
+  function drawStandIn(from: Picture, to: Picture, now: TableMap): void {
+    const { area: old, k } = from.layout;
+    const { area, k: next } = to.layout;
+    const part = overlap(old, area);
+    const width = part.right - part.left;
+    const height = part.bottom - part.top;
+    if (width <= 0 || height <= 0) return;
+    to.g.drawImage(from.canvas, (part.left - old.left) * k, (part.top - old.top) * k, width * k, height * k,
+      (part.left - area.left) * next, (part.top - area.top) * next, width * next, height * next);
+    // Scaling blurs the edges of the hidden squares.
+    blackOut(to, part, now.cols);
+  }
+
+  const isSameDetail = (a: Layout, b: Layout): boolean => a.k === b.k && a.gridLines === b.gridLines;
+
   /** After a pan most tiles are already on the old canvas. */
   function copyTiles(from: Picture, to: Picture, now: TableMap): void {
     const { area: old, k } = from.layout;
     const { area } = to.layout;
-    if (k !== to.layout.k || from.layout.gridLines !== to.layout.gridLines) return;
+    if (!isSameDetail(from.layout, to.layout)) return;
     for (const index of to.layout.needed) {
       const id = now.tiles[index];
       const part = overlap(tileRect(now, index), area);
@@ -323,6 +341,8 @@ export function createBoard(host: HTMLElement, onChange: () => void): Board {
       } else if (!coming || !isSameLayout(coming.layout, layout)) {
         const unfinished = coming;
         coming = newPicture(layout);
+        // Not the unfinished one: it is black where its tiles are missing.
+        if (shown && !isSameDetail(shown.layout, layout)) drawStandIn(shown, coming, next);
         for (const from of [shown, unfinished]) if (from) copyTiles(from, coming, next);
         discard(unfinished);
         // Not started again, so a row of changes cannot hold the picture for ever.
@@ -337,5 +357,11 @@ export function createBoard(host: HTMLElement, onChange: () => void): Board {
       return wasReady ? 'ready' : 'loading';
     },
     isComplete: () => coming === null && isDrawn(shown),
+    clear() {
+      map = null;
+      clear();
+      for (const job of jobs.values()) job.stop.abort();
+      jobs.clear();
+    },
   };
 }

@@ -1,4 +1,4 @@
-/** Reconnecting WebSocket client shared by both pages. */
+/** Reconnecting WebSocket client shared by the pages. */
 import { CLOSE, TIMING } from '../../shared/protocol.ts';
 import type {
   ClientMessage, Command, Result, Role, ServerMessage, View,
@@ -7,11 +7,15 @@ import type {
 export type ConnStatus =
   | { state: 'connecting' } | { state: 'connected' }
   | { state: 'lost'; since: number } // Date.now() of the last message heard
-  | { state: 'signed-out' } | { state: 'replaced' };
+  | { state: 'signed-out' } | { state: 'replaced' }
+  /** No room for another page. It goes on trying by itself. */
+  | { state: 'full' };
 
 export interface Connection {
   request(cmd: Command): Promise<Result | { ok: false; error: 'lost' }>;
   retryNow(): void;
+  /** Connects again, also if all is well. For a new cookie, which the server reads only then. */
+  reconnect(): void;
   close(): void;
   /** The server's clock, as in the `now` of its messages. */
   serverNow(): number;
@@ -102,6 +106,7 @@ function isServerMessage(v: unknown): v is ServerMessage {
       return isObject(v.view) && typeof v.view.rev === 'number' && typeof v.now === 'number';
     case 'result': return typeof v.id === 'number' && isObject(v.result);
     case 'beat': return typeof v.now === 'number';
+    case 'mouse': return typeof v.allowed === 'boolean';
     default: return false;
   }
 }
@@ -148,6 +153,10 @@ export function connect<R extends Role>(
     onStatus(status: ConnStatus): void;
     /** The server's sign of life when it has nothing to say. */
     onBeat?(): void;
+    /** After each welcome, for a table: its number. */
+    onScreen?(number: number): void;
+    /** For a table: whether it may move tokens. After onScreen, and when it changes. */
+    onMouse?(allowed: boolean): void;
   },
   env: ConnectionEnv = browserEnv(),
 ): Connection {
@@ -202,17 +211,18 @@ export function connect<R extends Role>(
     if (state !== 'lost') setStatus({ state: 'lost', since: lastHeard });
   }
 
-  function fail(): void {
+  function fail(isFull = false): void {
     // Not reset on welcome: a server that drops us at once must not be hammered.
     if (welcomed && env.now() - welcomedAt >= STABLE_MS) attempts = 0;
     drop();
     scheduleRetry(); // before the callback, so the page may call retryNow() or close() in it
-    reportLost();
+    if (!isFull) reportLost();
+    else if (state !== 'full') setStatus({ state: 'full' });
   }
 
   function setDeadline(ms: number): void {
     cancelDeadline?.();
-    cancelDeadline = env.after(ms, fail);
+    cancelDeadline = env.after(ms, () => fail());
   }
 
   function open(): void {
@@ -232,7 +242,7 @@ export function connect<R extends Role>(
           if (code === CLOSE.replaced && o.role === 'table') client = clientId(o.role, env.storage, true);
           setStatus({ state: code === CLOSE.signedOut ? 'signed-out' : 'replaced' });
         } else {
-          fail();
+          fail(code === CLOSE.full);
         }
       },
     });
@@ -276,6 +286,7 @@ export function connect<R extends Role>(
       clockGaps = [];
       setDeadline(TIMING.clientDeadMs);
       setStatus({ state: 'connected' });
+      if (message.screen !== null) o.onScreen?.(message.screen);
       return;
     }
     if (!welcomed) return;
@@ -289,6 +300,8 @@ export function connect<R extends Role>(
     } else if (message.t === 'result') {
       pending.get(message.id)?.(message.result);
       pending.delete(message.id);
+    } else if (message.t === 'mouse') {
+      o.onMouse?.(message.allowed);
     } else {
       lateness(message.now);
       o.onBeat?.();
@@ -333,6 +346,11 @@ export function connect<R extends Role>(
       const stopped = state === 'signed-out' || state === 'replaced';
       open();
       if (stopped) setStatus({ state: 'connecting' });
+    },
+    reconnect() {
+      if (closed) return;
+      attempts = 0;
+      open();
     },
     close() {
       if (!closed) shutDown();

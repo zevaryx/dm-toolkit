@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D&amp;D player</title>
+<link rel="stylesheet" href="/web/phone.css">
+<script type="module" src="/web/phone.js"></script>
+</head>
+<body>
+<main id="before">
+  <div id="before-block">
+    <div id="before-lost" class="notice warn" hidden><p id="before-lost-words"></p><button id="before-retry" type="button" hidden>Try now</button></div>
+    <h1 id="title" tabindex="-1">Connecting…</h1>
+    <p id="news" class="notice" hidden></p>
+    <p id="words" hidden></p>
+    <ul id="characters" hidden></ul>
+    <p id="problem" class="error" hidden></p>
+    <p id="hint" class="hint" hidden></p>
+    <button id="before-act" type="button" class="primary" hidden></button>
+  </div>
+</main>
+
+<main id="game" hidden>
+  <header>
+    <img id="my-art" class="thumb" alt="" hidden>
+    <h1 id="my-name" tabindex="-1"></h1>
+    <button id="change" type="button">Change character</button>
+  </header>
+  <p id="turn" hidden>
+    <svg id="turn-arrow" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M4 12h15M13 6l6 6-6 6"/></svg>
+    <span id="turn-words"></span>
+  </p>
+  <div id="viewport">
+    <div id="map">
+      <div id="picture" aria-hidden="true"></div>
+    </div>
+    <div id="map-focus" tabindex="0" role="application" aria-label="Map"></div>
+    <div id="token-map">
+      <div id="tokens"></div>
+      <svg id="turn-mark" aria-hidden="true" hidden></svg>
+    </div>
+    <div id="outline" aria-hidden="true" hidden></div>
+    <p id="map-message" hidden></p>
+    <div id="zoom" role="group" aria-label="View">
+      <button id="zoom-in" type="button" class="icon" aria-label="Zoom in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button id="zoom-out" type="button" class="icon" aria-label="Zoom out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+      <button id="zoom-whole" type="button" class="icon" aria-label="Whole map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+      <button id="find-me" type="button" class="icon" aria-label="My character"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg></button>
+    </div>
+    <div id="lost" hidden>
+      <div class="lost-block">
+        <p id="lost-words"></p>
+        <button id="lost-retry" type="button" hidden>Try now</button>
+      </div>
+    </div>
+  </div>
+  <section id="bar" aria-label="Actions">
+    <div id="bar-main">
+      <div id="bar-words"><p id="bar-text"></p><p id="bar-more"></p></div>
+      <div id="bar-buttons">
+        <button id="move" type="button" class="primary">Move</button>
+        <button id="move-here" type="button" class="primary" hidden>Move here</button>
+        <button id="cancel" type="button" hidden>Cancel</button>
+      </div>
+    </div>
+    <div id="bar-pad">
+      <p id="pad-label"></p>
+      <div id="pad" role="group" aria-labelledby="pad-label"></div>
+    </div>
+  </section>
+</main>
+
+<p id="live" class="sr" aria-live="polite"></p>
+<dialog id="confirm" aria-labelledby="confirm-text">
+  <p id="confirm-text"></p>
+  <div class="actions">
+    <button id="confirm-safe" type="button" class="primary" autofocus></button>
+    <button id="confirm-act" type="button"></button>
+  </div>
+</dialog>
+</body>
+</html>

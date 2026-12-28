@@ -244,7 +244,7 @@ test('the DM reads how the tables are doing, and no table is told', async (t) =>
   assert.equal(await say('shown'), 1);
   assert.equal(up(), 'shown');
   const guest = { ...TABLE, connId: 't2', clientId: 'guest' };
-  r.session.tableJoined(guest.connId, guest.clientId, '192.168.1.31');
+  r.session.tableJoined(guest.connId, guest.clientId, '192.168.1.31', null);
   assert.equal(up(), 'loading');
   assert.equal(await say('failed', address, guest), 1);
   assert.equal(up(), 'failed');

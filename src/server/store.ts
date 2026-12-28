@@ -1,8 +1,8 @@
-/** Loads and saves the two small JSON files. */
+/** Loads and saves the three small JSON files. */
 import { mkdir, open, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkFit } from '../shared/fit.ts';
-import type { Corners, Fit, Point, TestReason, TestResult } from '../shared/protocol.ts';
+import type { Corners, DeviceWord, Fit, Point, TestReason, TestResult } from '../shared/protocol.ts';
 import { codeOf, renameHeld, whileHeld } from './files.ts';
 
 export interface StateFile {
@@ -10,9 +10,25 @@ export interface StateFile {
   /** From phase 1. Kept as it was; tokens now live in the database. */
   tokens: { id: string; col: number; row: number }[];
   fit: Fit | null; lastTest: TestResult | null;
+  /** The table shows its words for both long sides. A file from before has no such field: true. */
+  textBothSides: boolean;
 }
 export interface DevicesFile {
   version: 1; devices: { id: string; tokenHash: string; secure: boolean; expiresAt: string }[];
+}
+export interface PhonesFile {
+  version: 1;
+  /** Hash of the allowed table's cookie. */
+  table: string | null;
+  /** Players have seen one of the characters of this campaign. A file from before has no such field: false. */
+  seen: boolean;
+  phones: PhoneRecord[];
+}
+export interface PhoneRecord {
+  id: string; tokenHash: string; secure: boolean; number: number; device: DeviceWord;
+  tokenId: string;
+  /** 180 days after the approval. */
+  expiresAt: string;
 }
 
 export interface Store {
@@ -25,12 +41,19 @@ export interface Store {
   saveStateNow(file: () => StateFile, commit: () => void): Promise<void>;
   /** Never rejects: a failure is reported in the terminal and tried again by `flush`. */
   saveDevices(file: () => DevicesFile): Promise<void>;
+  /** Null: no phones and no allowed table. */
+  loadPhones(): Promise<PhonesFile | null>;
+  /** As saveStateNow. */
+  savePhonesNow(file: () => PhonesFile, commit: () => void): Promise<void>;
+  /** As saveStateSoon. */
+  savePhonesSoon(file: () => PhonesFile): void;
   /** Writes whatever is still waiting. */
   flush(): Promise<void>;
 }
 
 const SAVE_DELAY_MS = 250;
 
+const DEVICE_WORDS = ['iPhone', 'iPad', 'Android', 'Mac or iPad', 'Computer'] as const satisfies readonly DeviceWord[];
 const VERDICTS = ['pass', 'fail', 'not-finished'] as const;
 /** A record, so that a reason missing here is a compile error and not an unreadable file later. */
 const REASONS: Record<TestReason, true> = {
@@ -135,6 +158,7 @@ function readState(v: unknown): StateFile {
     }),
     fit: f.fit === null ? null : readFit(f.fit),
     lastTest: f.lastTest === null ? null : readTest(f.lastTest),
+    textBothSides: f.textBothSides === undefined ? true : flag(f.textBothSides),
   };
 }
 
@@ -146,6 +170,28 @@ function readDevices(v: unknown): DevicesFile {
       const { id, tokenHash, secure, expiresAt } = fields(d);
       return {
         id: text(id), tokenHash: text(tokenHash), secure: flag(secure), expiresAt: date(expiresAt),
+      };
+    }),
+  };
+}
+
+function twoDigits(v: unknown): number {
+  const n = num(v);
+  if (!Number.isInteger(n) || n < 10 || n > 99) throw new Error('expected a number from 10 to 99');
+  return n;
+}
+
+function readPhones(v: unknown): PhonesFile {
+  const f = fields(v);
+  return {
+    version: version1(f.version),
+    table: f.table === null ? null : text(f.table),
+    seen: f.seen === undefined ? false : flag(f.seen),
+    phones: list(f.phones).map((p) => {
+      const { id, tokenHash, secure, number, device, tokenId, expiresAt } = fields(p);
+      return {
+        id: text(id), tokenHash: text(tokenHash), secure: flag(secure), number: twoDigits(number),
+        device: device === null ? null : oneOf(DEVICE_WORDS, device), tokenId: text(tokenId), expiresAt: date(expiresAt),
       };
     }),
   };
@@ -177,21 +223,20 @@ export async function openStore(dataDir: string, log: (line: string) => void): P
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const statePath = join(dataDir, 'state.json');
   const devicesPath = join(dataDir, 'devices.json');
+  const phonesPath = join(dataDir, 'phones.json');
 
   let queue: Promise<void> = Promise.resolve();
-  let timer: NodeJS.Timeout | null = null;
-  /** What still has to reach the disk, because it is waiting or its last write failed. */
-  let unsavedState: (() => StateFile) | null = null;
+  /** What still has to reach the disk, because its last write failed. */
   let unsavedDevices: (() => DevicesFile) | null = null;
 
-  /** One write at a time, for both files. */
+  /** One write at a time, for all files. */
   function enqueue(job: () => Promise<void>): Promise<void> {
     const result = queue.then(job);
     queue = result.catch(() => undefined); // each caller handles its own result
     return result;
   }
 
-  async function write(path: string, file: () => StateFile | DevicesFile): Promise<void> {
+  async function write(path: string, file: () => StateFile | DevicesFile | PhonesFile): Promise<void> {
     try {
       await replaceFile(path, `${JSON.stringify(file(), null, 2)}\n`);
     } catch (error) {
@@ -228,20 +273,42 @@ export async function openStore(dataDir: string, log: (line: string) => void): P
     }
   }
 
-  function writeUnsavedState(): Promise<void> {
-    if (timer) clearTimeout(timer);
-    timer = null;
-    return enqueue(async () => {
-      const file = unsavedState;
-      if (!file) return;
-      unsavedState = null;
-      try {
-        await write(statePath, file);
-      } catch {
-        unsavedState ??= file; // reported by write; tried again with the next change or by flush
-      }
-    });
+  /** A file that is saved a little later, or now if something waits for it. */
+  function createSaver<T extends StateFile | PhonesFile>(path: string): {
+    soon(file: () => T): void; now(file: () => T, commit: () => void): Promise<void>; flush(): Promise<void>;
+  } {
+    let timer: NodeJS.Timeout | null = null;
+    /** Waits, or its last write failed. */
+    let unsaved: (() => T) | null = null;
+    function flush(): Promise<void> {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      return enqueue(async () => {
+        const file = unsaved;
+        if (!file) return;
+        unsaved = null;
+        try {
+          await write(path, file);
+        } catch {
+          unsaved ??= file; // reported by write; tried again with the next change or by flush
+        }
+      });
+    }
+    return {
+      soon(file) {
+        unsaved = file;
+        timer ??= setTimeout(() => void flush(), SAVE_DELAY_MS);
+      },
+      now: (file, commit) =>
+        enqueue(async () => {
+          await write(path, file);
+          commit();
+        }),
+      flush,
+    };
   }
+  const state = createSaver<StateFile>(statePath);
+  const phones = createSaver<PhonesFile>(phonesPath);
 
   function writeUnsavedDevices(): Promise<void> {
     return enqueue(async () => {
@@ -259,22 +326,24 @@ export async function openStore(dataDir: string, log: (line: string) => void): P
   return {
     loadState: () => load(statePath, readState),
     loadDevices: () => load(devicesPath, readDevices),
-    saveStateSoon(file) {
-      unsavedState = file;
-      timer ??= setTimeout(() => void writeUnsavedState(), SAVE_DELAY_MS);
-    },
-    saveStateNow: (file, commit) =>
-      enqueue(async () => {
-        await write(statePath, file);
-        commit();
-      }),
+    loadPhones: () => load(phonesPath, readPhones),
+    saveStateSoon: state.soon, saveStateNow: state.now,
+    savePhonesSoon: phones.soon, savePhonesNow: phones.now,
     saveDevices(file) {
       unsavedDevices = file;
       return writeUnsavedDevices();
     },
     async flush() {
-      await writeUnsavedState();
+      await state.flush();
+      await phones.flush();
       await writeUnsavedDevices();
     },
   };
+}
+
+/** For the --restore flag: with another campaign, what players have seen starts again. */
+export async function forgetSeenOffline(dataDir: string, log: (line: string) => void): Promise<void> {
+  const store = await openStore(dataDir, log);
+  const file = await store.loadPhones();
+  if (file?.seen) await store.savePhonesNow(() => ({ ...file, seen: false }), () => undefined);
 }

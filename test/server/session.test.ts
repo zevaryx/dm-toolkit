@@ -56,6 +56,7 @@ function everyCommand(r: CampaignRig): { [K in Command['name']]: Extract<Command
     'table.lock': { name: 'table.lock', locked: true },
     'measure.show': { name: 'measure.show', mapId, from: at, to: at },
     'measure.clear': { name: 'measure.clear' },
+    'table.text': { name: 'table.text', bothSides: false },
     'campaign.edition': { name: 'campaign.edition', edition: '2014' },
     'campaign.moves': { name: 'campaign.moves', allowed: false },
     'campaign.bloodied': { name: 'campaign.bloodied', shown: true },
@@ -77,6 +78,14 @@ function everyCommand(r: CampaignRig): { [K in Command['name']]: Extract<Command
     'handout.hide': { name: 'handout.hide', handoutId: 'none' },
     'handout.delete': { name: 'handout.delete', handoutId: 'none' },
     'backup.make': { name: 'backup.make' }, 'backup.restore': { name: 'backup.restore', backupId: 'x' },
+    'handout.code': { name: 'handout.code' },
+    'player.ask': { name: 'player.ask', characterId: 'none' },
+    'player.cancel': { name: 'player.cancel' }, 'player.release': { name: 'player.release' },
+    'player.move': { name: 'player.move', key: 'none', from: { col: 0, row: 0 }, to: { col: 1, row: 1 }, input: 'tap' },
+    'phone.approve': { name: 'phone.approve', requestId: 'none', replaces: null },
+    'phone.refuse': { name: 'phone.refuse', requestId: 'none' }, 'phone.remove': { name: 'phone.remove', phoneId: 'none' },
+    'phone.address': { name: 'phone.address', index: 0 }, 'phone.newCode': { name: 'phone.newCode' },
+    'table.allow': { name: 'table.allow', tableId: 'none' },
     'sound.play': { name: 'sound.play', soundId: 'none', at: 0 }, 'sound.stop': { name: 'sound.stop', playId: 'none' },
     'sound.stopEffects': { name: 'sound.stopEffects' }, 'sound.stopAll': { name: 'sound.stopAll' },
     'sound.back': { name: 'sound.back' }, 'sound.starters': { name: 'sound.starters' },
@@ -702,7 +711,7 @@ test('only the table that plays gets a new view when sound changes, and its numb
     return view;
   };
   await ok(r.table(HEARS));
-  r.session.tableJoined(guest.connId, guest.clientId, '192.168.1.31');
+  r.session.tableJoined(guest.connId, guest.clientId, '192.168.1.31', null);
   const video = await addVideo(r);
   const [first, other] = [r.tableView().rev, JSON.stringify(viewOf(guest))];
   await ok(r.dm({ name: 'sound.play', soundId: video, at: performance.now() }));

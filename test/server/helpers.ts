@@ -7,14 +7,27 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { WebSocket } from 'ws';
 import { createApp } from '../../src/server/app.ts';
+import { deviceCookie } from '../../src/server/auth.ts';
 import type { App, AppOptions } from '../../src/server/app.ts';
+import type { SessionOptions } from '../../src/server/session.ts';
+import type { PhoneRecord, PhonesFile } from '../../src/server/store.ts';
 import type {
-  Command, DmView, Result, Role, ServerMessage, TableStatus, TableView,
+  Command, DmView, GameView, GuestView, Result, Role, ServerMessage, TableStatus, TableView, View,
 } from '../../src/shared/protocol.ts';
 import { STARTER_MAPS, STARTER_TOKENS } from '../../src/shared/starters.ts';
 import { fakeImages } from './fake-images.ts';
 
 export const CODE = '918273';
+export const PHONE_KEY = 'KEYFGH23';
+/** The table that may move tokens, unless a test says otherwise. */
+export const TABLE_COOKIE = `dmtk-table=${'t'.repeat(43)}`;
+export const TABLE_HASH = deviceCookie('table', false).read(TABLE_COOKIE)[0] ?? '';
+/** For a session without an app. Nothing is saved. */
+export const testPhones = (saved: Partial<PhonesFile> = {}): SessionOptions['phones'] => ({
+  saved: { version: 1, table: TABLE_HASH, seen: false, phones: [], ...saved }, key: PHONE_KEY,
+  store: { savePhonesNow: async (_file, commit) => commit(), savePhonesSoon: () => undefined },
+  addresses: ['192.168.1.20'], port: () => 3000,
+});
 export const SCREEN: TableStatus = {
   screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready', handout: null,
 };
@@ -59,7 +72,7 @@ export async function fakePages(root: string): Promise<{ webDir: string; assetsD
   await mkdir(webDir, { recursive: true });
   await mkdir(join(assetsDir, 'maps'), { recursive: true });
   await mkdir(join(assetsDir, 'tokens'), { recursive: true });
-  for (const page of ['dm', 'table', 'player']) {
+  for (const page of ['dm', 'table', 'phone', 'player']) {
     for (const type of ['html', 'js', 'css']) await writeFile(join(webDir, `${page}.${type}`), `${page} ${type}`);
   }
   await writeFile(join(webDir, 'build.txt'), 'build-1\n');
@@ -68,17 +81,27 @@ export async function fakePages(root: string): Promise<{ webDir: string; assetsD
   return { webDir, assetsDir };
 }
 
+/** Lets the table with TABLE_COOKIE move tokens, unless the folder has a file already. */
+export async function allowTable(dataDir: string, phones: PhoneRecord[] = []): Promise<void> {
+  await mkdir(dataDir, { recursive: true });
+  const file: PhonesFile = { version: 1, table: TABLE_HASH, seen: false, phones };
+  await writeFile(join(dataDir, 'phones.json'), JSON.stringify(file), { flag: 'wx' }).catch((error: unknown) => {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+  });
+}
+
 export interface TestApp extends App { dir: string; dataDir: string; lines: string[] }
 
 export async function startApp(
-  t: TestContext, extra: Partial<AppOptions> = {}, dir?: string,
+  t: TestContext, extra: Partial<AppOptions> = {}, dir?: string, { newTable = false } = {},
 ): Promise<TestApp> {
   const root = dir ?? (await tempDir(t));
   const pages = await fakePages(root);
   const lines: string[] = [];
   const dataDir = join(root, 'data');
+  if (!newTable) await allowTable(dataDir);
   const app = await createApp({
-    port: 0, host: '127.0.0.1', joinCode: CODE, dataDir, images: fakeImages(dataDir), ...pages,
+    port: 0, host: '127.0.0.1', joinCode: CODE, phoneKey: PHONE_KEY, dataDir, images: fakeImages(dataDir), ...pages,
     log: (line) => lines.push(line), ...extra,
   });
   atEnd(t, () => app.close());
@@ -131,9 +154,17 @@ export async function until<T>(get: () => T | undefined | false | null, what: st
   }
 }
 
+/** Scans the code. Gives the cookie of the phone. */
+export async function scan(port: number, from?: string, key = PHONE_KEY): Promise<string> {
+  const reply = await post(port, '/api/play', { key }, {}, from);
+  if (reply.status !== 200) throw new Error(`The key was refused: ${reply.status} ${reply.body}`);
+  return cookieOf(reply);
+}
+
 let nextClient = 1;
 
 export interface OpenOptions {
+  /** Default for a table: the one that may move tokens. Empty: none. */
   cookie?: string; client?: string; origin?: string | null; host?: string; from?: string; path?: string;
 }
 
@@ -150,7 +181,8 @@ export class Client {
     const client = o.client ?? `client-${nextClient++}`;
     const headers: Record<string, string> = {};
     if (o.origin !== null) headers.origin = o.origin ?? `http://127.0.0.1:${port}`;
-    if (o.cookie) headers.cookie = o.cookie;
+    const cookie = o.cookie ?? (role === 'table' ? TABLE_COOKIE : '');
+    if (cookie) headers.cookie = cookie;
     if (o.host) headers.host = o.host;
     this.ws = new WebSocket(
       `ws://127.0.0.1:${port}${o.path ?? `/ws?role=${role}&client=${client}`}`,
@@ -188,7 +220,17 @@ export class Client {
     if (view?.role !== 'table') throw new Error('no table view yet');
     return view;
   }
-  private lastView(): DmView | TableView | undefined {
+  get guest(): GuestView {
+    const view = this.lastView();
+    if (view?.role !== 'player' || view.stage !== 'guest') throw new Error('not a guest');
+    return view;
+  }
+  get game(): GameView {
+    const view = this.lastView();
+    if (view?.role !== 'player' || view.stage !== 'playing') throw new Error('not playing');
+    return view;
+  }
+  private lastView(): View | undefined {
     const last = this.messages.findLast((m) => m.t === 'view');
     return last?.t === 'view' ? last.view : undefined;
   }
@@ -216,4 +258,23 @@ export async function openTable(port: number, o: OpenOptions = {}): Promise<Clie
   await client.ready();
   await client.send({ name: 'table.status', status: SCREEN });
   return client;
+}
+
+/** A phone that has scanned the code, or comes back with its cookie. */
+export async function openPhone(port: number, o: OpenOptions = {}): Promise<Client & { cookie: string }> {
+  const cookie = o.cookie ?? (await scan(port, o.from));
+  const client = Object.assign(new Client(port, 'player', { ...o, cookie }), { cookie });
+  await client.ready();
+  return client;
+}
+
+/** The phone asks, and the DM says yes. */
+export async function play(dm: Client, phone: Client, name: string): Promise<void> {
+  const row = await until(() => phone.guest.characters.find((c) => c.name === name), `${name} on the list`);
+  const asked = await phone.send({ name: 'player.ask', characterId: row.id });
+  if (!asked.ok) throw new Error(`asking: ${asked.error}`);
+  const number = phone.guest.asked?.phone;
+  const request = await until(() => dm.dm.phones.waiting.find((w) => w.number === number), 'the request');
+  const approved = await dm.send({ name: 'phone.approve', requestId: request.id, replaces: request.current?.id ?? null });
+  if (!approved.ok) throw new Error(`approving: ${approved.error}`);
 }

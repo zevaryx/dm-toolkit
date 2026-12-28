@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TableToken } from '../../src/shared/protocol.ts';
-import { arrowheads, turnWords } from '../../src/web/table/turn.ts';
+import { arrowheads, PHONE_MIN_HEAD_PX, turnWords } from '../../src/web/common/turn.ts';
 
 const token = (id: string, label: string): TableToken => ({
   id, label, kind: 'monster', art: 'goblin', size: 'medium', conditions: [], col: 0, row: 0, movable: false, bloodied: false,
@@ -28,4 +28,7 @@ test('four arrowheads outside the square, at least 14 px at every scale', () => 
       assert.ok(width >= 14 && length >= 14 && width <= 36.2, `${width} x ${length} at ${side}`);
     }
   }
+  // Smaller squares on a phone: the arrowheads must not hide the tokens around it.
+  const [x = 0, y = 0, ax = 0, ay = 0, bx = 0, by = 0] = arrowheads(13, PHONE_MIN_HEAD_PX).match(/-?[\d.]+/g)!.map(Number);
+  assert.ok(Math.abs(Math.hypot((ax + bx) / 2 - x, (ay + by) / 2 - y) - PHONE_MIN_HEAD_PX) < 0.2);
 });

@@ -5,24 +5,25 @@ import {
 } from '../../shared/fit.ts';
 import type { Mat3 } from '../../shared/fit.ts';
 import type {
-  Command, Corners, ErrorCode, FitDraft, Point, Screen, ScreenCorner, TableMap, TableStatus, TableView,
+  Command, Corners, ErrorCode, FitDraft, Point, Screen, ScreenCorner, TableMap, TableStatus, TableToken,
+  TableView,
 } from '../../shared/protocol.ts';
 import { litArea, squareToTable, tableToSquare, viewOrigin } from '../../shared/table-view.ts';
+import { loadArt } from '../common/art.ts';
+import { createBoard } from '../common/board.ts';
+import type { Light, TableCamera } from '../common/board.ts';
 import { connect } from '../common/connection.ts';
 import type { ConnStatus } from '../common/connection.ts';
+import { byId, el, setText } from '../common/dom.ts';
 import { createOutput } from '../common/output.ts';
-import { loadArt } from './art.ts';
-import { createBoard } from './board.ts';
-import type { Light, TableCamera } from './board.ts';
+import { createTokenLayer } from '../common/tokens.ts';
+import { drawTurnMark, turnWords } from '../common/turn.ts';
 import { createCornerControl } from './corners.ts';
-import { byId, el, setText } from './dom.ts';
 import { drawFit } from './fit-overlay.ts';
 import { createHandoutLayer } from './handout.ts';
 import { createHold } from './hold.ts';
 import { createLoadTest } from './load-test.ts';
 import { drawMeasure } from './measure.ts';
-import { createTokenLayer } from './tokens.ts';
-import { drawTurnMark, turnWords } from './turn.ts';
 
 /** The server refuses a status with a screen side outside these (src/shared/parse.ts). */
 const MIN_SCREEN_PX = 200;
@@ -37,6 +38,11 @@ const LOADING_AFTER_MS = 1000;
 /** How far beside a token a press still counts, in CSS px. Tokens can be 10 px wide. */
 const NEAR_PX = 12;
 const TEST_MAP_COLS = 40;
+/** The longest wait for the cookie before connecting without it. */
+const PASS_MS = 3000;
+const PASS_RETRY_MS = 5000;
+/** What the last view said of the words, for the messages before the first one. */
+const TEXT_KEY = 'dmtk-table-text';
 
 const board = el('board');
 const mapLayer = el('map-layer');
@@ -64,8 +70,14 @@ let testTime = '';
 let testFps = '';
 let sentStatus: TableStatus | null = null;
 let resizeTimer = 0;
+/** This screen's number, and whether its mouse may move tokens. Null until the server says. */
+let screenNumber: number | null = null;
+let mayMove: boolean | null = null;
 /** The screen size the resize timer is waiting to report. */
 let settling = '';
+let bothSides = savedBothSides();
+/** The cookie came after the connection, which must be made again for it. */
+let needsReconnect = false;
 
 const screenSize = (): Screen => {
   const dpr = window.devicePixelRatio;
@@ -74,6 +86,29 @@ const screenSize = (): Screen => {
 
 const draftOf = (v: TableView | null): FitDraft | null =>
   v?.activity.kind === 'fit' ? v.activity.draft : null;
+
+function savedBothSides(): boolean {
+  try {
+    return window.localStorage.getItem(TEXT_KEY) !== 'once';
+  } catch {
+    return true; // storage is blocked
+  }
+}
+
+/** Whether words are there twice, for both long sides of the table, or once and upright. */
+function drawSides(): void {
+  document.body.dataset['text'] = bothSides ? 'both' : 'once';
+}
+function setSides(next: boolean): void {
+  if (next === bothSides) return;
+  bothSides = next;
+  drawSides();
+  try {
+    window.localStorage.setItem(TEXT_KEY, next ? 'both' : 'once');
+  } catch {
+    // Storage is blocked: the next view after a reload says it again.
+  }
+}
 
 interface Geometry { corners: Corners; widthIn: number; heightIn: number; h: Mat3 }
 
@@ -164,7 +199,7 @@ function drawMap(): void {
   }
 
   const screen = screenSize();
-  drawMeasure(measureLayer, view.measure, unit, (p) => {
+  drawMeasure(measureLayer, view.measure, unit, bothSides, (p) => {
     const { x, y } = project(h, squareToTable(origin, scale, p));
     return x > 0 && y > 0 && x < screen.w && y < screen.h;
   });
@@ -215,7 +250,7 @@ function isLoadingSlowly(): boolean {
   return slowKey === key;
 }
 
-/** The same words at the top and, turned round, at the bottom. */
+/** The same words at the top and, turned round, at the bottom, which the page's styles hide for a TV. */
 function drawMessages(): void {
   let first = '';
   let second = '';
@@ -314,7 +349,7 @@ function isOverVideo(x: number, y: number): boolean {
 function render(): void {
   drawVideo();
   // A video that is fading out still counts.
-  handout.update(view?.handout ?? null, videoHost.hidden ? null : videoCorner, view?.activity.kind === 'play');
+  handout.update(view?.handout ?? null, videoHost.hidden ? null : videoCorner, view?.activity.kind === 'play', bothSides);
   if (handout.isUp()) hold.end();
   drawBoard();
   drawMessages();
@@ -329,7 +364,7 @@ function render(): void {
 const art = loadArt(() => render());
 const handout = createHandoutLayer(el('handout'), () => render());
 const picture = createBoard(pictureLayer, () => render());
-const tokens = createTokenLayer(el('tokens'), art);
+const tokens = createTokenLayer<TableToken>(el('tokens'), art, null, () => bothSides);
 const cornerControl = createCornerControl({
   draft() {
     const draft = draftOf(view);
@@ -364,11 +399,46 @@ const output = createOutput({
   onChange: () => render(),
 });
 
+/** The cookie by which the DM's Allow knows this screen again. Without it the page still shows the map. */
+async function askForPass(): Promise<boolean> {
+  try {
+    const answer = await fetch('/api/table', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(PASS_MS),
+    });
+    return answer.ok;
+  } catch (error) {
+    console.warn('No table cookie:', error);
+    return false;
+  }
+}
+
+function drawScreenNote(): void {
+  const isOff = mayMove === false && screenNumber !== null;
+  el('screen-note').hidden = !isOff;
+  if (isOff) document.body.dataset['mouse'] = 'off';
+  else delete document.body.dataset['mouse'];
+  if (isOff) setText(el('screen-note'), `Screen ${screenNumber}: the mouse is off until the DM allows it.`);
+}
+
+drawSides();
+// Said before the wait, which is long if the computer cannot be reached.
+drawMessages();
+const hasPass = await askForPass();
+
 const connection = connect({
   role: 'table',
+  onScreen(number) {
+    screenNumber = number;
+    drawScreenNote();
+  },
+  onMouse(allowed) {
+    mayMove = allowed;
+    drawScreenNote();
+  },
   onView(next, lateMs) {
     hold.update(next);
     view = next;
+    setSides(next.textBothSides);
     window.clearTimeout(lostTimer);
     lostTimer = 0;
     lost = false;
@@ -378,10 +448,14 @@ const connection = connect({
     output.update(next.sound, lateMs);
     render();
     loadTest.update(next.activity);
+    reconnectForPass();
   },
   onStatus(next) {
     status = next.state;
-    if (next.state === 'connected') sentStatus = null;
+    if (next.state === 'connected') {
+      sentStatus = null;
+      needsReconnect = false; // this connection was made with the cookie
+    }
     if (next.state === 'lost') {
       output.lost(Date.now() - next.since);
       cornerControl.letGo();
@@ -402,6 +476,22 @@ const connection = connect({
     if (next.state !== 'connecting') render();
   },
 });
+
+/** Without the cookie the DM could never allow this screen. */
+async function askAgain(): Promise<void> {
+  if (!await askForPass()) return void window.setTimeout(() => void askAgain(), PASS_RETRY_MS);
+  needsReconnect = true;
+  reconnectForPass();
+}
+/** Not while a load test measures, which would end with the connection. */
+function reconnectForPass(): void {
+  const isMeasuring = status === 'connected' && view?.activity.kind === 'test' && view.activity.phase !== 'asking';
+  if (!needsReconnect || isMeasuring) return;
+  needsReconnect = false;
+  // One that is allowed had its cookie all along.
+  if (mayMove !== true) connection.reconnect();
+}
+if (!hasPass) window.setTimeout(() => void askAgain(), PASS_RETRY_MS);
 
 function send(cmd: Command): void {
   void connection.request(cmd).then((result) => {

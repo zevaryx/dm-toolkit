@@ -27,7 +27,7 @@ export interface StaticFile { type: string; body: Buffer; etag: string }
 /** A part of the app that answers some of the paths. */
 export interface Routes {
   /** False if the path is not one of its own. */
-  handle(req: IncomingMessage, res: ServerResponse, isDm: () => boolean): Promise<boolean>;
+  handle(req: IncomingMessage, res: ServerResponse, isDm: () => boolean, secure: boolean): Promise<boolean>;
 }
 export interface HttpOptions {
   /** By request path. Nothing outside this list is served. */
@@ -250,7 +250,7 @@ export function createHttp(o: HttpOptions): {
     const tlsPort = o.tlsPort();
     const dmAllowed = mayActAsDm(caller, secure, tlsPort !== null);
     const isDm = (): boolean => dmAllowed && 'id' in o.auth.check(req.headers.cookie, secure);
-    for (const routes of o.routes) if (await routes.handle(req, res, isDm)) return;
+    for (const routes of o.routes) if (await routes.handle(req, res, isDm, secure)) return;
     if (path === '/api/join' || path === '/api/signout') {
       if (req.method !== 'POST') return answerText(req, res, 405, 'Method not allowed');
       if (!dmAllowed) return answerText(req, res, 403, 'Use the https address');

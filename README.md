@@ -7,7 +7,8 @@ A two-screen toolkit for in-person D&D: the DM controls the game from a laptop o
 - Plays music, ambience (background sound such as rain) and sound effects, and YouTube videos. It comes with 27 starter sounds. See [Play sound](#play-sound).
 - Shows your own maps (pictures you upload) or starter maps at the table.
 - Keeps areas of a map hidden until you reveal them.
-- Adds player and monster tokens, with conditions. Players can move their own tokens with the table computer's mouse.
+- Adds player and monster tokens, with conditions. Players can move their own tokens with the table computer's mouse or their phones.
+- Lets players follow the map and move their own character on their phones. See [Player phones](#player-phones).
 - Measures distances, and moves, scales or locks what the table shows.
 - Runs initiative and turns, and keeps track of hit points. See [Run a fight](#run-a-fight).
 - Keeps your notes on maps and tokens. See [Notes](#notes).
@@ -16,19 +17,15 @@ A two-screen toolkit for in-person D&D: the DM controls the game from a laptop o
 - Fits the picture to your table (**Table fit**) and checks whether the table computer is fast enough (**Load test**). Both are in the **Setup** tab.
 - Reconnects by itself after a Wi-Fi drop or a sleeping phone.
 
-It does **not** yet:
-
-- Let players use their own phones (phase 5).
-
-**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. Phase 4 (fights, notes and handouts) has not been tried on real devices yet. The [table test](docs/table-test.md) is the checklist for trying these at your table.
+**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. Phase 4 (fights, notes and handouts) and phase 5 (player phones) have not been tried on real devices yet. The [table test](docs/table-test.md) is the checklist for trying these at your table.
 
 ## What you need
 
 - A laptop (Windows, macOS or Linux) with [Node.js](https://nodejs.org) 22.18 or newer (24 or 26 advised) and [Git](https://git-scm.com). To check your Node version, run `node --version`.
 - A table computer connected to the projector. This guide uses a Raspberry Pi 4. [Other computers](#table-display-on-another-computer) work too.
 - A home Wi-Fi network that all the devices join.
-- A mouse on the table computer, if players are to move their own tokens.
-- Optional: a phone.
+- A mouse on the table computer, if players are to move their tokens there.
+- Optional: a phone for the DM, and one for each player.
 
 ## Start the app
 
@@ -73,6 +70,8 @@ The app makes a backup first, then updates your saved data. Coming from phase 1 
 
 Coming from phase 1, the sample map is fully revealed, and your token is where you left it, as a player named `Token`.
 
+**Allow the table's mouse once.** After the update to phase 5, no table screen can move tokens until you say so. With the table page open, the DM page says, for example, `Screen 47 is new. Its mouse cannot move tokens yet.` Press **Allow**, check that the screen at your table shows the same number, and press **Allow** again. The app remembers this, also after a restart.
+
 The app now also uses port 3001 (3444 with HTTPS), for YouTube. If you opened port 3000 in a firewall by hand, [open this one too](#troubleshooting).
 
 ## Open the DM page
@@ -94,11 +93,52 @@ A new install starts with the sample map at the table, fully revealed, with no t
 3. **Add tokens.** Press **Open** on the map if it is not already open. In **Tokens**, press **Add token**, choose **Player** or **Monster**, fill in the form and press **Add**. Drag each token into place. New monsters are hidden: tap one with the **Move** tool and press **Show to players** when the time comes.
 4. **Reveal the start area.** A new map is completely hidden. Choose **Areas**, drag a box over some squares and press **Reveal**. **Hide** covers them again.
 5. **Show it at the table.** In **Maps**, press **Show at table** next to the map, then **Show**.
-6. **Players move.** At the table computer, a player clicks their token and then clicks a square, or drags it. Monsters cannot be moved this way. To stop players moving, untick **Players can move their tokens** in **Tokens**.
+6. **Players move.** At the table computer, a player clicks their token and then clicks a square, or drags it. The first time, [allow the table's mouse](#the-tables-mouse). Players can also use [their phones](#player-phones). Monsters cannot be moved either way. To stop players moving, untick **Players can move their tokens** in **Tokens**.
 7. **Measure.** Choose **Measure** and drag from one square to another. Tick **Show at the table** if players should see the line.
 8. **Keep marker lines lined up.** Choose **Table** to move what the table shows or change its scale. Before drawing on the table with a marker, press **Lock table view**. It stops the map, position and scale at the table from changing until you unlock it.
 
 The table view moves in whole squares. If you move it away and back at the same scale, the squares land on your marker lines again.
+
+## Player phones
+
+Players can follow the map on their own phones and move their own character. There is nothing to install. Each player needs a player token on the DM page, and a phone on the same Wi-Fi as the laptop.
+
+### Join
+
+1. On the DM page, open **Setup** and press **Phones**. Under **Code for phones**, press **Show at table**. The code covers the map.
+2. Each player scans the code with the phone's camera, opens the page and taps their character.
+3. On the DM page, a button such as `1 asking` appears at the top. Press it, check the name and the phone's number with the player, and press **Approve**.
+4. When everyone is in, press **Take down**.
+
+No table screen? Let players scan the code on the DM page.
+
+- **A phone stays approved** for 180 days, also after the app restarts. The player just opens the page again.
+- **A character is missing from the list.** The list shows player tokens that players have seen on the map, or all of them if none has been seen yet. A token that is hidden from players is never on it.
+- **New phone, same character.** The player picks the character on the new phone, and you press **Move here**. The old phone stops.
+- **The code does not open.** If **Try another address** is shown under the code, press it and scan again.
+- The code changes each time the app starts. Phones you approved do not need the new one.
+
+Up to 24 phones can be approved, and 8 can wait at once.
+
+### Move
+
+The player presses **Move**, taps a square, then presses **Move here**. A phone can move only its own character, and only to revealed squares. You can always move any token yourself. While a handout is up, or during **Table fit** and the load test, phones show no map.
+
+### Remove a phone
+
+Open **Phones** and press **Remove** next to it. The map goes from that phone at once. It can ask again after 30 seconds, and you can press **Refuse**.
+
+If someone who should not have the code keeps asking, press **New code**. The old code stops working and everyone who is waiting is dropped. Phones you approved keep playing.
+
+### If the laptop's address changes
+
+Phones know the laptop by its address. After a change, show the code again, let the players scan it, and approve them again. The table's mouse needs **Allow** again too. To avoid this, [reserve the laptop's address](#reserve-the-laptops-address).
+
+### The table's mouse
+
+Anyone on your Wi-Fi can open the table page, so only one table screen, the one you allowed, can move tokens. Every table screen has a two-digit number. One that is not allowed shows it at the bottom edge: `Screen 47: the mouse is off until the DM allows it.`
+
+To allow a screen, press **Allow** on the DM page, in the message over the map or in **Setup** next to the screen's number. Check the number at your table first. Allowing another screen takes the permission from the one before.
 
 ## Play sound
 
@@ -164,7 +204,7 @@ The app runs one fight at a time, on the map you have open when you start it. Th
 3. **Take turns.** Press **Next turn**. It is on the **Initiative** tab and above the map. **Previous turn** goes back, but does not undo damage.
 4. **Change the fight.** Under **More**, **Add to fight** adds tokens that arrive late, and **End fight** clears the order. In **Change order**, **Take out** passes over a creature's turns. **Bring back** returns it.
 
-At the table, four arrowheads point at the token whose turn it is. Words such as `Kira's turn` show at both long edges. A monster shows its label, or `A monster's turn` if it has none.
+At the table, four arrowheads point at the token whose turn it is. Words such as `Kira's turn` show at both long edges, or only at the bottom [on a TV](#use-a-tv-on-a-wall-or-stand). A monster shows its label, or `A monster's turn` if it has none.
 
 **On a hidden creature's turn, the table keeps showing the last turn.** The same goes for a line with no token. Your list says, for example, `The table still shows Kira's turn.`
 
@@ -199,8 +239,11 @@ A handout is a picture or a short text that covers the map at the table, such as
    **For a text,** choose **Text**, type the name and up to 600 characters, and press **Add**.
 3. Check the preview, then press **Show at table**. To remove it, press **Take down**, which is at the top of every tab while a handout is up.
 
-- A text shows twice, once for each long side of the table. A picture shows once. Press **Turn** to face it toward someone.
-- While a handout is up, players see no map or turn words and cannot move tokens. A video at the table stays in view.
+- A text shows twice, once for each long side of the table, or once [on a TV](#use-a-tv-on-a-wall-or-stand), where longer texts fit. A picture shows once. Press **Turn** to face it toward someone.
+- While a handout is up, players see no map or turn words and cannot move tokens, at the table or on their phones. A video at the table stays in view.
+- Phones do not show the handout. They say `The DM is showing something. Look at the table.`
+- **A handout covers the map but is no lock.** Squares you have revealed are still sent to the table page behind it, where someone with the skill could read them. Hide what players must not see.
+- The [code for phones](#player-phones) takes the place of a handout. Only one of them is up at a time.
 - Players do not see handout names.
 - **After a restart, no handout is up.** **Table fit** and **Load test** also take it down.
 
@@ -232,7 +275,9 @@ This sets up the Pi to show the table page full screen each time it is switched 
 
 The Pi now logs in by itself, keeps the screen from blanking, and opens the table page. If the app is not running yet, the Pi shows its desktop and opens the page as soon as the app answers. If Chromium is closed, it starts again.
 
-If the laptop's address or the port changes, run step 2 again with the new address, then restart the Pi.
+If the laptop's address or the port changes, run step 2 again with the new address, then restart the Pi. After a new address, [allow the table's mouse](#the-tables-mouse) again.
+
+If the Pi loses power within about half a minute of opening the page for the first time, it may also need **Allow** again.
 
 **To undo:**
 
@@ -255,6 +300,10 @@ Any computer with a current Chromium-based browser (for example Chrome or Edge) 
 4. Stop the computer from going to sleep.
 
 Do the table fit after the browser is full screen.
+
+### Use a TV on a wall or stand
+
+Text at the table shows twice, once for each long side. If everyone looks from the same side, open **Setup** on the DM page and switch off **Table text faces both sides**. All text then shows once, upright. You can switch it at any time, and the app remembers it.
 
 ### Start by itself on a Linux PC or laptop
 
@@ -351,7 +400,7 @@ With HTTPS on, the HTTPS port is the port plus 443 (3443 by default). YouTube's 
 
 ## Optional: HTTPS
 
-By default the app uses plain HTTP. Someone with the skill, on the same Wi-Fi, could then read or change the traffic. A copied sign-in from a remembered device would give them DM access for up to 180 days, even after a restart, until that device signs out or you stop the app and delete `data/devices.json`. HTTPS protects the phone's connection. It does **not** protect the table display, which stays on plain HTTP.
+By default the app uses plain HTTP. Someone with the skill, on the same Wi-Fi, could then read or change the traffic. A copied sign-in from a remembered device would give them DM access for up to 180 days, even after a restart, until that device signs out or you stop the app and delete `data/devices.json`. HTTPS protects the phone's connection. It does **not** protect the table display or [player phones](#player-phones), which stay on plain HTTP.
 
 These steps use [mkcert](https://github.com/FiloSottile/mkcert), a tool that makes certificates your own devices can trust. Install it on the laptop first.
 
@@ -383,6 +432,7 @@ What changes:
 - Give `--cert` and `--key` every time. A plain `npm start` goes back to HTTP.
 - When you first switch, stop the app and delete `data/devices.json`. Otherwise sign-ins made over plain HTTP work again whenever you start without HTTPS.
 - Only the laptop itself can use the DM page over plain HTTP.
+- Players' phones keep using plain HTTP, because a certificate would have to be installed on each of them. Their code still works.
 - For the Pi, nothing changes. It keeps the same `http://…/table` address.
 
 If the laptop's address changes, make the certificate again.
@@ -390,14 +440,17 @@ If the laptop's address changes, make the certificate again.
 ## Who can see what
 
 - The DM page needs the join code.
-- The table page needs **no code**. Anyone on your Wi-Fi can open it, see what players see, and move player tokens while player moves are on. While an extra table page is open, table fit and the load test do not work.
-- Hidden areas and hidden tokens are never sent to the table page. A token standing even partly in a hidden area is not sent either. Players can still see the shape of the hidden areas and the map's size in squares, and hiding something does not make them forget it.
+- The table page needs **no code**. Anyone on your Wi-Fi can open it and see what players see. Only the screen you [allowed](#the-tables-mouse) can move player tokens. While an extra table page is open, table fit and the load test do not work.
+- The player page needs the code for phones and your **Approve**. Anyone who sees the code can ask to join, and is told the names and pictures of the characters on the list, and which of them have a phone. They see nothing of the map before you approve them.
+- An approved phone gets what the table page shows of the map, the tokens and the turn, for the whole revealed map. While a handout is up it is told only that, and gets no map.
+- Traffic to phones is **not encrypted**, also with HTTPS on. Someone with the skill, on your Wi-Fi, could copy a phone's sign-in, see what that phone sees and move its character. **Remove** the phone to stop them. It gives them no DM access.
+- Hidden areas and hidden tokens are never sent to the table page or to phones. A token standing even partly in a hidden area is not sent either. Players can still see the shape of the hidden areas and the map's size in squares, and hiding something does not make them forget it.
 - Players see the labels and conditions of the tokens they can see. Numbered labels, such as `Goblin 5`, can give away how many there are.
 - The table page is never sent sound names, tags, file names or your library. It does get the sounds that play there, and can fetch a sound it has played again until the app restarts, the sound is deleted or a backup is restored.
 - The table page is sent nothing about a video that plays on your laptop. A video with **Show on the table** ticked shows the video and its title to everyone who can see the table.
 - Sound plays on one table page only. If someone else opens the table page before your table computer does, the sound goes to their screen. The DM page then warns `Two table displays are open. Close one.` once both are open.
-- Hit points, initiative numbers, the order, the round and notes are never sent to the table page. The one exception is the word `Bloodied`, if you switch it on.
-- The table page is not told about a hidden creature's turn. Players may still guess from a long wait, or when the turn mark goes and no new one appears. A player's token that they have seen before still gets the turn words if it moves out of sight, unless you hide it from players.
+- Hit points, initiative numbers, the order, the round and notes are never sent to the table page or to phones. The one exception is the word `Bloodied`, if you switch it on.
+- The table page and phones are not told about a hidden creature's turn. Players may still guess from a long wait, or when the turn mark goes and no new one appears. A player's token that they have seen before still gets the turn words if it moves out of sight, unless you hide it from players.
 - The table page gets only the handout that is up, never its name. Anyone who opens the table page can see it. The copy of a photo sent to the table does not include where or when it was taken. The original stays on the laptop.
 - Map names, sound names, handout names and monsters' private names are shown only on the DM page. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read them and other DM traffic, including notes and hidden things.
 
@@ -411,8 +464,9 @@ The app saves each change as you make it, in the `data` folder inside `dm-toolki
 | `pictures` | Map and handout pictures |
 | `sounds` | Sound files you uploaded |
 | `backups` | Backups |
-| `state.json` | Table fit, last load test result |
-| `devices.json` | Remembered devices |
+| `state.json` | Table fit, the direction of the table's text, last load test result |
+| `devices.json` | Remembered DM devices |
+| `phones.json` | Approved player phones, and the table screen that may move tokens |
 
 None of this is encrypted.
 
@@ -424,7 +478,7 @@ Sound files are not copied into backups. Restoring a backup stops all sound and 
 
 Backups use the map and handout pictures in `data/pictures` and are on the same laptop. Restoring takes down any handout. To protect against a lost or broken laptop, stop the app and copy the whole `data` folder somewhere else.
 
-To go back, press **Restore** next to a backup in **Setup** (unlock the table view first). Table fit and signed-in devices do not change.
+To go back, press **Restore** next to a backup in **Setup** (unlock the table view first). Table fit, the direction of the table's text, signed-in devices and approved phones do not change. A phone whose character is not in the backup picks again.
 
 You can also restore from the terminal, for example if the app does not start. Stop the app first, then run one of these:
 
@@ -441,9 +495,9 @@ The app never deletes backups. A deleted map's or handout's picture stays on dis
 
 ### Reset
 
-Stop the app (Ctrl+C), then delete the `data` folder. This removes everything, including your maps, uploaded sounds and backups. To only sign out every remembered device, delete `devices.json`. To sign out one device, use **Sign out this device** on it.
+Stop the app (Ctrl+C), then delete the `data` folder. This removes everything, including your maps, uploaded sounds and backups. To only sign out every remembered DM device, delete `devices.json`. To only forget every player phone and the allowed table, delete `phones.json`: everyone joins again, and the table's mouse needs **Allow**. To sign out one device, use **Sign out this device** on it.
 
-If the app cannot read `state.json` or `devices.json`, it renames it to end in `.bad`, says so in the terminal, and starts without it.
+If the app cannot read `state.json`, `devices.json` or `phones.json`, it renames it to end in `.bad`, says so in the terminal, and starts without it.
 
 ## Picture limits
 
@@ -479,6 +533,17 @@ Nothing was deleted. Run `npm start -- --restore latest`, then `npm start`.
 - If the app printed `If phones cannot connect, try:`, try those addresses.
 - Turn off any VPN on the laptop and phone.
 - Some routers stop devices from seeing each other. Look for "client isolation" or "AP isolation" in the router's settings and turn it off.
+
+**A player's phone cannot join**
+
+- Go through the list above first. The phone must not use mobile data or a guest network.
+- `This code is old or not right.` The app was restarted, or you made a new code. Scan the one that is shown now.
+- `This browser blocks cookies` The page needs a cookie to remember the phone. Allow cookies for it, and do not use a private tab.
+- If the browser always asks for a secure connection, choose to continue. Player phones use plain HTTP.
+
+**The table's mouse does not move tokens**
+
+If the screen shows `the mouse is off until the DM allows it`, [press Allow](#the-tables-mouse) on the DM page. Otherwise check **Players can move their tokens** in **Tokens**.
 
 **A firewall blocks the connection** (the laptop can open the page, other devices cannot)
 
@@ -531,4 +596,4 @@ npm run test:e2e                   # browser tests
 npm run test:kiosk   # Pi setup script tests (needs bash)
 ```
 
-Design notes are in [docs/design](docs/design/phase-4.md).
+Design notes are in [docs/design](docs/design/phase-5.md).

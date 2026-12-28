@@ -1,4 +1,4 @@
-/** Bundles the three pages into dist/web and writes the build hash. */
+/** Bundles the pages into dist/web and writes the build hash. */
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
-const PAGES = ['dm', 'table', 'player'] as const;
+const PAGES = ['dm', 'table', 'phone', 'player'] as const;
+/** The pages that draw the map for players. They get common/map.css first. */
+const MAP_PAGES: readonly string[] = ['table', 'phone'];
 const SOURCES = ['index.html', 'main.ts', 'style.css'] as const;
 
 async function bundle(entry: string, buildId: string): Promise<Uint8Array> {
@@ -25,17 +27,19 @@ async function bundle(entry: string, buildId: string): Promise<Uint8Array> {
   return output.contents;
 }
 
-/** Every stylesheet in the page's folder, joined in name order. */
-async function styles(folder: string): Promise<Buffer> {
+/** `first`, then every stylesheet in the page's folder, joined in name order. */
+async function styles(folder: string, first: readonly string[]): Promise<Buffer> {
   const names = (await readdir(folder)).filter((name) => name.endsWith('.css')).sort();
-  const parts = await Promise.all(names.map((name) => readFile(join(folder, name), 'utf8')));
+  const paths = [...first, ...names.map((name) => join(folder, name))];
+  const parts = await Promise.all(paths.map((path) => readFile(path, 'utf8')));
   return Buffer.from(parts.join('\n'));
 }
 
-/** Builds `<root>/src/web/{dm,table,player}` into `<root>/dist/web` and returns the build hash. */
+/** Builds `<root>/src/web/{dm,table,phone,player}` into `<root>/dist/web` and returns the build hash. */
 export async function buildWeb(root: string): Promise<string> {
   const source = (page: string, file: string): string => join(root, 'src', 'web', page, file);
-  const missing = PAGES.flatMap((page) => SOURCES.map((file) => source(page, file))).filter(
+  const mapStyles = source('common', 'map.css');
+  const missing = [...PAGES.flatMap((page) => SOURCES.map((file) => source(page, file))), mapStyles].filter(
     (path) => !existsSync(path),
   );
   if (missing.length > 0) {
@@ -48,7 +52,7 @@ export async function buildWeb(root: string): Promise<string> {
     PAGES.map(async (page) => ({
       page,
       html: await readFile(source(page, 'index.html')),
-      css: await styles(join(root, 'src', 'web', page)),
+      css: await styles(join(root, 'src', 'web', page), MAP_PAGES.includes(page) ? [mapStyles] : []),
       unstamped: await bundle(source(page, 'main.ts'), ''),
     })),
   );
