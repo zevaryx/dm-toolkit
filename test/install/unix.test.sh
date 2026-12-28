@@ -46,6 +46,8 @@ port=38120
 site="http://localhost:$port"
 pid=''
 failures=0
+# 1: start the app as the shortcut does.
+window=''
 
 cleanup() {
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || :; fi
@@ -118,6 +120,7 @@ installed_is() { [ "$(version_of "$lib/current")" = "$1" ]; }
 one_version() { set -- "$lib/versions"/* && [ "$#" = 1 ]; }
 no_rubbish() { [ -z "$(find "$lib" "$home/.local/bin" -name 'download.*' -o -name 'current.new' -o -name '.dm-toolkit.*')" ]; }
 has() { grep -qF -- "$2" "$1"; }
+lacks() { ! has "$@"; }
 app_version() {
   if [ -n "$install_only" ]; then
     set -- "$1" "$(as_user "$lib/current/node/bin/node" "$lib/current/check.mjs")"
@@ -229,9 +232,10 @@ if [ "$(uname -s)" = Darwin ]; then
   shortcut="$home/Applications/DM Toolkit.command"
   check 'shortcut can be run' test -x "$shortcut"
   check 'shortcut parses' sh -n "$shortcut"
+  check 'shortcut keeps the window after an error' has "$shortcut" 'DMTK_WINDOW=1 '
 else
   shortcut="$home/.local/share/applications/dm-toolkit.desktop"
-  check 'shortcut quotes the path' has "$shortcut" "Exec=\"$app\" --open"
+  check 'shortcut quotes the path' has "$shortcut" "Exec=env DMTK_WINDOW=1 \"$app\" --open"
   check 'shortcut opens a terminal' has "$shortcut" 'Terminal=true'
   if command -v desktop-file-validate >/dev/null; then
     check 'shortcut is valid' desktop-file-validate "$shortcut"
@@ -314,7 +318,7 @@ start_app() {
     exit 1
   fi
   # Not as_user: in the background, that would give the number of a shell around the app.
-  env -i HOME="$home" PATH="$bin:$next_bin" LANG="${LANG:-C}" TMPDIR="$work" \
+  env -i HOME="$home" PATH="$bin:$next_bin" LANG="${LANG:-C}" TMPDIR="$work" DMTK_WINDOW="$window" \
     "$app" --port "$port" "$@" >"$work/app.log" 2>&1 &
   pid=$!
   if ! until_true 60 answers; then
@@ -394,6 +398,29 @@ check 'password reset exits 0' status_is 0
 start_app --data "$data"
 check 'after the reset: signed out' signed_out "$mine"
 stop_app
+
+# The window of the shortcut waits after an error, and only then.
+question='Press Enter to close this window.'
+status=0
+as_user DMTK_WINDOW=1 DMTK_HOME_ADDRESS=wrong "$app" --data "$data" </dev/null >"$work/out" 2>&1 || status=$?
+check 'shortcut, error: passes the exit code on' status_is 1
+check 'shortcut, error: waits' says "$question"
+status=0
+as_user DMTK_HOME_ADDRESS=wrong "$app" --data "$data" </dev/null >"$work/out" 2>&1 || status=$?
+check 'terminal, error: exits 1' status_is 1
+check 'terminal, error: does not wait' lacks "$work/out" "$question"
+window=1
+start_app --data "$data"
+check 'shortcut: writes running.json' until_true 10 running_file
+# The app itself, not the script that waits for it.
+kill -INT "$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$data/running.json")"
+check 'shortcut, stopped: ends' until_true 20 is_gone "$pid"
+status=0
+wait "$pid" || status=$?
+pid=''
+check 'shortcut, stopped: exits 0' status_is 0
+check 'shortcut, stopped: does not wait' lacks "$work/app.log" "$question"
+window=''
 
 # The usual place, when nothing says otherwise.
 if [ "$(uname -s)" = Darwin ]; then
