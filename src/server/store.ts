@@ -1,9 +1,12 @@
-/** Loads and saves the three small JSON files. */
+/** Loads and saves the small JSON files. */
+import { existsSync } from 'node:fs';
 import { mkdir, open, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkFit } from '../shared/fit.ts';
 import type { Corners, DeviceWord, Fit, Point, TestReason, TestResult } from '../shared/protocol.ts';
-import { codeOf, renameHeld, whileHeld } from './files.ts';
+import { codeOf, flushFolder, renameHeld, whileHeld } from './files.ts';
+import { readPassword } from './password.ts';
+import type { PasswordFile } from './password.ts';
 
 export interface StateFile {
   version: 1;
@@ -31,6 +34,19 @@ export interface PhoneRecord {
   expiresAt: string;
 }
 
+/** A new password, and what must happen with it. */
+export interface PasswordChange {
+  password: PasswordFile;
+  /** Holds only the sign-in of whoever sets the password. */
+  devices: DevicesFile;
+  /** The devices as they are, for when the password cannot be written. */
+  devicesNow(): DevicesFile;
+  /** Asked right before the password is written. Throws to stop the change. */
+  check(): void;
+  /** Runs after the writes, before any later one starts. */
+  commit(): void;
+}
+
 export interface Store {
   /** Null if there is no usable file. */
   loadState(): Promise<StateFile | null>;
@@ -47,11 +63,21 @@ export interface Store {
   savePhonesNow(file: () => PhonesFile, commit: () => void): Promise<void>;
   /** As saveStateSoon. */
   savePhonesSoon(file: () => PhonesFile): void;
+  /** Null: there is none. Throws if it cannot be read, since starting without it would remove the password quietly. */
+  loadPassword(): Promise<PasswordFile | null>;
+  /** Rejects if it cannot be written. */
+  savePassword(file: PasswordFile): Promise<void>;
+  /**
+   * Writes the devices, then the password. Rejects if either fails, and then nothing has changed.
+   * A crash in between only signs devices out.
+   */
+  changePassword(change: PasswordChange): Promise<void>;
   /** Writes whatever is still waiting. */
   flush(): Promise<void>;
 }
 
 const SAVE_DELAY_MS = 250;
+const PASSWORD_FILE = 'password.json';
 
 const DEVICE_WORDS = ['iPhone', 'iPad', 'Android', 'Mac or iPad', 'Computer'] as const satisfies readonly DeviceWord[];
 const VERDICTS = ['pass', 'fail', 'not-finished'] as const;
@@ -200,7 +226,7 @@ function readPhones(v: unknown): PhonesFile {
 // ---- Files
 
 /** Replaces the file in one step, so a crash leaves either the old or the new content. */
-async function replaceFile(path: string, content: string): Promise<void> {
+export async function replaceFile(path: string, content: string): Promise<void> {
   const temporary = `${path}.tmp`;
   try {
     await rm(temporary, { force: true });
@@ -224,6 +250,7 @@ export async function openStore(dataDir: string, log: (line: string) => void): P
   const statePath = join(dataDir, 'state.json');
   const devicesPath = join(dataDir, 'devices.json');
   const phonesPath = join(dataDir, 'phones.json');
+  const passwordPath = join(dataDir, PASSWORD_FILE);
 
   let queue: Promise<void> = Promise.resolve();
   /** What still has to reach the disk, because its last write failed. */
@@ -236,7 +263,7 @@ export async function openStore(dataDir: string, log: (line: string) => void): P
     return result;
   }
 
-  async function write(path: string, file: () => StateFile | DevicesFile | PhonesFile): Promise<void> {
+  async function write(path: string, file: () => StateFile | DevicesFile | PhonesFile | PasswordFile): Promise<void> {
     try {
       await replaceFile(path, `${JSON.stringify(file(), null, 2)}\n`);
     } catch (error) {
@@ -323,7 +350,33 @@ export async function openStore(dataDir: string, log: (line: string) => void): P
     });
   }
 
+  async function loadPassword(): Promise<PasswordFile | null> {
+    try {
+      return readPassword(JSON.parse(await whileHeld(() => readFile(passwordPath, 'utf8'))));
+    } catch (error) {
+      if (codeOf(error) === 'ENOENT') return null;
+      throw new Error('The saved password could not be read, so the app did not start. ' +
+        'Run it once with --reset-password, then start again.', { cause: error });
+    }
+  }
+
   return {
+    loadPassword,
+    savePassword: (file) => enqueue(() => write(passwordPath, () => file)),
+    changePassword: (change) =>
+      enqueue(async () => {
+        try {
+          await write(devicesPath, () => change.devices);
+          change.check();
+          await write(passwordPath, () => change.password);
+        } catch (error) {
+          // Right after this job. If it fails too, `flush` tries again.
+          unsavedDevices = change.devicesNow;
+          void writeUnsavedDevices();
+          throw error;
+        }
+        change.commit();
+      }),
     loadState: () => load(statePath, readState),
     loadDevices: () => load(devicesPath, readDevices),
     loadPhones: () => load(phonesPath, readPhones),
@@ -337,6 +390,43 @@ export async function openStore(dataDir: string, log: (line: string) => void): P
       await state.flush();
       await phones.flush();
       await writeUnsavedDevices();
+    },
+  };
+}
+
+/**
+ * For the --reset-password flag, also for damaged files. False if there was no password. The caller
+ * makes sure that the app does not run. The devices go first, so a crash in between leaves no
+ * sign-in from before the reset.
+ */
+export async function removePasswordOffline(dataDir: string): Promise<boolean> {
+  const path = join(dataDir, PASSWORD_FILE);
+  if (!existsSync(path)) return false;
+  for (const file of [join(dataDir, 'devices.json'), path]) {
+    // The other name is left over from a crash during a save.
+    for (const name of [`${file}.tmp`, file]) await whileHeld(() => rm(name, { recursive: true, force: true }));
+    await flushFolder(dataDir);
+  }
+  return true;
+}
+
+export interface Welcome { isDue(): boolean; end(): Promise<void> }
+
+/**
+ * Whether to show the welcome, which only a new install gets. Call it before the campaign is made
+ * and before the state is loaded, because both are how older data is known.
+ */
+export async function openWelcome(dataDir: string, isNewCampaign: boolean): Promise<Welcome> {
+  const path = join(dataDir, 'first-run');
+  if (isNewCampaign && !existsSync(join(dataDir, 'state.json'))) {
+    await (await open(path, 'a', 0o600)).close();
+  }
+  let isDue = existsSync(path);
+  return {
+    isDue: () => isDue,
+    async end() {
+      await rm(path, { force: true });
+      isDue = false;
     },
   };
 }

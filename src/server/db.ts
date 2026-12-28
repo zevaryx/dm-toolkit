@@ -346,6 +346,23 @@ function openForRestore(paths: Paths): DatabaseSync | null {
   }
 }
 
+/**
+ * Keeps the app from starting on this data until `release`, for work on the other files. Null if a
+ * running app has it. Damaged data does not matter here, since no app runs on it.
+ */
+export function lockOffline(dataDir: string): { release(): void } | null {
+  const { live } = pathsIn(dataDir);
+  if (!existsSync(live)) return { release: () => undefined };
+  try {
+    const sql = openLive(live);
+    return { release: () => sql.close() };
+  } catch (error) {
+    if (sqliteCode(error) === BUSY) return null;
+    if (error instanceof Unreadable) return { release: () => undefined };
+    throw error;
+  }
+}
+
 /** True once the current data is in a backup. False if it is too damaged for one. */
 async function backUpCurrent(sql: DatabaseSync, paths: Paths): Promise<boolean> {
   try {

@@ -7,7 +7,7 @@ import type { Duplex } from 'node:stream';
 import { originAt } from '../shared/player-origin.ts';
 import { answerText, BODY_TIME_MS, giveBodyTime, sendFile, splitUrl } from './http.ts';
 import type { StaticFile } from './http.ts';
-import { isAllowedHost } from './network.ts';
+import { isRightHost } from './network.ts';
 import { messageOf } from './store.ts';
 
 /** `app` is the origin of the pages that may frame this one. */
@@ -32,7 +32,7 @@ export function createPlayerHttp(o: {
 }): PlayerHttp {
   function route(req: IncomingMessage, res: ServerResponse, secure: boolean): void {
     const { host } = req.headers;
-    const isAllowed = host !== undefined && isAllowedHost(host);
+    const isAllowed = host !== undefined && isRightHost(req);
     setHeaders(res, isAllowed ? originAt(secure ? 'https:' : 'http:', host, -1) : "'none'");
     if (!isAllowed) return answerText(req, res, 403, 'Forbidden');
     if (req.method !== 'GET' && req.method !== 'HEAD') return answerText(req, res, 405, 'Method not allowed');
