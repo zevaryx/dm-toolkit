@@ -1,8 +1,9 @@
 /** Which tool is on, the action bar it shows, and the keys that work while the map has focus. */
 import type { Point, Square } from '../../shared/protocol.ts';
+import type { Gesture } from '../common/gestures.ts';
 import type { DmContext } from './context.ts';
 import { announce, el } from './dom.ts';
-import type { Gesture, MapStage } from './stage.ts';
+import type { MapStage } from './stage.ts';
 
 export const NOT_SENT = 'Not sent. Try again.';
 export const NOT_AT_TABLE = 'This map is not at the table.';

@@ -3,8 +3,8 @@ import type { Size } from '../../shared/camera.ts';
 import { pictureBox, textBoxes } from '../../shared/handout-box.ts';
 import type { Box } from '../../shared/handout-box.ts';
 import type { ScreenCorner, TableHandout, TableStatus } from '../../shared/protocol.ts';
+import { wait } from '../common/board.ts';
 import { fitText } from '../common/fit-text.ts';
-import { wait } from './board.ts';
 
 const RETRY_MS = 3000;
 
@@ -17,9 +17,10 @@ export interface HandoutLayer {
 }
 
 type TextHandout = Extract<TableHandout, { kind: 'text' }>;
+type CodeHandout = Extract<TableHandout, { kind: 'code' }>;
 type PictureHandout = Extract<TableHandout, { kind: 'picture' }>;
 /** What is on the layer, or goes there when it can be shown. */
-type Content = TextHandout | (PictureHandout & { image: HTMLImageElement });
+type Content = TextHandout | CodeHandout | (PictureHandout & { image: HTMLImageElement });
 
 interface Loading { handout: PictureHandout; stop: AbortController; failed: boolean }
 
@@ -110,14 +111,29 @@ export function createHandoutLayer(host: HTMLElement, onChange: () => void): Han
     }));
   }
 
+  /** Only black over the map so far. */
+  function paintCode(_shown: CodeHandout): void {
+    host.replaceChildren();
+  }
+
+  /** Changes with what is to be seen. */
+  function lookOf(shown: Content): string | number {
+    switch (shown.kind) {
+      case 'text': return shown.text;
+      case 'code': return shown.code.modules;
+      case 'picture': return shown.turn;
+    }
+  }
+
   function paint(corner: ScreenCorner | null): void {
     host.hidden = !isShowing;
     if (!content || !isShowing) return;
     const screen = { w: window.innerWidth, h: window.innerHeight };
-    const key = JSON.stringify([content.id, content.kind === 'text' ? content.text : content.turn, corner, screen]);
+    const key = JSON.stringify([content.id, lookOf(content), corner, screen]);
     if (key === painted) return;
     painted = key;
     if (content.kind === 'text') paintText(content, screen, corner);
+    else if (content.kind === 'code') paintCode(content);
     else paintPicture(content, screen, corner);
   }
 
@@ -127,7 +143,7 @@ export function createHandoutLayer(host: HTMLElement, onChange: () => void): Han
       if (!handout) {
         cancel();
         setContent(null);
-      } else if (handout.kind === 'text') {
+      } else if (handout.kind !== 'picture') {
         cancel();
         if (content?.kind === 'picture') setContent(handout);
         else content = handout;

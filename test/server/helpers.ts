@@ -9,7 +9,7 @@ import { WebSocket } from 'ws';
 import { createApp } from '../../src/server/app.ts';
 import type { App, AppOptions } from '../../src/server/app.ts';
 import type {
-  Command, DmView, Result, Role, ServerMessage, TableStatus, TableView,
+  Command, DmView, Result, Role, ServerMessage, TableStatus, TableView, View,
 } from '../../src/shared/protocol.ts';
 import { STARTER_MAPS, STARTER_TOKENS } from '../../src/shared/starters.ts';
 import { fakeImages } from './fake-images.ts';
@@ -59,7 +59,7 @@ export async function fakePages(root: string): Promise<{ webDir: string; assetsD
   await mkdir(webDir, { recursive: true });
   await mkdir(join(assetsDir, 'maps'), { recursive: true });
   await mkdir(join(assetsDir, 'tokens'), { recursive: true });
-  for (const page of ['dm', 'table', 'player']) {
+  for (const page of ['dm', 'table', 'phone', 'player']) {
     for (const type of ['html', 'js', 'css']) await writeFile(join(webDir, `${page}.${type}`), `${page} ${type}`);
   }
   await writeFile(join(webDir, 'build.txt'), 'build-1\n');
@@ -188,7 +188,7 @@ export class Client {
     if (view?.role !== 'table') throw new Error('no table view yet');
     return view;
   }
-  private lastView(): DmView | TableView | undefined {
+  private lastView(): View | undefined {
     const last = this.messages.findLast((m) => m.t === 'view');
     return last?.t === 'view' ? last.view : undefined;
   }

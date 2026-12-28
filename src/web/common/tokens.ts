@@ -1,5 +1,5 @@
 /** Tokens and their labels. Sizes are in board pixels; `unit` is the side of one square. */
-import type { Condition, Point, TableToken } from '../../shared/protocol.ts';
+import type { Condition, PlayerToken, Point } from '../../shared/protocol.ts';
 import { sizeInSquares } from '../../shared/squares.ts';
 import type { Art } from './art.ts';
 import { shape } from './dom.ts';
@@ -20,14 +20,24 @@ const MAX_LABEL_PX = 26;
 /** On smaller squares the condition words would cover the map. The dashed ring stays. */
 const MIN_WORDS_PX = 20;
 
-export interface TokenLayer {
+/** What a phone draws otherwise. Labels are there once, since a phone is held upright. */
+export interface PhoneTokens {
+  /** The public id of its own token. */
+  own(): string | null;
+  /** The accessible name. */
+  name(token: PlayerToken): string;
+  press(tokenId: string): void;
+}
+
+/** `T`: what the page keeps of a token. `at` gives back what was drawn. */
+export interface TokenLayer<T extends PlayerToken = PlayerToken> {
   /**
    * `heldId` is drawn with the ring of a token that was picked up. The labels of `turnId` keep clear of
    * the turn mark.
    */
-  draw(tokens: readonly TableToken[], unit: number, heldId: string | null, turnId: string | null): void;
+  draw(tokens: readonly T[], unit: number, heldId: string | null, turnId: string | null): void;
   /** The token drawn on top at this point of the map, or a near miss by up to `slack` squares. */
-  at(p: Point, slack: number): TableToken | null;
+  at(p: Point, slack: number): T | null;
   /** Brings the label and all conditions to the front for a while. */
   bringToFront(id: string): void;
 }
@@ -39,18 +49,18 @@ const capital = (text: string): string => text.charAt(0).toUpperCase() + text.sl
 const conditionNames = ({ bloodied, conditions }: { bloodied: boolean; conditions: readonly Condition[] }): string[] =>
   [...(bloodied ? ['Bloodied'] : []), ...conditions.map(capital)];
 
-function accessibleName(token: TableToken): string {
+function accessibleName(token: PlayerToken): string {
   const { label, kind } = token;
   return [...(label ? [label, kind] : [capital(kind)]), ...conditionNames(token)].join(', ');
 }
 
 /** Larger tokens lie below smaller ones, and monsters below players, who need to be picked up. */
-function layerOf(token: TableToken): number {
+function layerOf(token: PlayerToken): number {
   return (4 - sizeInSquares(token.size)) * 2 + (token.kind === 'player' ? 1 : 0);
 }
 
 /** A circle, or a square with cut corners, reaching `r` from the middle. */
-function outlinePath(token: TableToken, c: number, r: number): string {
+function outlinePath(token: PlayerToken, c: number, r: number): string {
   if (token.kind === 'player') {
     return `M${c - r} ${c}a${r} ${r} 0 1 1 ${2 * r} 0a${r} ${r} 0 1 1 ${-2 * r} 0Z`;
   }
@@ -84,7 +94,7 @@ function numberTag(text: string, side: number): SVGElement[] {
   return [shape('g', {}, mark()), turned];
 }
 
-function drawBody(token: TableToken, unit: number, held: boolean, art: string | null): SVGElement[] {
+function drawBody(token: PlayerToken, unit: number, held: boolean, art: string | null): SVGElement[] {
   const side = sizeInSquares(token.size) * unit;
   const c = side / 2;
   const r = (token.size === 'tiny' ? unit / 4 : side / 2) * 0.93;
@@ -120,7 +130,7 @@ function drawBody(token: TableToken, unit: number, held: boolean, art: string | 
 }
 
 /** The label twice, facing both long sides of the table. */
-function fillLabels(host: HTMLElement, token: TableToken, isFront: boolean, hasRoom: boolean): void {
+function fillLabels(host: HTMLElement, token: PlayerToken, isFront: boolean, hasRoom: boolean): void {
   const names = conditionNames(token);
   const more = names.length - SHOWN_CONDITIONS;
   const listed = isFront || more <= 0 ? names.join(', ') : `${names.slice(0, SHOWN_CONDITIONS).join(', ')} +${more}`;
@@ -139,9 +149,12 @@ function fillLabels(host: HTMLElement, token: TableToken, isFront: boolean, hasR
   }));
 }
 
-export function createTokenLayer(host: HTMLElement, art: Art): TokenLayer {
+/** `phone`: null at the table, with labels for both long sides. */
+export function createTokenLayer<T extends PlayerToken = PlayerToken>(
+  host: HTMLElement, art: Art, phone: PhoneTokens | null,
+): TokenLayer<T> {
   const drawn = new Map<string, Drawn>();
-  let latest: Parameters<TokenLayer['draw']> | null = null;
+  let latest: Parameters<TokenLayer<T>['draw']> | null = null;
   let frontId: string | null = null;
   let frontTimer = 0;
 
@@ -154,7 +167,7 @@ export function createTokenLayer(host: HTMLElement, art: Art): TokenLayer {
     return { body, labels, look: '', words: '' };
   }
 
-  function drawOne(token: TableToken, unit: number, held: boolean, hasTurn: boolean): void {
+  function drawOne(token: PlayerToken, unit: number, held: boolean, hasTurn: boolean): void {
     const element = drawn.get(token.id) ?? make();
     drawn.set(token.id, element);
     const { body, labels } = element;
@@ -191,7 +204,7 @@ export function createTokenLayer(host: HTMLElement, art: Art): TokenLayer {
     }
   }
 
-  function draw(...args: Parameters<TokenLayer['draw']>): void {
+  function draw(...args: Parameters<TokenLayer<T>['draw']>): void {
     const [tokens, unit, heldId, turnId] = args;
     latest = args;
     host.style.fontSize = `${Math.min(Math.max(LABEL_PX, unit * 0.32), MAX_LABEL_PX)}px`;
@@ -212,7 +225,7 @@ export function createTokenLayer(host: HTMLElement, art: Art): TokenLayer {
   return {
     draw,
     at(p, slack) {
-      const away = (token: TableToken): number => {
+      const away = (token: PlayerToken): number => {
         const side = sizeInSquares(token.size);
         return Math.hypot(
           Math.max(token.col - p.x, 0, p.x - token.col - side), Math.max(token.row - p.y, 0, p.y - token.row - side));

@@ -1,7 +1,7 @@
 import { CONDITIONS, INFO_LIMITS, LIMITS, SCALES, SOUND_LIMITS, TOKEN_SIZES } from './protocol.ts';
 import type {
   ClientMessage, CommandName, CommandOf, CornerIndex, FightGroup, FightLine, Grid, HandoutState, HpAction,
-  ItemStatus, PlayProblem, PlayState, Point, QuarterTurn, ScreenCorner, SoundGroup, SoundStatus, Square,
+  ItemStatus, MoveInput, PlayProblem, PlayState, Point, QuarterTurn, ScreenCorner, SoundGroup, SoundStatus, Square,
   TableStatus, TestSample, Turn,
 } from './protocol.ts';
 import { STARTER_MAPS, STARTER_TOKENS } from './starters.ts';
@@ -17,6 +17,7 @@ const PLAY_PROBLEMS: readonly PlayProblem[] = ['cannot-play', 'missing', 'no-emb
   'no-internet', 'no-player', 'not-started', 'stuck', 'player-error'];
 const HP_ACTIONS: readonly HpAction[] = ['damage', 'heal', 'temp', 'max'];
 const QUARTER_TURNS: readonly QuarterTurn[] = [0, 90, 180, 270];
+const MOVE_INPUTS: readonly MoveInput[] = ['drag', 'tap', 'keys', 'pad'];
 const HANDOUT_STATES: readonly HandoutState[] = ['loading', 'shown', 'failed'];
 const MAX_NUDGE = 20;
 const LAST_SECOND = 119;
@@ -270,8 +271,7 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
   'token.move': ({ mapId, tokenId, to, input }) => {
     // Map bounds are applyMove's job, so it can answer 'off-map'. Who must send mapId is too.
     const square = parseSquare(to);
-    if (!isId(tokenId) || !square) return null;
-    if (input !== 'drag' && input !== 'tap' && input !== 'keys' && input !== 'pad') return null;
+    if (!isId(tokenId) || !square || !oneOf(MOVE_INPUTS, input)) return null;
     if (mapId === undefined) return { name: 'token.move', tokenId, to: square, input };
     return isId(mapId) ? { name: 'token.move', mapId, tokenId, to: square, input } : null;
   },
@@ -455,6 +455,24 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
   'handout.show': ({ handoutId }) => (isId(handoutId) ? { name: 'handout.show', handoutId } : null),
   'handout.hide': ({ handoutId }) => (isId(handoutId) ? { name: 'handout.hide', handoutId } : null),
   'handout.delete': ({ handoutId }) => (isId(handoutId) ? { name: 'handout.delete', handoutId } : null),
+  'handout.code': () => ({ name: 'handout.code' }),
+  'player.ask': ({ characterId }) => (isId(characterId) ? { name: 'player.ask', characterId } : null),
+  'player.cancel': () => ({ name: 'player.cancel' }),
+  'player.release': () => ({ name: 'player.release' }),
+  'player.move': (c) => {
+    const { key, input } = c;
+    const from = parseSquare(c.from);
+    const to = parseSquare(c.to);
+    return isId(key) && from && to && oneOf(MOVE_INPUTS, input) ? { name: 'player.move', key, from, to, input } : null;
+  },
+  'phone.approve': ({ requestId, replaces }) =>
+    isId(requestId) && (replaces === null || isId(replaces)) ? { name: 'phone.approve', requestId, replaces } : null,
+  'phone.refuse': ({ requestId }) => (isId(requestId) ? { name: 'phone.refuse', requestId } : null),
+  'phone.remove': ({ phoneId }) => (isId(phoneId) ? { name: 'phone.remove', phoneId } : null),
+  // How many addresses there are is for the server to answer, with 'stale'.
+  'phone.address': ({ index }) => (isCount(index) ? { name: 'phone.address', index } : null),
+  'phone.newCode': () => ({ name: 'phone.newCode' }),
+  'table.allow': ({ tableId }) => (isId(tableId) ? { name: 'table.allow', tableId } : null),
   'backup.make': () => ({ name: 'backup.make' }),
   'backup.restore': ({ backupId }) =>
     typeof backupId === 'string' && BACKUP_ID.test(backupId)

@@ -59,6 +59,9 @@ test('serves only the fixed list, with safe headers', async (t) => {
   const table = await http(port, 'GET', '/table?x=1');
   assert.equal(table.body, 'table html');
   assert.equal(table.headers['content-security-policy'], csp, 'YouTube runs in neither page');
+  const phone = await http(port, 'GET', '/play');
+  assert.deepEqual([phone.body, phone.headers['content-security-policy']], ['phone html', csp]);
+  for (const type of ['js', 'css']) assert.equal((await http(port, 'GET', `/web/phone.${type}`)).body, `phone ${type}`);
   const script = await http(port, 'GET', '/web/dm.js');
   const again = await http(port, 'GET', '/web/dm.js', { headers: { 'if-none-match': String(script.headers.etag) } });
   assert.equal(again.status, 304);
@@ -108,6 +111,13 @@ test('bad WebSocket addresses are refused', async (t) => {
   ] as const) {
     assert.equal(await new Client(port, 'table', { path }).refused(), status, path);
   }
+});
+
+test('a phone is told to join before any data', async (t) => {
+  const { port } = await startApp(t);
+  const phone = new Client(port, 'player', { cookie: await join6(port) });
+  assert.equal(await phone.closed(), 4401);
+  assert.deepEqual(phone.messages, []);
 });
 
 // ---- Joining
@@ -183,7 +193,7 @@ test('a move reaches both screens, and the view comes before the result', async 
   const table = await openTable(port);
   const dm = await openDm(port, await join6(port));
   assert.deepEqual(lines, ['Table display connected.', 'DM screen connected.']);
-  assert.deepEqual(dm.messages[0], { t: 'welcome', role: 'dm', build: 'build-1' });
+  assert.deepEqual(dm.messages[0], { t: 'welcome', role: 'dm', build: 'build-1', screen: null });
   assert.equal(dm.messages[1]?.t, 'view');
   assert.equal(dm.dm.joinCode, CODE);
   assert.equal(dm.dm.tableUrl, `http://127.0.0.1:${port}/table`);
@@ -215,7 +225,7 @@ test('the table is refused DM commands and never sees DM facts', async (t) => {
   }
   await dm.send({ name: 'fit.open' });
   await dm.send({ name: 'fit.cancel' });
-  await until(() => table.table.activity.kind === 'play' && table.messages.some((m) => m.t === 'view' && m.view.activity.kind === 'fit'), 'the end of fit');
+  await until(() => table.table.activity.kind === 'play' && table.messages.some((m) => m.t === 'view' && m.view.role === 'table' && m.view.activity.kind === 'fit'), 'the end of fit');
   const all = table.raw.join('\n');
   assert.ok(!/918273|joinCode|tableUrl|lastTest|otherDmCount|tableCount/.test(all), all);
 });

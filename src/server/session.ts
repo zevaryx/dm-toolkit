@@ -536,6 +536,9 @@ export function createSession(o: SessionOptions): Session {
       case 'hp.undo': return undoHitPoints(cmd.changeId);
       case 'backup.make': return makeBackup();
       case 'backup.restore': return restore(cmd.backupId);
+      case 'player.ask': case 'player.cancel': case 'player.release': case 'player.move':
+      case 'phone.approve': case 'phone.refuse': case 'phone.remove': case 'phone.address': case 'phone.newCode':
+      case 'table.allow': return no('not-allowed');
     }
   }
 
@@ -639,7 +642,8 @@ export function createSession(o: SessionOptions): Session {
       setup.tableLeft(connId);
     },
     viewFor(actor) {
-      if (actor.role !== 'dm') {
+      if (actor.role === 'player') throw new Error('No phone can be connected yet.');
+      if (actor.role === 'table') {
         return feed.view(setup.tableActivity(), desk.isTableOutput(actor.connId) ? desk.outFor(actor) : null);
       }
       const tableMap = tableMapOf(state);

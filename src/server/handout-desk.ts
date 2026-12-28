@@ -110,6 +110,7 @@ export function createHandoutDesk(o: HandoutDeskOptions): HandoutDesk {
       switch (cmd.name) {
         case 'handout.show': return show(cmd.handoutId);
         case 'handout.hide': return hide(cmd.handoutId);
+        case 'handout.code': return no('not-allowed');
         case 'handout.text': {
           const id = save((sql) => addHandout(sql, { name: cmd.text, body: cmd.body }));
           o.changed();

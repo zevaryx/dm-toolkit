@@ -6,11 +6,11 @@ import { countBetween, farCrossing, isUneven, matchGrid, numberGrid, sizeFromNam
 import { LIMITS } from '../../shared/protocol.ts';
 import type { Corners, Grid, MapSummary, Point } from '../../shared/protocol.ts';
 import { fitsTable } from '../../shared/table-view.ts';
+import { buildPad } from '../common/pad.ts';
 import type { DmContext } from './context.ts';
 import { announce, ask, setText } from './dom.ts';
 import { createGridMarks, MARK_NAMES } from './grid-marks.ts';
 import type { MarkIndex } from './grid-marks.ts';
-import { buildPad } from './pad.ts';
 import {
   errorLine, errorText, h, icon, isWide, LOCKED, MAP_DELETED, oneAtATime, pressButton, textField, uid,
 } from './panel-ui.ts';

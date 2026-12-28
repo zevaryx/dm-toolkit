@@ -9,7 +9,9 @@ import { buildWeb } from '../../scripts/build.ts';
 async function project(t: TestContext): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'dmtk-build-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const page of ['dm', 'table', 'player']) {
+  await mkdir(join(root, 'src', 'web', 'common'), { recursive: true });
+  await writeFile(join(root, 'src', 'web', 'common', 'map.css'), 'm {}');
+  for (const page of ['dm', 'table', 'phone', 'player']) {
     const dir = join(root, 'src', 'web', page);
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'index.html'), `<p>${page}</p>`);
@@ -28,10 +30,11 @@ test('writes the pages with the same hash in build.txt and each bundle', async (
   const id = await buildWeb(root);
   assert.match(id, /^[0-9a-f]{16}$/);
   assert.equal(await out('build.txt'), id);
-  for (const page of ['dm', 'table', 'player']) {
+  for (const page of ['dm', 'table', 'phone', 'player']) {
     assert.ok((await out(`${page}.js`)).includes(`"${id}"`));
     assert.equal(await out(`${page}.html`), `<p>${page}</p>`);
-    assert.equal(await out(`${page}.css`), 'p {}');
+    // The pages that draw the map have the styles of tokens first.
+    assert.equal(await out(`${page}.css`), ['table', 'phone'].includes(page) ? 'm {}\np {}' : 'p {}');
   }
   assert.equal(await buildWeb(root), id);
   await writeFile(join(root, 'src', 'web', 'table', 'style.css'), 'p { color: red }');
@@ -47,13 +50,16 @@ test('joins every stylesheet of a page in name order', async (t) => {
   await writeFile(join(dm, 'notes.txt'), 'not a stylesheet');
   const id = await buildWeb(root);
   assert.equal(await out('dm.css'), 'a {}\nb {}\np {}');
-  assert.equal(await out('table.css'), 'p {}');
+  assert.equal(await out('player.css'), 'p {}');
   await writeFile(join(dm, 'panels.css'), 'b { color: red }');
-  assert.notEqual(await buildWeb(root), id);
+  const changed = await buildWeb(root);
+  assert.notEqual(changed, id);
+  await writeFile(join(root, 'src', 'web', 'common', 'map.css'), 'm { color: red }');
+  assert.notEqual(await buildWeb(root), changed);
 });
 
 test('names every missing page file', async (t) => {
   const root = await project(t);
-  await rm(join(root, 'src', 'web', 'table'), { recursive: true });
-  await assert.rejects(buildWeb(root), /Missing files[\s\S]*index\.html[\s\S]*main\.ts[\s\S]*style\.css/);
+  for (const folder of ['table', 'common']) await rm(join(root, 'src', 'web', folder), { recursive: true });
+  await assert.rejects(buildWeb(root), /Missing files[\s\S]*index\.html[\s\S]*main\.ts[\s\S]*style\.css[\s\S]*map\.css/);
 });

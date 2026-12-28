@@ -1,7 +1,7 @@
 /** The three table fit steps. The draft lives on the server; this only shows and edits it. */
 import type { Command, CornerIndex, DmView, ErrorCode, FitDraft, Result } from '../../shared/protocol.ts';
+import { buildPad } from '../common/pad.ts';
 import { announce, ask, button, byId, el, input, setText } from './dom.ts';
-import { buildPad } from './pad.ts';
 
 const FINE_PX = 1;
 const COARSE_PX = 20;

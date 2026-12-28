@@ -2,7 +2,7 @@
 import { BOARD_PX_PER_IN as K, invert, project } from '../../shared/fit.ts';
 import type { Mat3 } from '../../shared/fit.ts';
 import type { FitDraft, Point } from '../../shared/protocol.ts';
-import { shape } from './dom.ts';
+import { shape } from '../common/dom.ts';
 
 const RULER_IN = 10;
 /** Keeps a strongly skewed fit from asking for an enormous drawing, in inches. */

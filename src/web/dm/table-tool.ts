@@ -2,10 +2,10 @@
 import { SCALES } from '../../shared/protocol.ts';
 import type { Corners, Point, Scale } from '../../shared/protocol.ts';
 import { snapCentre, tableToSquare } from '../../shared/table-view.ts';
+import { buildPad } from '../common/pad.ts';
 import type { DmContext } from './context.ts';
 import { announce, ask, button, el, focusMap, setText } from './dom.ts';
 import { pair, squaresGroup } from './marks.ts';
-import { buildPad } from './pad.ts';
 import { errorText } from './panel-ui.ts';
 import { placeLabel } from './stage.ts';
 import { isAtTable, NOT_AT_TABLE, NOT_SENT, UNLOCK_FIRST } from './tools.ts';

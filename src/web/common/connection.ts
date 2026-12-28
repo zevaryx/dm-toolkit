@@ -1,4 +1,4 @@
-/** Reconnecting WebSocket client shared by both pages. */
+/** Reconnecting WebSocket client shared by the pages. */
 import { CLOSE, TIMING } from '../../shared/protocol.ts';
 import type {
   ClientMessage, Command, Result, Role, ServerMessage, View,
@@ -7,7 +7,9 @@ import type {
 export type ConnStatus =
   | { state: 'connecting' } | { state: 'connected' }
   | { state: 'lost'; since: number } // Date.now() of the last message heard
-  | { state: 'signed-out' } | { state: 'replaced' };
+  | { state: 'signed-out' } | { state: 'replaced' }
+  /** No room for another page. */
+  | { state: 'full' };
 
 export interface Connection {
   request(cmd: Command): Promise<Result | { ok: false; error: 'lost' }>;
@@ -102,6 +104,7 @@ function isServerMessage(v: unknown): v is ServerMessage {
       return isObject(v.view) && typeof v.view.rev === 'number' && typeof v.now === 'number';
     case 'result': return typeof v.id === 'number' && isObject(v.result);
     case 'beat': return typeof v.now === 'number';
+    case 'mouse': return typeof v.allowed === 'boolean';
     default: return false;
   }
 }
@@ -148,6 +151,10 @@ export function connect<R extends Role>(
     onStatus(status: ConnStatus): void;
     /** The server's sign of life when it has nothing to say. */
     onBeat?(): void;
+    /** After each welcome, for a table: its number. */
+    onScreen?(number: number): void;
+    /** For a table: whether it may move tokens. After onScreen, and when it changes. */
+    onMouse?(allowed: boolean): void;
   },
   env: ConnectionEnv = browserEnv(),
 ): Connection {
@@ -276,6 +283,7 @@ export function connect<R extends Role>(
       clockGaps = [];
       setDeadline(TIMING.clientDeadMs);
       setStatus({ state: 'connected' });
+      if (message.screen !== null) o.onScreen?.(message.screen);
       return;
     }
     if (!welcomed) return;
@@ -289,6 +297,8 @@ export function connect<R extends Role>(
     } else if (message.t === 'result') {
       pending.get(message.id)?.(message.result);
       pending.delete(message.id);
+    } else if (message.t === 'mouse') {
+      o.onMouse?.(message.allowed);
     } else {
       lateness(message.now);
       o.onBeat?.();

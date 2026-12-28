@@ -1,5 +1,5 @@
 /** Whose turn it is: four arrowheads around the token on the map, and the words at both long edges. */
-import type { TableToken, TableTurn } from '../../shared/protocol.ts';
+import type { PlayerToken, TableTurn } from '../../shared/protocol.ts';
 import { sizeInSquares } from '../../shared/squares.ts';
 import { shape } from './dom.ts';
 
@@ -12,7 +12,7 @@ const GAP_PX = 2;
 /** Half of it shows around the white. */
 const EDGE_PX = 5;
 
-export function turnWords(turn: TableTurn, tokens: readonly TableToken[]): string {
+export function turnWords(turn: TableTurn, tokens: readonly PlayerToken[]): string {
   const name = 'name' in turn ? turn.name : tokens.find(({ id }) => id === turn.tokenId)?.label;
   // A turn for a token that is not in the view says nothing.
   if (name === undefined) return '';
@@ -42,7 +42,7 @@ export function arrowheads(side: number): string {
 }
 
 /** `token`: the one with the turn, where it is drawn. `unit` is the side of one square. */
-export function drawTurnMark(svg: SVGSVGElement, token: TableToken | null, unit: number): void {
+export function drawTurnMark(svg: SVGSVGElement, token: PlayerToken | null, unit: number): void {
   svg.toggleAttribute('hidden', token === null);
   if (!token) return;
   const side = sizeInSquares(token.size) * unit;

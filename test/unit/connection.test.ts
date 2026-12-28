@@ -20,6 +20,8 @@ function setup(
   const stored = options.stored ?? new Map<string, string>();
   const statuses: ConnStatus[] = [];
   const views: TableView[] = [];
+  /** The table's number and whether its mouse works, as they came. */
+  const about: (number | boolean)[] = [];
   const lates: number[] = [];
   const log = { reloads: 0, unsubscribed: false };
 
@@ -74,14 +76,15 @@ function setup(
     return socket;
   };
   const say = (message: unknown): void => latest().message(JSON.stringify(message));
-  const welcome = (build = 'b1'): void => say({ t: 'welcome', role: 'table', build });
+  const welcome = (build = 'b1'): void => say({ t: 'welcome', role: 'table', build, screen: 47 });
 
   const connection = connect(
-    { role: 'table', onView: (v, lateMs) => { views.push(v); lates.push(lateMs); }, onStatus: (s) => statuses.push(s) },
+    { role: 'table', onView: (v, lateMs) => { views.push(v); lates.push(lateMs); }, onStatus: (s) => statuses.push(s),
+      onScreen: (n) => about.push(n), onMouse: (allowed) => about.push(allowed) },
     env,
   );
   return {
-    connection, sockets, statuses, views, lates, log, stored, tick, latest, say, welcome,
+    connection, sockets, statuses, about, views, lates, log, stored, tick, latest, say, welcome,
     wake: () => wake(),
     /** Moves the clock without running timers, as a sleeping phone does. */
     sleep: (ms: number) => { now += ms; },
@@ -118,6 +121,20 @@ test('ignores a lower rev, another role and junk; welcome resets rev', () => {
   t.welcome();
   t.say(view(0));
   assert.deepEqual(t.views.map((v) => v.rev), [5, 0]);
+});
+
+test('a table hears its number at each welcome, and when its mouse is allowed', () => {
+  const t = setup();
+  t.say({ t: 'mouse', allowed: true }); // before the welcome
+  t.welcome();
+  t.say({ t: 'mouse', allowed: false });
+  t.say({ t: 'mouse' });
+  t.say({ t: 'mouse', allowed: true });
+  assert.deepEqual(t.about, [47, false, true]);
+  t.latest().close(1006);
+  t.tick(250);
+  t.say({ t: 'welcome', role: 'table', build: 'b1', screen: null });
+  assert.deepEqual(t.about, [47, false, true], 'other roles have no number');
 });
 
 test('request resolves with the result', async () => {

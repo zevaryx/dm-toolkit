@@ -1,0 +1,25 @@
+/* Tokens and their labels, for every page that draws them with tokens.ts. Comes before the page's own styles. */
+/* From the bottom up: picture, labels (0, and 1 for the turn), tokens (2 to 9), held token (10), measurement (11), and
+   the label of a token that was just pressed (12). */
+.token, .labels { position: absolute; left: 0; top: 0; transition: transform .08s linear; }
+.token { overflow: visible; font-weight: 700; }
+.token.held { z-index: 10; }
+.still :is(.token, .labels) { transition: none; }
+@media (prefers-reduced-motion: reduce) { .token, .labels { transition: none; } }
+
+.labels { z-index: 0; line-height: 1.12; }
+/* Where labels overlap, the one whose turn it is stays readable. */
+.labels.marked { z-index: 1; }
+.labels.front { z-index: 12; }
+/* The thin edge keeps the names apart where labels overlap. */
+.label { position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%); display: grid; justify-items: center; background: #000; color: #fff; outline: 1px solid #9a9a9a; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+.label.turned { top: auto; bottom: calc(100% + 2px); transform: translateX(-50%) rotate(180deg); }
+/* Clear of the ring of a held token. */
+.apart .label { top: calc(100% + 10px); }
+.apart .label.turned { top: auto; bottom: calc(100% + 10px); }
+/* Clear of the arrowheads of the turn, which reach further than the ring. */
+.marked .label { top: calc(100% + var(--clear)); }
+.marked .label.turned { top: auto; bottom: calc(100% + var(--clear)); }
+.label .name { font-weight: 700; }
+.label .conditions { color: #ffd400; }
+.front .label { width: max-content; max-width: 20em; white-space: normal; text-align: center; }

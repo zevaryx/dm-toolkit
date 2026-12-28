@@ -1,7 +1,7 @@
 /** The DM's measurement: a line, both end squares and the distance facing both sides. */
 import type { Measure, Point } from '../../shared/protocol.ts';
 import { distanceFt } from '../../shared/squares.ts';
-import { shape } from './dom.ts';
+import { shape } from '../common/dom.ts';
 
 const FONT_PX = 30;
 

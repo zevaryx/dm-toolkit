@@ -149,7 +149,7 @@ export async function startFakeServer(t: TestContext, sounds: Record<string, Buf
       commands.push(cmd);
       say(ws, { t: 'result', id, result: { ok: true } });
     });
-    say(ws, { t: 'welcome', role: 'table', build });
+    say(ws, { t: 'welcome', role: 'table', build, screen: null });
     say(ws, { t: 'view', view: view(), now: now() });
   });
   const beats = setInterval(() => {

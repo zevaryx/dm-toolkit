@@ -101,9 +101,11 @@ const tableToken = (id: string, t: TokenRow, showBloodied: boolean): TableToken 
 const turn = (t: TableTurn): TableTurn => ('name' in t ? { name: t.name } : { tokenId: t.tokenId });
 
 function handout(h: TableHandout): TableHandout {
-  return h.kind === 'text'
-    ? { id: h.id, kind: 'text', text: h.text }
-    : { id: h.id, kind: 'picture', w: h.w, h: h.h, turn: h.turn };
+  switch (h.kind) {
+    case 'text': return { id: h.id, kind: 'text', text: h.text };
+    case 'picture': return { id: h.id, kind: 'picture', w: h.w, h: h.h, turn: h.turn };
+    case 'code': return { id: h.id, kind: 'code', code: { size: h.code.size, modules: h.code.modules } };
+  }
 }
 
 /** The measurement, if the table may see both ends. */
@@ -240,5 +242,6 @@ export function dmView(p: DmParts): DmView {
     sound: p.sound,
     fight: dmFight(p.state, p.lastHpChange),
     handouts: { list: p.handouts.list, up: up && { id: up.id, name: up.name, state: up.state } },
+    phones: { waiting: [], playing: [], offered: [], code: null }, tables: [],
   };
 }

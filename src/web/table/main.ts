@@ -5,24 +5,25 @@ import {
 } from '../../shared/fit.ts';
 import type { Mat3 } from '../../shared/fit.ts';
 import type {
-  Command, Corners, ErrorCode, FitDraft, Point, Screen, ScreenCorner, TableMap, TableStatus, TableView,
+  Command, Corners, ErrorCode, FitDraft, Point, Screen, ScreenCorner, TableMap, TableStatus, TableToken,
+  TableView,
 } from '../../shared/protocol.ts';
 import { litArea, squareToTable, tableToSquare, viewOrigin } from '../../shared/table-view.ts';
+import { loadArt } from '../common/art.ts';
+import { createBoard } from '../common/board.ts';
+import type { Light, TableCamera } from '../common/board.ts';
 import { connect } from '../common/connection.ts';
 import type { ConnStatus } from '../common/connection.ts';
+import { byId, el, setText } from '../common/dom.ts';
 import { createOutput } from '../common/output.ts';
-import { loadArt } from './art.ts';
-import { createBoard } from './board.ts';
-import type { Light, TableCamera } from './board.ts';
+import { createTokenLayer } from '../common/tokens.ts';
+import { drawTurnMark, turnWords } from '../common/turn.ts';
 import { createCornerControl } from './corners.ts';
-import { byId, el, setText } from './dom.ts';
 import { drawFit } from './fit-overlay.ts';
 import { createHandoutLayer } from './handout.ts';
 import { createHold } from './hold.ts';
 import { createLoadTest } from './load-test.ts';
 import { drawMeasure } from './measure.ts';
-import { createTokenLayer } from './tokens.ts';
-import { drawTurnMark, turnWords } from './turn.ts';
 
 /** The server refuses a status with a screen side outside these (src/shared/parse.ts). */
 const MIN_SCREEN_PX = 200;
@@ -329,7 +330,7 @@ function render(): void {
 const art = loadArt(() => render());
 const handout = createHandoutLayer(el('handout'), () => render());
 const picture = createBoard(pictureLayer, () => render());
-const tokens = createTokenLayer(el('tokens'), art);
+const tokens = createTokenLayer<TableToken>(el('tokens'), art, null);
 const cornerControl = createCornerControl({
   draft() {
     const draft = draftOf(view);

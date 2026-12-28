@@ -13,13 +13,13 @@ import type { Actor, Session, Urgency } from './session.ts';
 import { messageOf } from './store.ts';
 
 /** A DM's set of squares for the largest map does not fit in 4 KB. */
-const MAX_MESSAGE_BYTES: Record<Role, number> = { table: 4096, dm: 16 * 1024 };
+const MAX_MESSAGE_BYTES: Record<Role, number> = { table: 4096, dm: 16 * 1024, player: 1024 };
 const MAX_MESSAGES_PER_SECOND = 60;
 const MAX_TABLES = 16;
 const MAX_TABLES_PER_ADDRESS = 4;
 const MAX_DMS = 16;
 /** A client that lets this much pile up is not reading, and is dropped. */
-const MAX_UNSENT_BYTES: Record<Role, number> = { table: 256 * 1024, dm: 1024 * 1024 };
+const MAX_UNSENT_BYTES: Record<Role, number> = { table: 256 * 1024, dm: 1024 * 1024, player: 256 * 1024 };
 /** Results waiting for a view, which is about two seconds of messages at the limit. */
 const MAX_WAITING_RESULTS = 120;
 /** Table moves, because each accepted one costs a disk flush. */
@@ -35,7 +35,7 @@ const CLOSE_TIMEOUT_MS = 2000;
 const MAX_UPGRADES = 20;
 const UPGRADE_WINDOW_MS = 10_000;
 /** Changes that guests can cause at will are sent at most once in this time. */
-const GROUP_MS: Record<Role, number> = { table: 50, dm: 250 };
+const GROUP_MS: Record<Role, number> = { table: 50, dm: 250, player: 50 };
 const MAX_CONNECT_LINES_PER_MINUTE = 30;
 const GOING_AWAY = 1001;
 const INTERNAL_ERROR = 1011;
@@ -74,7 +74,7 @@ function refuse(socket: Duplex, status: string): void {
 }
 
 function parseRole(v: string | null): Role | null {
-  return v === 'dm' || v === 'table' ? v : null;
+  return v === 'dm' || v === 'table' || v === 'player' ? v : null;
 }
 
 export function createSockets(o: SocketsOptions): Sockets {
@@ -90,11 +90,13 @@ export function createSockets(o: SocketsOptions): Sockets {
     };
     return new WebSocketServer(options);
   }
-  const wss: Record<Role, WebSocketServer> = { table: createWss('table'), dm: createWss('dm') };
+  const wss: Record<Role, WebSocketServer> = {
+    table: createWss('table'), dm: createWss('dm'), player: createWss('player'),
+  };
   /** When each address opened its latest WebSockets. */
   const upgradesAt = new Map<string, number[]>();
   let tableMoves: { address: string; at: number }[] = [];
-  const pending: Record<Role, NodeJS.Timeout | null> = { table: null, dm: null };
+  const pending: Record<Role, NodeJS.Timeout | null> = { table: null, dm: null, player: null };
   let nextId = 1;
   let closing = false;
   let linesSince = 0;
@@ -282,9 +284,11 @@ export function createSockets(o: SocketsOptions): Sockets {
 
     const device = role === 'dm' ? auth.check(req.headers.cookie, secure) : null;
     const credentialId = device && 'id' in device ? device.id : null;
-    if (role === 'dm' && (credentialId === null || !mayActAsDm(caller, secure, o.tlsOn))) {
+    const isStranger = role === 'player' // no phone is known yet
+      || (role === 'dm' && (credentialId === null || !mayActAsDm(caller, secure, o.tlsOn)));
+    if (isStranger) {
       // Accepted first, because a browser cannot read the reason for a refused upgrade.
-      wss.dm.handleUpgrade(req, socket, head, (ws) => {
+      wss[role].handleUpgrade(req, socket, head, (ws) => {
         ws.on('error', () => undefined);
         ws.close(CLOSE.signedOut);
       });
@@ -312,7 +316,7 @@ export function createSockets(o: SocketsOptions): Sockets {
       };
       conns.add(conn);
       listen(conn);
-      send(conn, { t: 'welcome', role, build: o.build });
+      send(conn, { t: 'welcome', role, build: o.build, screen: null });
       if (role === 'dm') session.dmJoined(conn.id, clientId);
       else session.tableJoined(conn.id, clientId, address);
       sendView(conn); // the other screens hear of it a moment later

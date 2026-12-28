@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TableToken } from '../../src/shared/protocol.ts';
-import { arrowheads, turnWords } from '../../src/web/table/turn.ts';
+import { arrowheads, turnWords } from '../../src/web/common/turn.ts';
 
 const token = (id: string, label: string): TableToken => ({
   id, label, kind: 'monster', art: 'goblin', size: 'medium', conditions: [], col: 0, row: 0, movable: false, bloodied: false,

@@ -90,7 +90,7 @@ async function loadFiles(
   const app = new Map<string, StaticFile>();
   const playerFiles = new Map<string, StaticFile>();
   for (const [page, path, files] of [
-    ['dm', '/', app], ['table', '/table', app], ['player', '/player', playerFiles],
+    ['dm', '/', app], ['table', '/table', app], ['phone', '/play', app], ['player', '/player', playerFiles],
   ] as const) {
     files.set(path, staticFile('text/html; charset=utf-8', await load(`${page}.html`)));
     files.set(`/web/${page}.js`, staticFile('text/javascript; charset=utf-8', await load(`${page}.js`)));
