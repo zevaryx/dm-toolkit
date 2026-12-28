@@ -146,6 +146,25 @@ test('password sign-in: every state', async (t) => {
   }
 });
 
+test('token pictures wait for the sign-in, because the public address refuses them before it', async (t) => {
+  const { open } = await rig(t);
+  const asked: string[] = [];
+  const { page } = await open(SIZES[1]![1], { way: 'password', password: PASSWORD });
+  page.on('request', (request) => asked.push(new URL(request.url()).pathname));
+  await page.reload();
+  await head(page, 'Sign in as DM');
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(asked.filter((path) => path.startsWith('/art/')), []);
+  await field(page, 'Password').fill(PASSWORD);
+  await press(page, 'Sign in');
+  await connected(page);
+  await press(page, 'Add token');
+  await page.waitForFunction(() => {
+    const pictures = [...document.querySelectorAll<HTMLImageElement>('img[src^="/art/"]')];
+    return pictures.length > 0 && pictures.some((one) => one.naturalWidth > 0);
+  });
+});
+
 test('the app wants another way than the screen offers', async (t) => {
   const { open } = await rig(t);
   for (const [, options] of SIZES) {

@@ -162,8 +162,9 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
       setText(addError, '');
       showKind();
     });
+  // Lazy: before the sign-in the public address refuses them, and a refused picture stays broken.
   const art = choice<string>('Picture', STARTER_TOKENS.map(({ id, name }) => ({
-    value: id, text: name, picture: h('img', { src: `/art/${id}.svg`, alt: '', width: 48, height: 48 }),
+    value: id, text: name, picture: h('img', { loading: 'lazy', src: `/art/${id}.svg`, alt: '', width: 48, height: 48 }),
   })), 'pn-art-grid', () => (pickedArt = true));
   const newName = nameField();
   const newPrivate = privateField();
