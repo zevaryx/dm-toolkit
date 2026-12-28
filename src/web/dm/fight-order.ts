@@ -60,8 +60,8 @@ export interface FightOrder {
   update(fight: DmFight, isChanging: boolean): void;
   /** Brings the one whose turn it is to the middle of the list. */
   showTurn(): void;
-  /** While changing: the first field whose number cannot be taken, or null. */
-  badNumber(): HTMLInputElement | null;
+  /** While changing: commits the marked fields again. Resolves to the first that stays marked, or null. */
+  retryMarked(): Promise<HTMLInputElement | null>;
 }
 
 export function createFightOrder(ctx: DmContext): FightOrder {
@@ -162,6 +162,8 @@ export function createFightOrder(ctx: DmContext): FightOrder {
   // ---- Changing the order
 
   const changeList = h('ol', { class: 'pn-list fight-list' });
+  const commits = new WeakMap<HTMLInputElement, () => Promise<void>>();
+  const marked = (): HTMLInputElement[] => [...changeList.querySelectorAll<HTMLInputElement>('input[aria-invalid="true"]')];
   const changeRows = keyedList<FightEntry>(changeList, (made): Row<FightEntry> => {
     const { id } = made;
     let entry = made;
@@ -179,7 +181,7 @@ export function createFightOrder(ctx: DmContext): FightOrder {
     const now = h('span', { class: 'fight-now' }, icon('now'), 'Now');
     const words = (score: number | null): string => (score === null ? '' : String(score));
     field.value = words(made.score);
-    // On Enter and on leaving the field.
+    // On Enter, on leaving the field, and on Done while the field is marked.
     async function commit(): Promise<void> {
       const typed = field.value.trim();
       if (typed === words(entry.score)) {
@@ -200,6 +202,11 @@ export function createFightOrder(ctx: DmContext): FightOrder {
     }
     field.addEventListener('change', () => void commit());
     field.addEventListener('input', () => fail(''));
+    // A field stays marked when sending failed, and Enter on its unedited value brings no `change`.
+    field.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.repeat && field.hasAttribute('aria-invalid')) void commit();
+    });
+    commits.set(field, commit);
 
     const go = (from: HTMLElement, other: () => HTMLElement, before: () => string | null | undefined) => oneAtATime(async () => {
       const beforeId = before();
@@ -233,6 +240,8 @@ export function createFightOrder(ctx: DmContext): FightOrder {
         const shown = fight ? inFight(fight) : [];
         // What is being typed stays.
         if (field.value.trim() === words(entry.score)) field.value = words(next.score);
+        // The score arrived although its answer was lost. Other errors stay while the score does not change.
+        if (next.score !== entry.score && field.value.trim() === words(next.score)) fail('');
         entry = next;
         setText(name, next.name);
         now.hidden = fight?.turnId !== id;
@@ -315,6 +324,9 @@ export function createFightOrder(ctx: DmContext): FightOrder {
     showTurn() {
       if (fight?.turnId) scrollTo(fight.turnId, 'center');
     },
-    badNumber: () => changeList.querySelector<HTMLInputElement>('input[aria-invalid="true"]'),
+    async retryMarked() {
+      await Promise.all(marked().map((field) => commits.get(field)?.()));
+      return marked()[0] ?? null;
+    },
   };
 }

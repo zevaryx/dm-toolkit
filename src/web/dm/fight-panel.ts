@@ -118,16 +118,21 @@ export function createFightPanel(host: HTMLElement, ctx: DmContext): void {
 
   const previous = h('button', { type: 'button', class: 'pn-button fight-previous', 'aria-label': 'Previous turn' }, icon('back'));
   previous.addEventListener('click', () => void changeTurn(ctx, 'previous'));
+  const done = oneAtATime(async () => {
+    const bad = await order.retryMarked();
+    // The fight may have ended meanwhile.
+    if (screen !== 'change') return;
+    if (bad) {
+      bad.focus();
+      return;
+    }
+    show('order');
+    more.focus();
+  });
   // One button, so that it keeps the focus as the fight starts.
   const main = pressButton('Next turn', { look: 'primary' }, () => {
     if (screen === 'change') {
-      const bad = order.badNumber();
-      if (bad) {
-        bad.focus();
-        return;
-      }
-      show('order');
-      more.focus();
+      done();
       return;
     }
     note.clear();

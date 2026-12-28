@@ -361,6 +361,74 @@ test('changing the order: numbers, Up and Down with their focus, Take out and Br
   assert.deepEqual(d.problems, []);
 });
 
+test('changing the order: a number that was not sent goes again with Enter and with Done', async (t) => {
+  const d = await dm(t);
+  const { fake, fight, page } = d;
+  await party(d);
+  await tab(page, 'Initiative');
+  await start(d);
+  await press(fight, 'More');
+  await press(fight, 'Change order');
+  const wolf = field(fight, 'Initiative for Wolf');
+  const score = (): number | null | undefined => fake.view().fight?.entries.find((e) => e.name === 'Wolf')?.score;
+  const marked = (): Promise<string | null> => wolf.getAttribute('aria-invalid');
+  const sent = (count: number): Promise<number> => until(() => fake.sent('fight.score').length === count, `${count} sent`);
+
+  fake.failNext('fight.score', 'late');
+  await wolf.fill('16');
+  await wolf.press('Enter');
+  await seen(fight, 'Not sent. Try again.');
+  // Still failing: Done stays and focuses the field.
+  fake.failNext('fight.score', 'late');
+  await press(fight, 'Done');
+  await sent(2);
+  await waitFocus(wolf, 'the number that was not sent');
+  assert.equal(await marked(), 'true');
+  fake.failNext('fight.score', 'late');
+  await wolf.press('Enter');
+  await sent(3);
+  assert.equal(score(), 12);
+
+  await sleep(GAP);
+  await press(fight, 'Done');
+  await waitFocus(button(fight, 'More'), 'More');
+  assert.equal(score(), 16);
+  assert.equal(fake.sent('fight.score').length, 4);
+
+  // A number that cannot be taken keeps the screen.
+  await press(fight, 'More');
+  await press(fight, 'Change order');
+  await wolf.fill('abc');
+  await sleep(GAP);
+  await press(fight, 'Done');
+  await waitFocus(wolf, 'the wrong number');
+  await seen(fight, 'Enter a whole number from -20 to 99.');
+  assert.equal(fake.sent('fight.score').length, 4);
+  assert.deepEqual(d.problems, []);
+});
+
+test('changing the order: only the answer was lost, so the mark goes with the new score', async (t) => {
+  const d = await dm(t);
+  const { fake, fight, page } = d;
+  await party(d);
+  await tab(page, 'Initiative');
+  await start(d);
+  await press(fight, 'More');
+  await press(fight, 'Change order');
+  const wolf = field(fight, 'Initiative for Wolf');
+  fake.loseNext('fight.score');
+  await wolf.fill('15');
+  await wolf.press('Enter');
+  await seen(fight, 'Not sent. Try again.');
+  assert.equal(await wolf.getAttribute('aria-invalid'), 'true');
+  fake.up();
+  await until(async () => await wolf.getAttribute('aria-invalid') === null, 'the mark to go', 15_000);
+  assert.equal(await fight.getByText('Not sent. Try again.', { exact: true }).count(), 0);
+  await press(fight, 'Done');
+  await waitFocus(button(fight, 'More'), 'More');
+  assert.equal(fake.sent('fight.score').length, 1);
+});
+
 test('add to a fight, everyone in it, and its end', async (t) => {
   const d = await dm(t);
   const { fake, fight, page } = d;

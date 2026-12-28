@@ -31,6 +31,8 @@ export interface FightFake {
   /** Sends a command to the real server on the page's connection. */
   inject(cmd: Command): Promise<Result>;
   failNext(name: CommandName, error: ErrorCode): void;
+  /** The next command of this name is done, but the connection goes down before anything comes back. */
+  loseNext(name: CommandName): void;
   /** Commands of this name wait until `release`. */
   hold(name: CommandName): void;
   release(): void;
@@ -46,6 +48,7 @@ const no = (error: ErrorCode): Result => ({ ok: false, error });
 export async function fakeFight(page: Page): Promise<FightFake> {
   const failures = new Map<CommandName, ErrorCode>();
   const held = new Set<CommandName>();
+  const lost = new Set<CommandName>();
   let waiting: (() => void)[] = [];
   const open = new Set<() => void>();
   const undo = new Map<string, { tokenId: string; before: Hp | null }[]>();
@@ -142,6 +145,7 @@ export async function fakeFight(page: Page): Promise<FightFake> {
       });
     },
     failNext: (name, error) => void failures.set(name, error),
+    loseNext: (name) => void lost.add(name),
     hold: (name) => void held.add(name),
     release() {
       held.clear();
@@ -319,6 +323,11 @@ export async function fakeFight(page: Page): Promise<FightFake> {
         if (!error && !/^(fight|hp)\./.test(cmd.name)) {
           if (cmd.name === 'token.add') newHp = cmd.hp;
           server.send(data);
+          return;
+        }
+        if (lost.delete(cmd.name)) {
+          run(cmd);
+          fake.down();
           return;
         }
         // Only the tokens of the open map can be added. Lines have nothing to do with a map.
