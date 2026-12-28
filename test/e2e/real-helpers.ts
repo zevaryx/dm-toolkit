@@ -28,7 +28,7 @@ export const HD = { viewport: { width: 1920, height: 1080 } };
 
 export async function tempDir(t: TestContext, name: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), `dmtk-qa-${name}-`));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
   return dir;
 }
 
