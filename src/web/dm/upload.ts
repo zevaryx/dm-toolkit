@@ -11,7 +11,7 @@ const DAMAGED = 'This picture could not be opened. Try saving it again as PNG or
 const STOPPED = 'The upload stopped. Nothing was added. Try again.';
 const NOT_A_SOUND = 'This file is not an MP3, M4A, OGG or WAV sound.';
 const DAMAGED_SOUND = 'This sound could not be opened. Try saving it again as MP3.';
-const SIGNED_OUT = 'This device needs the code again.';
+export const SIGNED_OUT = 'This device needs the code again.';
 export const TOO_MANY_SOUNDS = `There are ${SOUND_LIMITS.sounds} sounds. Delete some first.`;
 export const TOO_MANY_MAPS = `There are ${LIMITS.maps} maps. Delete one first.`;
 export const TOO_MANY_HANDOUTS = `There are ${INFO_LIMITS.handouts} handouts. Delete one first.`;
@@ -22,6 +22,7 @@ export type UploadEnd = { kind: 'done'; mapId: string } | NotDone;
 export interface Upload { end: Promise<UploadEnd>; cancel(): void }
 export type HandoutUploadEnd = { kind: 'done'; id: string } | NotDone;
 export interface HandoutUpload { end: Promise<HandoutUploadEnd>; cancel(): void }
+export type PortraitUpload = HandoutUpload;
 /** `lost`: the server gave no answer. `stopped`: it would refuse the next file too. */
 export type SoundUploadEnd = { kind: 'done' } | { kind: 'lost' } | { kind: 'stopped'; text: string } | NotDone;
 export interface SoundUpload { end: Promise<SoundUploadEnd>; cancel(): void }
@@ -156,6 +157,22 @@ export function startHandoutUpload(
     const { handoutId } = reply.body;
     return reply.status === 200 && typeof handoutId === 'string'
       ? { kind: 'done', id: handoutId } : { kind: 'failed', text: refusal(reply.body, file, TOO_MANY_HANDOUTS) };
+  });
+  return { end, cancel: sending.cancel };
+}
+
+/** `square`: as in PortraitSquare on the server. */
+export function startPortraitUpload(
+  file: File, square: { x: number; y: number; side: number }, onProgress: (percent: number) => void, onSent: () => void,
+): PortraitUpload {
+  const query = Object.entries(square).map(([name, part]) => `${name}=${part.toFixed(8)}`).join('&');
+  const sending = sendFile(`/api/portraits?${query}`, file, onProgress, onSent);
+  const end = sending.end.then((reply): HandoutUploadEnd => {
+    if (reply === 'cancelled') return { kind: 'cancelled' };
+    if (reply === 'lost') return { kind: 'failed', text: STOPPED };
+    const { portraitId } = reply.body;
+    return reply.status === 200 && typeof portraitId === 'string'
+      ? { kind: 'done', id: portraitId } : { kind: 'failed', text: refusal(reply.body, file, STOPPED) };
   });
   return { end, cancel: sending.cancel };
 }

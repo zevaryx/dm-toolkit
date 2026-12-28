@@ -1,8 +1,8 @@
 /**
- * The leak test (docs/design/phase-2.md and phase-3.md, section 13, and phase-4.md and phase-5.md, section 12).
+ * The leak test (docs/design/phase-2.md and phase-3.md, section 13, and phase-4.md to phase-6.md, section 12).
  * One script of commands runs on two real servers whose campaigns differ only in what is hidden: pixels, tokens,
- * names, other maps, titles in sound files, videos on the laptop, turns, hit points, notes, handouts, and everything
- * the DM does in private. Everything that a table, a phone that plays and a phone that waits receive is recorded, and
+ * names, other maps, titles in sound files, videos on the laptop, turns, hit points, notes, handouts, details of
+ * characters, what lies around a portrait, and everything the DM does in private. Everything that a table, a phone that plays and a phone that waits receive is recorded, and
  * the two records of each must be equal byte for byte, in play, table fit and load test modes.
  */
 import assert from 'node:assert/strict';
@@ -24,6 +24,7 @@ import type { Box, DmClient } from '../e2e/dm-client.ts';
 import { allowTable, atEnd, Client, CODE, fakePages, PHONE_KEY, post, scan, SCREEN, tempDir } from './helpers.ts';
 import { paint, squareOf } from './pictures-helpers.ts';
 import type { Colour } from './pictures-helpers.ts';
+import { sheetPdf } from './sheet-pdf.ts';
 import { chunk, format, riff } from './sound-samples.ts';
 
 const NOW = Date.UTC(2026, 4, 3, 19, 40, 12);
@@ -58,7 +59,22 @@ function picture(w: number, h: number, grid: Grid, shown: Box[], seed: number, w
   }).withExif({ IFD0: { ImageDescription: words } }).png({ compressionLevel: 1 }).toBuffer();
 }
 
-interface Secrets { word: string; seed: number; busy: boolean; pictures: { cave: Buffer; road: Buffer; letter: Buffer } }
+/** A photo and the part of it that is the portrait, as the page sends it. */
+interface Photo { file: Buffer; x: number; y: number; side: number }
+interface Secrets {
+  word: string; seed: number; busy: boolean;
+  pictures: { cave: Buffer; road: Buffer; letter: Buffer; faces: [Photo, Photo] };
+}
+
+/** The same 100 px in both campaigns: the whole of a small photo, or a part of a larger one. */
+async function face(seed: number, busy: boolean, tint: number, words: string): Promise<Photo> {
+  const [w, h, left, top] = busy ? [300, 200, 60, 40] : [100, 100, 0, 0];
+  const file = await paint(w, h, (x, y): Colour => {
+    const [dx, dy] = [x - left, y - top];
+    return dx >= 0 && dx < 100 && dy >= 0 && dy < 100 ? [dx * 2, dy * 2, tint] : [seed % 256, (x * seed) % 256, (y * seed) % 256];
+  }).withExif({ IFD0: { ImageDescription: words } }).png().toBuffer();
+  return { file, x: left / w, y: top / h, side: 100 / Math.min(w, h) };
+}
 
 async function secrets(word: string, seed: number, busy: boolean): Promise<Secrets> {
   // 18 x 13 squares, with a part square at each edge.
@@ -67,7 +83,8 @@ async function secrets(word: string, seed: number, busy: boolean): Promise<Secre
   // The same pixels in both.
   const letter = await paint(80, 60, (x, y): Colour => [(x * 3) % 256, (y * 4) % 256, 90])
     .withExif({ IFD0: { ImageDescription: word } }).jpeg().toBuffer();
-  return { word, seed, busy, pictures: { cave, road, letter } };
+  const faces: [Photo, Photo] = [await face(seed, busy, 40, word), await face(seed, busy, 200, word)];
+  return { word, seed, busy, pictures: { cave, road, letter, faces } };
 }
 
 /** Before a server starts: it stops sharp from reading files in this process. */
@@ -91,10 +108,16 @@ interface Table {
   playIds: Set<string>;
   /** Addresses of handouts. The DM page may learn them from the table's status. */
   handouts: Set<string>;
+  /** Addresses of portraits. The DM page gets them for the list of phones. */
+  portraits: Set<string>;
   /** They settle with the table. */
   phones: Phone[];
   close(): void;
 }
+
+/** The address of a portrait has a random part. */
+const PORTRAIT = 'portrait/';
+const randomIn = (art: string): string[] => (art.startsWith(PORTRAIT) ? [art.slice(PORTRAIT.length)] : []);
 
 /** Gives random values the number of their first appearance. */
 function createNames(): { name(value: string): void; normal(text: string): string } {
@@ -143,7 +166,7 @@ async function openPhoneRecord(port: number, cookie: string, onSettle?: (view: P
     if (message.t === 'view') {
       const view = message.view as PlayerView;
       if (view.stage === 'guest') {
-        for (const { id } of view.characters) name(id);
+        for (const { id, art } of view.characters) for (const value of [id, ...randomIn(art)]) name(value);
         if (view.news) Object.assign(view.news, { id: '<news>' });
         if (view.mayAskAt > 0) Object.assign(view, { mayAskAt: '<now>' });
       } else {
@@ -152,7 +175,7 @@ async function openPhoneRecord(port: number, cookie: string, onSettle?: (view: P
         assert.ok(tokens.every((t, i) => i === 0 || (tokens[i - 1]?.id ?? '') < t.id), 'tokens come in order of public id');
         tokens.sort((a, b) => a.row - b.row || a.col - b.col || (a.label < b.label ? -1 : 1));
         mapKey = map?.key ?? mapKey;
-        for (const id of [...(map ? [map.key, ...map.tiles] : []), ...tokens.map((t) => t.id)]) if (id) name(id);
+        for (const id of [...(map ? [map.key, ...map.tiles] : []), ...tokens.flatMap((t) => [t.id, ...randomIn(t.art)])]) if (id) name(id);
       }
     }
     record.push(`message ${normal(JSON.stringify(message))}`);
@@ -204,6 +227,7 @@ async function openTable(port: number, clientId: string): Promise<Table> {
   const asked: string[] = [];
   const playIds = new Set<string>();
   const handouts = new Set<string>();
+  const portraits = new Set<string>();
   const client = new Client(port, 'table', { client: clientId });
   client.ws.on('upgrade', (res) => record.push(`upgrade ${headersOf(res.rawHeaders)}`));
   let read = 0;
@@ -228,7 +252,8 @@ async function openTable(port: number, clientId: string): Promise<Table> {
       const { map, tokens, sound, handout } = message.view as TableView;
       assert.ok(tokens.every((t, i) => i === 0 || (tokens[i - 1]?.id ?? '') < t.id), 'tokens come in order of public id');
       tokens.sort((a, b) => a.row - b.row || a.col - b.col || (a.label < b.label ? -1 : 1));
-      for (const id of [map.key, ...map.tiles, ...tokens.map((t) => t.id)]) if (id) name(id);
+      for (const id of [map.key, ...map.tiles, ...tokens.flatMap((t) => [t.id, ...randomIn(t.art)])]) if (id) name(id);
+      for (const { art } of tokens) for (const value of randomIn(art)) portraits.add(value);
       if (handout) {
         handouts.add(handout.id);
         name(handout.id);
@@ -272,7 +297,7 @@ async function openTable(port: number, clientId: string): Promise<Table> {
   }
 
   const table: Table = {
-    record, raw, deadTiles: [], playIds, handouts, phones: [],
+    record, raw, deadTiles: [], playIds, handouts, portraits, phones: [],
     close: () => client.ws.close(),
     view: () => client.table,
     async settle(step) {
@@ -289,6 +314,12 @@ async function openTable(port: number, clientId: string): Promise<Table> {
         if (asked.includes(url)) continue;
         asked.push(url);
         await table.get(url);
+      }
+      // Their own order is random.
+      for (const { art } of client.table.tokens.toSorted((x, y) => x.row - y.row || x.col - y.col)) {
+        if (randomIn(art).length === 0 || asked.includes(`/${art}`)) continue;
+        asked.push(`/${art}`);
+        await table.get(`/${art}`);
       }
       const { handout } = client.table;
       if (handout?.kind === 'picture' && !asked.includes(`/handout/${handout.id}`)) {
@@ -335,8 +366,37 @@ const move = (tokenId: string, col: number, row: number): Command =>
 const publicId = (table: Table, label: string): string =>
   table.view().tokens.find((t) => t.label === label)?.id ?? assert.fail(`${label} is not at the table`);
 
+async function uploadPortrait(dm: DmClient, { file, x, y, side }: Photo): Promise<string> {
+  const reply = await fetch(`${dm.url}/api/portraits?x=${x}&y=${y}&side=${side}`, {
+    method: 'POST', headers: { origin: dm.url, cookie: dm.cookie }, body: new Uint8Array(file),
+  });
+  assert.equal(reply.status, 200);
+  const { portraitId } = await reply.json();
+  return portraitId;
+}
+
+/** The details of every player on the open map, a sheet that is read, and portraits that nobody may see. */
+async function charactersInPrivate(dm: DmClient, { word, seed, pictures }: Secrets, round: number): Promise<void> {
+  const reply = await fetch(`${dm.url}/api/characters/read`, {
+    method: 'POST', headers: { origin: dm.url, cookie: dm.cookie }, body: new Uint8Array(sheetPdf({ CharacterName: `${word} the Bard` })),
+  });
+  assert.equal((await reply.json()).draft.fullName, `${word} the Bard`);
+  const unused = await uploadPortrait(dm, pictures.faces[round % 2] ?? pictures.faces[0]);
+  for (const { id: tokenId, kind, name } of dm.view().open.tokens) {
+    if (kind !== 'player') continue;
+    await dm.must({
+      name: 'character.save', tokenId, modifier: round, hp: null,
+      details: {
+        fullName: `${word} ${round}`, classLevel: `${word} ${round}`, ac: 10 + round, speed: `${word} ft.`, passive: 9 + round,
+        abilities: { str: 1 + seed % 20, dex: null, con: round, int: null, wis: null, cha: 20 },
+      },
+    });
+    if (name === word) await dm.must({ name: 'token.portrait', tokenId, portraitId: unused, art: 'rogue' });
+  }
+}
+
 /** Things a DM does in private. `round` makes each time different. */
-async function inPrivate(dm: DmClient, { word, seed, busy: isBusy }: Secrets, round: number): Promise<void> {
+async function inPrivate(dm: DmClient, { word, seed, busy: isBusy, pictures }: Secrets, round: number): Promise<void> {
   const mapId = dm.view().open.id;
   const boss = dm.tokenId(`${word} boss`);
   await dm.moveToken(boss, { col: 14 + (seed + round) % 3, row: 11 });
@@ -370,6 +430,7 @@ async function inPrivate(dm: DmClient, { word, seed, busy: isBusy }: Secrets, ro
     await dm.must({ name: 'measure.show', mapId: other.id, from: { col: 0, row: 0 }, to: { col: 1, row: 0 } });
     await dm.must({ name: 'map.open', mapId });
   }
+  await charactersInPrivate(dm, { word, seed, busy: isBusy, pictures }, round);
   await dm.must({ name: 'campaign.edition', edition: round % 2 ? '2014' : '2024' });
   await dm.must({ name: 'backup.make' });
 }
@@ -885,6 +946,21 @@ async function run(
   await dm.areas('reveal', [9, 6, 5, 4]);
   await dm.must({ name: 'measure.show', mapId: cave, from: { col: 2, row: 2 }, to: { col: 6, row: 5 } });
   await table.settle('a second room, measured');
+  // Portraits of players that everybody sees. Then another for one of them.
+  const portraitIds: string[] = [];
+  const setPortrait = async (name: string, photo: Photo): Promise<void> => {
+    const portraitId = await uploadPortrait(dm, photo);
+    portraitIds.push(portraitId);
+    await dm.must({ name: 'token.portrait', tokenId: dm.tokenId(name), portraitId, art: 'bard' });
+  };
+  const [oneFace, otherFace] = hidden.pictures.faces;
+  await setPortrait('Kira', oneFace);
+  await setPortrait('Tom', otherFace);
+  await table.settle('two portraits');
+  const deadPortrait = table.view().tokens.find((x) => x.label === 'Kira')?.art ?? '';
+  await setPortrait('Kira', otherFace);
+  await table.settle('another portrait');
+  await table.get(`/${deadPortrait}`);
   await dm.areas('hide', [3, 1, 2, 5]);
   await table.settle('a part hidden again');
 
@@ -1016,6 +1092,8 @@ async function run(
   const handoutIds = (await dm.handouts()).map((h) => h.id);
   const paths = [
     ...[...table.handouts, ...handoutIds, ...dm.view().open.tokens.map((x) => x.id), 'A'.repeat(22)].map((id) => `/handout/${id}`),
+    ...portraitIds.flatMap((id) => [`/portrait/${id}`, `/pictures/${id}/picture.jpg`, `/pictures/${id}/thumb.jpg`]),
+    `/${deadPortrait}`, '/portrait/', '/api/rules/2024', '/api/campaign-file/info',
     '/handout/', '/handout/x', '/api/handouts', ...maps.map((m) => `/api/notes/map/${m.id}`), `/api/notes/token/${dm.tokenId('Tom')}`,
     ...soundIds.flatMap((id) => [`/sound/${id}`, `/api/sounds/${id}/file`]), `/sound/${'A'.repeat(22)}`, '/sound/', '/api/sounds',
     ...table.deadTiles.map((id) => `/tiles/${id}`),
@@ -1035,9 +1113,10 @@ async function run(
   const { modules } = dm.view().phones.code?.qr ?? assert.fail('there is no code');
   const known = new Set(JSON.stringify(dm.messages).replaceAll(modules, '').match(/(?<=["/])[A-Za-z0-9_-]{22}(?=["/])/g));
   assert.ok(known.size > 20);
-  for (const id of [...soundIds, ...handoutIds]) known.add(id);
+  for (const id of [...soundIds, ...handoutIds, ...portraitIds]) known.add(id);
   for (const id of table.handouts) known.delete(id);
-  for (const id of table.playIds) known.delete(id);
+  for (const id of [...table.playIds, ...table.portraits]) known.delete(id);
+  assert.ok(portraitIds.every((id) => known.has(id)));
   const received = table.raw.join('\n');
   for (const id of known) assert.ok(!received.includes(id), `the private id ${id} reached the table`);
   assert.ok(known.has(plays.id), 'ids of phones are among them');
@@ -1079,6 +1158,8 @@ test('a table client receives the same bytes whatever is hidden, in play, fit an
   assert.equal(count('GET /sound/'), 2, 'the sounds that played at the table');
   assert.ok(count('step it moved') === 1 && a.record.some((entry) => entry.includes(SHOWN_VIDEO)), 'the video at the table');
   assert.equal(count('GET /handout/'), 1, 'the picture that was up');
+  const portraits = a.record.filter((entry) => entry.startsWith('GET /portrait/')).map((entry) => / (200|404) /.exec(entry)?.[1]);
+  assert.deepEqual(portraits.slice(0, 4), ['200', '200', '200', '404'], 'three portraits, and the first one is dead');
   for (const part of ['"turn":{"name":"Kira"}', '"turn":{"tokenId"', '"turn":null', '"bloodied":true', 'Roses are red']) {
     assert.ok(a.record.some((entry) => entry.includes(part)), part);
   }

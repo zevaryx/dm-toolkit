@@ -26,6 +26,8 @@ export interface NewToken {
 }
 
 export interface DmClient {
+  /** The server's address, without a slash at the end. */
+  readonly url: string;
   /** The credential, for requests of your own. */
   readonly cookie: string;
   /** Everything received, in order. */
@@ -98,7 +100,7 @@ export async function joinAsClient(url: string, code: string): Promise<DmClient>
   });
 
   const client: DmClient = {
-    cookie, messages,
+    url: origin, cookie, messages,
     view() {
       assert.ok(latest, 'The DM client has no view yet');
       return latest;

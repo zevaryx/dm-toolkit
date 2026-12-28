@@ -28,7 +28,12 @@ export class ImageFailure extends Error {
 }
 
 /** Maps lie on black. A handout is smaller, and white where it is clear, or dark writing would vanish. */
-export type PictureUse = 'map' | 'handout';
+export type PictureUse = 'map' | 'handout' | 'portrait';
+/**
+ * The part of an upright picture that becomes a portrait, in fractions: `x` of the width, `y` of the height, and
+ * `side` of the shorter side. One that reaches past the edge is moved inside.
+ */
+export interface PortraitSquare { x: number; y: number; side: number }
 
 /** The size is that of picture.jpg. */
 export interface PreparedPicture { pictureId: string; widthPx: number; heightPx: number }
@@ -36,8 +41,9 @@ export interface Images {
   /**
    * Jobs run one at a time. Rejects with ImageFailure and leaves no files. `file` is copied and
    * stays where it is, so a starter map is prepared from assets/maps in the same way as an upload.
+   * A portrait is picture.jpg alone, PORTRAIT_PX square. Without `square` it is the largest one, at the top left.
    */
-  prepare(file: string, signal?: AbortSignal, use?: PictureUse): Promise<PreparedPicture>;
+  prepare(file: string, signal?: AbortSignal, use?: PictureUse, square?: PortraitSquare): Promise<PreparedPicture>;
   /** False if picture.jpg is missing or empty. */
   has(pictureId: string): Promise<boolean>;
   /** `grid` is in picture.jpg pixels. */
@@ -56,6 +62,8 @@ export interface Images {
 export const PICTURE_PX = 4096;
 /** The same for a handout. A Pi must decode it next to the map. */
 export const HANDOUT_PX = 1920;
+/** Both sides of a portrait. */
+export const PORTRAIT_PX = 384;
 /** Long enough to tell PNG, JPEG and WebP apart. */
 export const HEAD_BYTES = 12;
 export const MIN_TILE_PX = 8;
@@ -71,6 +79,7 @@ const JOB_OUTPUT_BYTES = 100_000_000;
 const ID = /^[A-Za-z0-9_-]{22}$/;
 const TILES_NAME = /^([A-Za-z0-9_-]{22})\.tiles$/;
 const PICTURE_FILES: readonly string[] = ['original', 'picture.jpg', 'thumb.jpg'];
+const LARGEST_SQUARE: PortraitSquare = { x: 0, y: 0, side: 1 };
 
 export const isPictureId = (id: string): boolean => ID.test(id);
 export const newPictureId = (): string => randomBytes(16).toString('base64url');
@@ -234,7 +243,9 @@ export function createImages(dataDir: string): Images {
     }
   }
 
-  async function prepare(source: string, signal: AbortSignal, use: PictureUse): Promise<PreparedPicture> {
+  async function prepare(
+    source: string, signal: AbortSignal, use: PictureUse, square: PortraitSquare,
+  ): Promise<PreparedPicture> {
     if (!looksLikePicture(await readHead(source))) throw new ImageFailure('not-a-picture');
     const { size } = await stat(source);
     if (!(await hasRoomFor(dataDir, size + JOB_OUTPUT_BYTES))) throw new ImageFailure('save-failed');
@@ -242,12 +253,13 @@ export function createImages(dataDir: string): Images {
       const pictureId = newPictureId();
       const ready = join(dir, 'ready');
       await mkdir(ready, { mode: 0o700 });
-      const original = join(ready, 'original');
+      const isPortrait = use === 'portrait';
+      const original = join(isPortrait ? dir : ready, 'original'); // that of a portrait is not kept
       await copyFile(source, original);
       await chmod(original, 0o600); // the copy has the mode of the source
       const { widthPx, heightPx } =
-        await runJob({ kind: 'prepare', use, file: original, outDir: ready }, dir, signal);
-      for (const name of PICTURE_FILES) await flushFile(join(ready, name));
+        await runJob({ kind: 'prepare', use, square, file: original, outDir: ready }, dir, signal);
+      for (const name of isPortrait ? ['picture.jpg'] : PICTURE_FILES) await flushFile(join(ready, name));
       await flushFolder(ready);
       if (signal.aborted) throw new ImageFailure('cancelled');
       await keep(ready, join(picturesDir, pictureId));
@@ -292,9 +304,9 @@ export function createImages(dataDir: string): Images {
   }
 
   return {
-    prepare(file, signal, use = 'map') {
+    prepare(file, signal, use = 'map', square = LARGEST_SQUARE) {
       const either = signal ? AbortSignal.any([signal, closing.signal]) : closing.signal;
-      return inTurn(either, () => prepare(file, either, use));
+      return inTurn(either, () => prepare(file, either, use, square));
     },
     cut: (picture, grid) => inTurn(closing.signal, () => cut(picture, grid)),
     async read(pictureId, file) {
