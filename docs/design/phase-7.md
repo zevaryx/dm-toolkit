@@ -207,7 +207,7 @@ Results: `dm-toolkit-<target>.tar.gz` for macOS and Linux, `dm-toolkit-setup.exe
 
 ```
 dm-toolkit/
-  package.json  src/server/  src/shared/  assets/  dist/web/  node_modules/     <- also in --app-only
+  LICENSE  package.json  src/server/  src/shared/  assets/  dist/web/  node_modules/     <- also in --app-only
   pi/setup-kiosk.sh  check.mjs  launch.sh or launch.cmd
   node/bin/node  or  node/node.exe     and node/LICENSE
 ```
@@ -300,7 +300,7 @@ By hand: a real Windows computer with SmartScreen and the firewall question; a M
 ## 13. Risks and trade-offs
 
 - **No signing.** Windows shows SmartScreen (**More info**, **Run anyway**), and Smart App Control can block the installer outright. `SHA256SUMS` finds damage, not a hostile release, since it comes from the same place.
-- **While the repository is private,** the download addresses and the image need a sign-in, so nobody else can install from the instructions. There is no licence file yet either. Both are the owner's to settle.
+- **While the repository is private,** the download addresses and the image need a sign-in, so nobody else can install from the instructions. Making it public is the owner's to settle.
 - **Networks that give every device a public address,** as on some campuses: phones that work today would be refused.
 - **The public page is one password deep.** There is no second factor.
 - **Another program or user on the server** can reach 127.0.0.1:3080 and invent its address. It gains only a way around the limit for each address.

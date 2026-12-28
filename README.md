@@ -740,6 +740,12 @@ An iPhone may warn about plain HTTP. Set up [HTTPS](#optional-https). If you alr
 
 The app needs ports 3000 and 3001, and also 3443 and 3444 with HTTPS. It may already be running in another window. Close it, or use `--port 3010`. A new port means a new table address, so run the Pi script again.
 
+## Licence
+
+The app is under the [MIT licence](LICENSE): you may use, change and share it, as long as you keep the licence text with it. The rules texts are not part of that and have [their own licence](#rules-texts). The [starter sounds](assets/sounds/CREDITS.md) are in the public domain.
+
+The downloads and the Docker image also contain Node.js and other libraries, each under its own licence. In a download, see `node/LICENSE` and the folders in `node_modules`.
+
 ## Rules texts
 
 The rules in the app come from the two free rules documents of Wizards of the Coast. Each asks for this credit:

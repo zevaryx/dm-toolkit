@@ -13,7 +13,7 @@ ENV NODE_EXTRA_CA_CERTS=/run/secrets/ca
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm --mount=type=secret,id=ca \
     npm ci --no-audit --no-fund
-COPY tsconfig.json ./
+COPY tsconfig.json LICENSE ./
 COPY scripts/build.ts scripts/package.ts scripts/
 COPY src src
 COPY assets assets
