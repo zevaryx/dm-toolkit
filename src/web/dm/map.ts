@@ -1,4 +1,5 @@
 /** Move tool and the tokens on the map: drag, tap, keyboard and pad. */
+import { artUrl } from '../../shared/protocol.ts';
 import type { DmToken, MoveInput, Point, Square } from '../../shared/protocol.ts';
 import { sizeInSquares } from '../../shared/squares.ts';
 import type { Gesture } from '../common/gestures.ts';
@@ -204,7 +205,7 @@ export function createMoveTool(
       p.at = at;
       setText(p.number, /\d+$/.exec(t.name)?.[0] ?? '');
       putInPlace(p);
-      const url = `/art/${t.art}.svg`;
+      const url = artUrl(t.art);
       if (p.image.getAttribute('src') !== url) p.image.src = url;
       const { classList } = p.button;
       classList.toggle('selected', selected === t.id);
@@ -256,7 +257,7 @@ export function createMoveTool(
       padMiddle.replaceChildren();
       if (t) {
         const image = document.createElement('img');
-        image.src = `/art/${t.art}.svg`;
+        image.src = artUrl(t.art);
         image.alt = '';
         image.dataset['kind'] = t.kind;
         padMiddle.append(image);

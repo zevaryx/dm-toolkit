@@ -10,7 +10,7 @@ import { flushFile, flushFolder, renameHeld } from './files.ts';
 export type BackupReason = BackupInfo['reason'];
 
 const BACKUP_NAME =
-  /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z\.(before-update|before-restore|made-by-you)\.db$/;
+  /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z\.(before-update|before-restore|before-import|made-by-you)\.db$/;
 /** What SQLite may leave next to a database. Any of them could be replayed onto another file. */
 const COMPANIONS = ['-wal', '-shm', '-journal'];
 
@@ -35,7 +35,8 @@ export async function removeDatabase(path: string): Promise<void> {
 
 function toInfo(name: string): BackupInfo | null {
   const [, day, h, m, s, ms, reason] = BACKUP_NAME.exec(name) ?? [];
-  if (reason !== 'before-update' && reason !== 'before-restore' && reason !== 'made-by-you') return null;
+  if (reason !== 'before-update' && reason !== 'before-restore' && reason !== 'before-import'
+    && reason !== 'made-by-you') return null;
   return { id: name, madeAt: `${day}T${h}:${m}:${s}.${ms}Z`, reason };
 }
 

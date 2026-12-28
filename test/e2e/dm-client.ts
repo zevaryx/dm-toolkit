@@ -160,7 +160,7 @@ export async function joinAsClient(url: string, code: string): Promise<DmClient>
       const mapId = client.view().open.id;
       const known = new Set(client.view().open.tokens.map((token) => token.id));
       const first = await client.must({
-        name: 'token.add', mapId, kind, art, text, label, size, count, near: at, hp: hp ?? null,
+        name: 'token.add', mapId, kind, art, text, label, size, count, near: at, hp: hp ?? null, rules: null, player: null,
       });
       const added = client.view().open.tokens.filter((token) => !known.has(token.id));
       assert.equal(added.length, count);

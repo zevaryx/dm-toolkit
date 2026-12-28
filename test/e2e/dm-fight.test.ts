@@ -36,7 +36,7 @@ async function add({ fake }: Dm, name: string, o: { kind?: TokenKind; shown?: bo
   const near = { col: o.col ?? 10, row: 8 };
   const result = await fake.inject({
     name: 'token.add', mapId: fake.view().open.id, kind, art: kind === 'player' ? 'fighter' : 'goblin', text: name,
-    label: kind === 'player' ? name : '', size: o.size ?? 'medium', count: o.count ?? 1, near, hp: null,
+    label: kind === 'player' ? name : '', size: o.size ?? 'medium', count: o.count ?? 1, near, hp: null, rules: null, player: null,
   });
   assert.ok(result.ok, JSON.stringify(result));
   for (const token of fake.view().open.tokens.filter((x) => x.name.startsWith(name))) {

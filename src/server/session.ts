@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { isGoodGrid } from '../shared/grid.ts';
 import { COMMAND_ROLES, INFO_LIMITS, LIMITS } from '../shared/protocol.ts';
 import type {
-  Command, DmHandouts, ErrorCode, Grid, CommandOf, NotePlace, Result, Role, SoundCommand, View,
+  Command, DmHandouts, DmView, ErrorCode, Grid, CommandOf, NotePlace, Result, Role, SoundCommand, View,
 } from '../shared/protocol.ts';
 import { decodeSet } from '../shared/squares.ts';
 import { STARTER_MAPS } from '../shared/starters.ts';
@@ -12,12 +12,15 @@ import { createAreaHistory } from './area-history.ts';
 import { addToFight, changeFight, endFight, keepTableTurn, makeFight } from './campaign-fight.ts';
 import type { HandoutRow, NewHandout } from './campaign-handouts.ts';
 import { changeTokens, createHpHistory, putBack } from './campaign-hp.ts';
+import type { CampaignImports } from './campaign-import.ts';
 import * as maps from './campaign-maps.ts';
 import { readNote, saveNote } from './campaign-notes.ts';
 import type { NoteText, SavedNote } from './campaign-notes.ts';
 import * as tokens from './campaign-tokens.ts';
-import { applyMove, fitsOnMap, readState, readTokens, Refused, tableMapOf } from './campaign.ts';
-import type { Actor, CampaignState, MapRow } from './campaign.ts';
+import { applyMove, fitsOnMap, readPlayers, readState, readTokens, Refused, tableMapOf } from './campaign.ts';
+import type { Actor, AddPart, CampaignState, CampaignStore, MapRow, PlayerRow } from './campaign.ts';
+import type { NewPortraits } from './character-http.ts';
+import { createCharacterDesk, readCharacters } from './characters.ts';
 import { SaveFailed, StorageLost } from './db.ts';
 import type { Db } from './db.ts';
 import * as fights from './fight.ts';
@@ -27,7 +30,12 @@ import { ImageFailure } from './images.ts';
 import type { Images, PreparedPicture } from './images.ts';
 import { createPhoneDesk, isPhoneCommand } from './phone-desk.ts';
 import type { PhoneCommand, PhoneDesk, PhoneDeskOptions } from './phone-desk.ts';
+import type { Portraits } from './portraits.ts';
 import { createPresence } from './presence.ts';
+import { rulesPart, setRules } from './rules.ts';
+import type { Rules } from './rules.ts';
+import { createSceneDesk } from './scene-desk.ts';
+import * as scenes from './scenes.ts';
 import { isSetupCommand } from './setup.ts';
 import type { Setup, SetupCommand, Urgency } from './setup.ts';
 import { createSoundDesk } from './sound-desk.ts';
@@ -80,8 +88,10 @@ export interface Session {
   canAddHandout(): boolean;
   /** Null for unknown and dead addresses alike. */
   handoutPicture(address: string): Buffer | null;
-  /** True for pictures of maps and handouts in the live database. */
+  /** True for pictures of maps, handouts and players in the live database. */
   isLivePicture(pictureId: string): boolean;
+  /** Why no campaign file may be taken in now, or null. Ask before the upload begins, since that is a job too. */
+  whyNoImport(): ErrorCode | null;
   /** Call before an upload; the result ends it. Null while a backup is being restored. */
   beginUpload(): (() => void) | null;
   readonly phones: Pick<PhoneDesk, 'admit' | 'check' | 'isKnown' | 'isApproved' | 'hasAsked'>;
@@ -97,6 +107,11 @@ export interface SessionOptions {
   tiles: Tiles;
   /** `look` has been called. */
   soundFiles: SoundFiles;
+  rules: Rules;
+  /** `sync` has been called. */
+  portraits: Portraits;
+  newPortraits: NewPortraits;
+  imports: Pick<CampaignImports, 'has' | 'forget' | 'replace'>;
   checkVideo(videoId: string): Promise<VideoCheck>;
   /** The clock that clients are told, in ms. */
   now(): number;
@@ -122,7 +137,7 @@ const no = (error: ErrorCode): Result => ({ ok: false, error });
 const isSoundCommand = (cmd: Command): cmd is SoundCommand => cmd.name.startsWith('sound.');
 
 export function createSession(o: SessionOptions): Session {
-  const { db, images, setup, roll = () => randomInt(1, 21) } = o;
+  const { db, images, setup, rules, portraits, imports, roll = () => randomInt(1, 21) } = o;
   const listeners: ((urgency: Urgency) => void)[] = [];
   const feed = createTableFeed(o.tiles);
   const history = createAreaHistory();
@@ -140,9 +155,14 @@ export function createSession(o: SessionOptions): Session {
   /** Uploads, image jobs and backups. A restore waits for none of them: it is refused. */
   let jobs = 0;
   let restoring = false;
+  /** Set while a campaign file takes the place of the campaign. */
+  let importing: DmView['importing'] = null;
   /** The last step by Next or Previous. */
   let lastStep: { clientId: string; at: number } | null = null;
   let state: CampaignState = db.change((sql) => readState(sql, []));
+  const readExtras = (sql: DatabaseSync) => ({ characters: readCharacters(sql), scenes: scenes.readScenes(sql) });
+  /** For the DM only, so they are not in the state. Read with it. */
+  let extras = db.change(readExtras);
   const desk = createSoundDesk({
     db, files: o.soundFiles, now: o.now, checkVideo: o.checkVideo,
     isBusy: () => restoring || setup.tableActivity().kind === 'test', videoArea: setup.videoArea,
@@ -152,18 +172,19 @@ export function createSession(o: SessionOptions): Session {
    * Every change goes through here. The new state is read in the same transaction, so a change is
    * either saved and known, or neither. The turn that players see is kept there too.
    */
-  const store: Pick<Db, 'change'> & { wrote: boolean } = {
+  const store: CampaignStore & { wrote: boolean } = {
     wrote: false,
-    change(work) {
+    change(work, { covered } = { covered: false }) {
       const written = db.change((sql) => {
         const count = (): unknown => sql.prepare('SELECT total_changes() AS n').get()?.n;
         const before = count();
         const result = work(sql);
-        const next = keepTableTurn(sql, readState(sql, presence.openMaps()), isSeen());
-        return { result, wrote: count() !== before, state: next };
+        const next = keepTableTurn(sql, readState(sql, presence.openMaps()), isSeen(covered));
+        return { result, wrote: count() !== before, state: next, extras: readExtras(sql) };
       });
       state = written.state;
-      wasSeen = isSeen();
+      extras = written.extras;
+      wasSeen = isSeen(covered);
       store.wrote = written.wrote;
       return written.result;
     },
@@ -174,14 +195,31 @@ export function createSession(o: SessionOptions): Session {
     code: () => phones.code(),
   });
   const phones = createPhoneDesk({
-    ...o.phones, now: o.now, characters: () => state.players, withJob, codeChanged: handouts.refreshCode, log: o.log,
+    ...o.phones, now: o.now, withJob,
+    characters: () => state.players.map(({ id, name, art, shown, known, portraitId }) =>
+      ({ id, name, art: artOf({ art, portraitId }), shown, known })),
+    codeChanged: handouts.refreshCode, log: o.log,
   });
+
+  const characterDesk = createCharacterDesk({
+    store, portraits, newPortraits: o.newPortraits, state: () => state, openMap: (actor) => openMap(actor),
+    forgetHpChange: (tokenId) => hpHistory.drop([tokenId]), withJob, changed: () => changed(),
+  });
+  const sceneDesk = createSceneDesk({
+    store, handouts, sound: desk, presence, state: () => state, scenes: () => extras.scenes,
+    isBusy: () => setup.isOpen, changed: () => changed(),
+  });
+
+  /** What players get. The DM's view names the picture itself. */
+  function artOf({ art, portraitId }: Pick<PlayerRow, 'art' | 'portraitId'>): string {
+    return (portraitId !== null && portraits.artFor(portraitId)) || art;
+  }
 
   const cover = (): ReturnType<typeof coverOf> => coverOf(setup.tableActivity(), handouts.up()?.view ?? null);
   /** A table always counts, a phone only while it shows the map. */
-  function isSeen(): boolean {
+  function isSeen(covered = false): boolean {
     if (tables.size > 0) return true;
-    return players.size > 0 && cover() === null && [...players.values()].some(phones.isApproved);
+    return !covered && players.size > 0 && cover() === null && [...players.values()].some(phones.isApproved);
   }
 
   const mapById = (id: string): MapRow | undefined => state.maps.find((map) => map.id === id);
@@ -190,7 +228,7 @@ export function createSession(o: SessionOptions): Session {
     feed.update({
       state, measure: presence.measureOn(state.campaign.tableMapId),
       fit: setup.fit, activity: setup.tableActivity(), textBothSides: setup.textBothSides, sounding: desk.tableOut(),
-      handout: handouts.up()?.view ?? null,
+      handout: handouts.up()?.view ?? null, artOf,
     });
   }
   /** For what only the DM pages show. */
@@ -205,6 +243,8 @@ export function createSession(o: SessionOptions): Session {
         look();
         phones.tidy(); // who is known by this counts, even if it is deleted next
       }
+      characterDesk.look();
+      sceneDesk.look();
     }
     updateTable();
     tell(urgency);
@@ -317,6 +357,42 @@ export function createSession(o: SessionOptions): Session {
     presence.leaveMissing((id) => mapById(id) !== undefined, state.campaign.tableMapId);
     changed();
     return OK;
+  }
+
+  // ---- Tokens
+
+  function addTokens(actor: Actor, cmd: Named<'token.add'>): Result | Promise<Result> {
+    openMap(actor, cmd.mapId);
+    const add = (part: AddPart | null): Result => {
+      const [id] = store.change((sql) => {
+        const ids = tokens.addTokens(sql, cmd);
+        part?.write(sql, ids);
+        return ids;
+      });
+      part?.saved();
+      changed();
+      return id === undefined ? OK : { ok: true, id };
+    };
+    const { rules: ref, player } = cmd;
+    if (ref) return withJob(async () => add(await rulesPart(rules, ref)));
+    if (player) return withJob(async () => add(await characterDesk.addPart(player)));
+    return add(null);
+  }
+
+  function setStatBlock(actor: Actor, cmd: Named<'token.rules'>): Promise<Result> {
+    const mapId = openMap(actor);
+    return withJob(async () => {
+      if (!(await rules.entry(cmd.rules))) return no('unknown-rules');
+      const count = store.change((sql) => setRules(sql, mapId, cmd.tokenId, cmd.rules));
+      if (store.wrote) changed();
+      return { ok: true, count };
+    });
+  }
+
+  function addScene(cmd: Named<'scene.add'>): Result {
+    const id = store.change((sql) => scenes.addScene(sql, cmd));
+    changed();
+    return { ok: true, id };
   }
 
   // ---- Areas
@@ -450,12 +526,16 @@ export function createSession(o: SessionOptions): Session {
   /** Forgets what belonged to the database before, and reads the one that is open now. */
   async function startOver(): Promise<void> {
     await o.soundFiles.look();
+    portraits.forgetAll();
+    await portraits.sync(readPlayers(db.sql).flatMap(({ portraitId }) => portraitId ?? []));
+    // No `await` from here on, so that no view mixes the old and the new.
     history.clear();
     hpHistory.clear();
     lastStep = null;
     presence.follow(null);
     presence.dropMeasure();
     phones.forgetSeen();
+    sceneDesk.forget();
     handouts.reload(); // reads the state too
     desk.reload();
     presence.leaveMissing((mapId) => mapById(mapId) !== undefined, state.campaign.tableMapId);
@@ -468,22 +548,56 @@ export function createSession(o: SessionOptions): Session {
     return no('save-failed');
   }
 
+  const whyNoSwap = (): ErrorCode | null =>
+    (state.campaign.tableLocked ? 'table-locked' : jobs > 0 || setup.isOpen ? 'busy' : null);
+
   async function restore(id: string): Promise<Result> {
-    if (state.campaign.tableLocked) return no('table-locked');
-    if (jobs > 0 || setup.isOpen) return no('busy');
+    const why = whyNoSwap();
+    if (why) return no(why);
     if (!db.backups().some((b) => b.id === id)) return no('stale');
+    return swapCampaign(async () => {
+      await db.restore(id);
+      o.log('Backup restored.');
+      return OK;
+    }, (error) => {
+      o.log(`Could not restore the backup: ${reasonOf(error)}`);
+      return no('save-failed');
+    });
+  }
+
+  async function importCampaign(importId: string): Promise<Result> {
+    const why = whyNoSwap();
+    if (why) return no(why);
+    if (!imports.has(importId)) return no('unknown-import');
+    importing = { percent: 0 };
+    tell('now');
+    return swapCampaign(async () => {
+      try {
+        return await imports.replace(importId, (percent) => {
+          importing = { percent };
+          tell('soon');
+        });
+      } finally {
+        importing = null; // the views at the end say so
+      }
+    }, (error) => {
+      o.log(`Could not import the campaign: ${reasonOf(error)}`);
+      return no('import-failed');
+    });
+  }
+
+  /** Runs `work`, which may put another database in place. All changes are refused meanwhile. */
+  async function swapCampaign(work: () => Promise<Result>, failed: (error: unknown) => Result): Promise<Result> {
     restoring = true;
     if (handouts.takeDown()) changed();
     desk.interrupt('restore');
     const before = db.sql;
-    let result = OK;
+    let result: Result;
     try {
-      await db.restore(id);
-      o.log('Backup restored.');
+      result = await work();
     } catch (error) {
       if (error instanceof StorageLost) return lost(error);
-      o.log(`Could not restore the backup: ${reasonOf(error)}`);
-      result = no('save-failed');
+      result = failed(error);
     }
     if (db.sql !== before) {
       try {
@@ -537,12 +651,10 @@ export function createSession(o: SessionOptions): Session {
       case 'map.rename': return save((sql) => maps.renameMap(sql, cmd.mapId, cmd.text));
       case 'map.grid': return setGrid(cmd);
       case 'map.delete': return deleteMap(cmd.mapId);
-      case 'token.add': {
-        openMap(actor, cmd.mapId);
-        const [id] = store.change((sql) => tokens.addTokens(sql, cmd));
-        changed();
-        return id === undefined ? OK : { ok: true, id };
-      }
+      case 'token.add': return addTokens(actor, cmd);
+      case 'token.rules': return setStatBlock(actor, cmd);
+      case 'token.portrait':
+      case 'character.save': return characterDesk.run(actor, cmd);
       case 'token.edit': return save((sql) => tokens.editToken(sql, openMap(actor), cmd));
       case 'token.shown':
         return save((sql) => tokens.showToken(sql, openMap(actor), cmd.tokenId, cmd.shown));
@@ -581,6 +693,14 @@ export function createSession(o: SessionOptions): Session {
       case 'fight.end': return save((sql) => endFight(sql, cmd.fightId));
       case 'hp.change': return changeHitPoints(cmd);
       case 'hp.undo': return undoHitPoints(cmd.changeId);
+      case 'scene.add': return addScene(cmd);
+      case 'scene.edit': return save((sql) => scenes.editScene(sql, cmd));
+      case 'scene.move': return save((sql) => scenes.moveScene(sql, cmd));
+      case 'scene.delete': return save((sql) => scenes.deleteScene(sql, cmd.sceneId));
+      case 'scene.start': return sceneDesk.start(actor, cmd.sceneId, cmd.leaveFight);
+      case 'scene.undo': return sceneDesk.undo(actor, cmd.startId);
+      case 'campaign.import': return importCampaign(cmd.importId);
+      case 'campaign.import-forget': return imports.forget(cmd.importId).then(() => OK);
       case 'backup.make': return makeBackup();
       case 'backup.restore': return restore(cmd.backupId);
       case 'player.move': return movePlayer(actor, cmd);
@@ -662,6 +782,8 @@ export function createSession(o: SessionOptions): Session {
       ...setup.dmPart(), sound: desk.dmPart(actor),
       lastHpChange: hpHistory.last, handouts: dmHandouts(),
       phones: phones.dmPart(), tables: phones.tables(),
+      portraitState: portraits.state, characters: extras.characters, importing,
+      scenes: { list: scenes.dmScenes(extras.scenes, desk.library().sounds), started: sceneDesk.started() },
     });
   }
 
@@ -727,7 +849,7 @@ export function createSession(o: SessionOptions): Session {
         case 'player': {
           const own = state.players.find(({ id }) => id === phones.tokenOf(actor.clientId));
           if (!own) return { ...phones.guest(actor.clientId), rev: 0 };
-          return { ...feed.player({ tokenId: own.id, name: own.name, art: own.art }), rev: 0 };
+          return { ...feed.player({ tokenId: own.id, name: own.name, art: artOf(own) }), rev: 0 };
         }
       }
     },
@@ -784,7 +906,9 @@ export function createSession(o: SessionOptions): Session {
     handoutPicture: handouts.picture,
     phones, tablePass: phones.pass,
     isLivePicture: (id) => state.maps.some(({ picture }) => picture.pictureId === id) ||
+      state.players.some(({ portraitId }) => portraitId === id) ||
       handouts.all().rows.some(({ picture }) => picture?.pictureId === id),
+    whyNoImport: () => (restoring ? 'busy' : whyNoSwap()),
     beginUpload() {
       if (restoring) return null;
       jobs += 1;

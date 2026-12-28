@@ -18,7 +18,7 @@ import type {
 import { emptySet, encodeSet, putSquare } from '../../src/shared/squares.ts';
 import { fakeImages } from './fake-images.ts';
 import type { FakeImages } from './fake-images.ts';
-import { TABLE_HASH, tempDir, testPhones } from './helpers.ts';
+import { TABLE_HASH, tempDir, testPhones, testPrep } from './helpers.ts';
 
 export const DM: Actor = { kind: 'screen', role: 'dm', connId: 'd1', clientId: 'laptop' };
 export const DM2: Actor = { kind: 'screen', role: 'dm', connId: 'd2', clientId: 'phone' };
@@ -82,6 +82,7 @@ export async function firstCampaign(dataDir: string, token: Square | null = null
 
 export async function campaignRig(
   t: TestContext, dir?: string, phones: Partial<SessionOptions['phones']> = {},
+  prep: Parameters<typeof testPrep>[0] = {},
 ): Promise<CampaignRig> {
   const dataDir = dir ?? join(await tempDir(t), 'data');
   const db = await firstCampaign(dataDir);
@@ -101,7 +102,7 @@ export async function campaignRig(
   const session = createSession({
     roll: () => dice.shift() ?? 10,
     db, images, setup, soundFiles, checkVideo: async () => video.verdict, now: () => Math.round(performance.now()), tiles: createTiles(images), joinCode: '918273',
-    phones: { ...testPhones(), ...phones },
+    phones: { ...testPhones(), ...phones }, ...testPrep(prep),
     tableUrl: () => 'http://192.168.1.20:3000/table',
     starterFile: (id) => `${id}.png`, log: (line) => lines.push(line),
     onStorageLost: (error) => lost.push(error),
@@ -140,7 +141,7 @@ export async function campaignRig(
       const id = await ok(r.dm({
         name: 'token.add', mapId: r.mapId(), kind: o.kind ?? 'player', art: 'goblin',
         text: o.name ?? 'Kira', label: o.label ?? '', size: o.size ?? 'medium', count: 1,
-        near: o.near ?? { col: 5, row: 5 }, hp: o.hp ?? null,
+        near: o.near ?? { col: 5, row: 5 }, hp: o.hp ?? null, rules: null, player: null,
       }));
       return r.token(id);
     },

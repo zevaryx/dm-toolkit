@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanName } from '../shared/parse.ts';
-import { LIMITS } from '../shared/protocol.ts';
+import { artUrl, LIMITS } from '../shared/protocol.ts';
 import { STARTER_TOKENS } from '../shared/starters.ts';
 import { Refused } from './campaign.ts';
 import { answer, answerText, sendFile, splitUrl, staticFile } from './http.ts';
@@ -38,7 +38,7 @@ export async function loadArt(dir: string): Promise<Map<string, StaticFile>> {
   const files = await Promise.all(STARTER_TOKENS.map(async ({ id }) => {
     const path = join(dir, `${id}.svg`);
     try {
-      return [`/art/${id}.svg`, staticFile('image/svg+xml', await readFile(path))] as const;
+      return [artUrl(id), staticFile('image/svg+xml', await readFile(path))] as const;
     } catch (cause) {
       throw new Error(`Cannot read ${path}. A token picture is missing. Download the app again.`, { cause });
     }

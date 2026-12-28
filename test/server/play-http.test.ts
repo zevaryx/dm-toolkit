@@ -16,7 +16,7 @@ const move = (client: Client, col: number): { name: string } =>
 async function addKira(port: number, dm: Client): Promise<string> {
   const { id: mapId } = dm.dm.open;
   const added = await dm.send({
-    name: 'token.add', mapId, kind: 'player', art: 'fighter', text: 'Kira', label: '', size: 'medium', count: 1, near: { col: 4, row: 4 }, hp: null,
+    name: 'token.add', mapId, kind: 'player', art: 'fighter', text: 'Kira', label: '', size: 'medium', count: 1, near: { col: 4, row: 4 }, hp: null, rules: null, player: null,
   });
   assert.ok(added.ok, String(port));
   return added.id ?? '';

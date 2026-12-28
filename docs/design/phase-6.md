@@ -38,7 +38,7 @@ There are no new npm packages.
 | `assets/rules/{2014,2024}.json` | The rules | new | R |
 | `src/server/{rules,rules-http}.ts` | Load, index, entry; routes | new | R |
 | `src/server/pdf.ts` | Bytes of a PDF to form fields. Pure | new | P |
-| `src/server/{sheet-reader,sheet-worker}.ts` | Fields to draft; runs both in a worker | new | P |
+| `src/server/{sheet-reader,sheet-worker}.ts` | Fields to draft; runs both in a child process | new | P |
 | `src/server/{characters,character-http}.ts` | `character.save`, `token.portrait`; the two uploads | new | P |
 | `src/server/portraits.ts` | Portraits for table and phones, with addresses | new | P |
 | `src/server/{images,image-job,table-feed,phones}.ts` | Portrait job; art in views | changed | P |
@@ -363,7 +363,7 @@ replaceWith(reason: 'before-restore' | 'before-import', build: (next: DatabaseSy
 | `POST /api/portraits?x&y&side` | DM | 30 MB | 200 `{portraitId}`; 415, 422 as for maps |
 | `GET /portrait/<address>` | anyone | | 200 JPEG, headers as `/handout/`; 404 |
 | `GET /api/campaign-file/info` | DM | | `{bytes, sounds, missingPictures, mapsLeftOut, freeBytes}` |
-| `GET /api/campaign-file` | DM | one at a time, 2 GB | 200 attachment `campaign-<date>.dmtoolkit`, `no-store`; 409 `busy`, 413 |
+| `POST /api/campaign-file/export` | DM | one at a time, 2 GB | 200 attachment `campaign-<date>.dmtoolkit`, `no-store`; 409 `busy`, 413 |
 | `POST /api/campaign-file` | DM | 2 GB, 10 minutes | 200 `{importId, madeAt, maps, tokens, handouts, scenes}`; 415 `not-ours`; 422 `damaged`, `newer`; 507 `{needBytes, freeBytes}`; 409 `busy`, `table-locked` |
 
 - The three uploads are `UploadKind`s, with the statuses 400, 401, 409, 413, 503 and 507 as they are.
@@ -434,7 +434,39 @@ Also: `/api/rules`, `/api/campaign-file`, `/pictures/<portrait>` give 404 with a
 - **An import doubles the pictures on disk** as long as the backup `Before import` exists.
 - **2 GB in 10 minutes** needs about 27 Mbit/s, so a very large import over slow Wi-Fi can time out. Importing on the laptop itself has no such limit in practice.
 
-## 14. Cut
+## 14. After the security review
+
+Where this section and the ones above differ, this one counts.
+
+**Campaign file, reading**
+1. **The header is parsed, and the trial runs, in a child process,** started like `image-job.ts` with an empty environment, `--max-old-space-size=256` and 30 s, then SIGKILL: `damaged`. The server parses the header itself only after the child has accepted it.
+2. `schema` is a whole number from 1 to ours. Tables come from the fixed list of section 9, cut to those of that version. `sound_settings`, `sqlite_*` and any other table are refused. Own keys only, no column twice, each row as long as `columns`. `placement` is sorted by its key, since it has no rowid.
+3. **Totals:** at most 100 players, 20,000 tokens, 100 maps, 200 handouts and 100 portraits. `token.add` keeps the limit of 100 players too. `cols` and `rows` are at most 200 before any area is allocated. Dates are ISO 8601, at most 30 characters. Names go through `cleanName`.
+4. **What the file itself says wins over its row.** A sound's format and length, and a handout's size, come from `inspect` and `prepare`, and the limits of its group are checked again. Every `picture_id`, `grid_id`, `portrait_id` and file `ref` is replaced; one that is not in `files` gets a new random id and shows as missing. An entry in `files` that no row names is `damaged`.
+5. **An import can end.** `campaign.import-forget` also stops a running import before the swap, and after 30 minutes it stops itself: `import-failed`.
+6. The rows are inserted at the file's schema, then migrated, and only then get their sounds and scenes, since `copySounds` needs version 3 and scenes need version 5.
+7. Errors of an import or a PDF are logged as fixed words, never with the message of the cause, which can quote the file.
+
+**Campaign file, writing**
+
+8. **`POST /api/campaign-file/export`,** sent by a form, so that the check of `Origin` applies. 401 without a sign-in, 405 for `GET` and `HEAD`. `Content-Disposition: attachment`, `Cross-Origin-Resource-Policy: same-origin`, `no-store`. The connection is cut after 30 s without progress and when that device signs out.
+9. Handouts are exported as `picture.jpg`, which has no camera data. Maps are exported as uploaded, so the hint gains: `Photos of maps may say where they were taken.`
+10. The temporary copy has mode 0600 and is removed in `finally`.
+
+**Tokens and pictures**
+
+11. `checkRows` checks name, label, art, size and conditions of every token, placed or not. `token.art` is always a starter id, without `/`.
+12. `artUrl` accepts a starter id, `portrait/<22 characters>` or `pictures/<22 characters>/picture.jpg`. Anything else gives a starter picture.
+13. `portraits.sync` keeps at most 100 portraits and 20 MB. The rest show the starter picture.
+14. `x`, `y` and `side` are finite, from 0 to 1, `side` above 0, and the square lies inside the picture, checked before the body is read.
+
+**PDF**
+
+15. It is read in a child process, not a worker: a worker's memory limit does not cover buffers. Its reply is checked field by field. Searching for `endstream` never goes back over bytes already searched.
+
+**Later:** before the app is reachable from the internet, export and import should need HTTPS and the password again, since one stolen cookie otherwise gives everything.
+
+## 15. Cut
 
 - **The link to D&D Beyond.** Its terms forbid tools like it. `CharacterDraft` stays as the seam.
 - **Making an export in advance**, with progress, Cancel and an hour of keeping. Streaming needs none of it.

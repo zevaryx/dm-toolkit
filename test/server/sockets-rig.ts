@@ -15,7 +15,7 @@ import { createSoundFiles } from '../../src/server/sound-files.ts';
 import { createTiles } from '../../src/server/tiles.ts';
 import { firstCampaign } from './campaign-rig.ts';
 import { fakeImages } from './fake-images.ts';
-import { CODE, tempDir, testPhones } from './helpers.ts';
+import { CODE, tempDir, testPhones, testPrep } from './helpers.ts';
 
 export const PHONE = '192.168.1.31';
 export const OWN = '127.0.0.1';
@@ -37,7 +37,7 @@ export async function rig(t: TestContext, { tlsOn = false } = {}): Promise<Rig> 
   const db = await firstCampaign(dataDir, { col: 1, row: 1 });
   const images = fakeImages(dataDir);
   const session = createSession({
-    db, images, phones: testPhones(), soundFiles: createSoundFiles(dataDir, dataDir), checkVideo: async () => 'ok', now: serverNow,
+    db, images, phones: testPhones(), ...testPrep(), soundFiles: createSoundFiles(dataDir, dataDir), checkVideo: async () => 'ok', now: serverNow,
     tiles: createTiles(images), joinCode: CODE, tableUrl: () => '', starterFile: (id) => id,
     log: () => undefined, onStorageLost: () => undefined,
     setup: createSetup({

@@ -1,4 +1,5 @@
 /** Building blocks shared by the panels. */
+import { artUrl } from '../../shared/protocol.ts';
 import type { Condition, ErrorCode, TokenKind, TokenSize } from '../../shared/protocol.ts';
 import { announce, ignoreHeldEnter, setText } from './dom.ts';
 
@@ -36,6 +37,16 @@ const ERRORS: Errors = {
   'no-hp': 'No hit points yet. Set the maximum first.',
   'unknown-handout': 'This handout was deleted.',
   'bad-text': 'Enter a text.',
+  'unknown-rules': 'This entry is not in the rules of this app.',
+  'unknown-portrait': 'The portrait is not there any more. Choose it again.',
+  'unknown-scene': 'This scene was deleted.',
+  'two-videos': 'Only one YouTube video can play at a time.',
+  'fight-running': 'A fight is running on the map at the table.',
+  'unknown-import': 'The file is not there any more. Choose it again. Nothing was changed.',
+  'no-space': 'Not enough free disk space on the computer running the app. Nothing was changed.',
+  'backup-failed':
+    'The backup could not be made, so nothing was imported. Free some disk space, then try again. Nothing was changed.',
+  'import-failed': 'The import failed. Your campaign is as it was. Nothing was changed.',
 };
 
 export function errorText(error: ErrorCode | 'lost', special: Errors = {}): string {
@@ -347,7 +358,7 @@ export function tokenArt(): Art {
   return {
     element,
     set(art, kind, faded) {
-      const address = `/art/${art}.svg`;
+      const address = artUrl(art);
       if (image.getAttribute('src') !== address) image.src = address;
       element.dataset['kind'] = kind;
       element.toggleAttribute('data-faded', faded);

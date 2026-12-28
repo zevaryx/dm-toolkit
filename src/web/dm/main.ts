@@ -4,7 +4,9 @@ import { connect } from '../common/connection.ts';
 import { createOutput } from '../common/output.ts';
 import type { ConnStatus, Connection } from '../common/connection.ts';
 import { createAreas } from './areas.ts';
+import { createCampaignFile } from './campaign-file.ts';
 import { createCampaignPanel } from './campaign-panel.ts';
+import { createCharacter } from './character.ts';
 import type { DmContext, Tab } from './context.ts';
 import { announce, ask, button, el, setText, setUpDialog } from './dom.ts';
 import { createFightPanel } from './fight-panel.ts';
@@ -20,6 +22,7 @@ import { createMessage } from './message.ts';
 import { createNoteSheet } from './note-sheet.ts';
 import { ignoreSecondPress, isWide, onWidth, STORAGE_FAILED, WIDE } from './panel-ui.ts';
 import { createPhones } from './phones.ts';
+import { createRules } from './rules.ts';
 import { createScreens } from './screens.ts';
 import { createSetup } from './setup.ts';
 import { closeSheet } from './sheet.ts';
@@ -93,12 +96,19 @@ const ctx: DmContext = {
   openNote: (at) => noteSheet.open(at),
   openPhones: () => phones.open(),
   editToken: (tokenId) => tokensPanel.open(tokenId),
+  openRules: (ref) => rules.open(ref),
+  openStatBlock: (tokenId) => rules.openStatBlock(tokenId),
+  openCharacter: (tokenId) => character.open(tokenId),
+  addMonster: (ref) => tokensPanel.addMonster(ref),
   message: (text, actions) => message.show(text, actions),
   stage,
 };
 const hpSheet = createHpSheet(ctx);
 const noteSheet = createNoteSheet(ctx);
 const phones = createPhones(ctx);
+const rules = createRules(ctx);
+const character = createCharacter(ctx);
+button('rules-open').addEventListener('click', () => ctx.openRules(null));
 const parts = { ctx, stage };
 const isOn = (name: ReturnType<Tools['current']>) => (): boolean => tools?.current() === name;
 let tools: Tools | null = null;
@@ -132,6 +142,7 @@ const output = createOutput({
 const soundPanel = createSoundPanel(el('sound'), ctx, output);
 const mapsPanel = createMapsPanel(el('maps'), el('grid-steps'), ctx);
 createCampaignPanel(el('campaign'), el('backups'), ctx);
+createCampaignFile(el('campaign-file'), ctx);
 const setup = createSetup(send, () => {
   showTab('setup');
   el('test-heading').focus({ preventScroll: true });
@@ -253,6 +264,7 @@ function render(): void {
   el('table-locked').hidden = !view.tableView.locked;
   el('notice-storage').hidden = !view.storageFailed;
   setText(el('notice-storage'), view.storageFailed ? STORAGE_FAILED : '');
+  el('notice-import').hidden = view.importing === null;
   renderOther(view);
   renderMapNote(view);
   renderSoundOff(view);

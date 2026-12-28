@@ -1,3 +1,5 @@
+import type { CharacterDetails } from './character.ts';
+
 export type Role = 'dm' | 'table' | 'player';
 export interface Point { x: number; y: number }
 /** Integers from 0; shown to people as +1. */
@@ -21,11 +23,22 @@ export const LIMITS = {
   uploadBytes: 30 * 1024 * 1024, sidePx: 12000, pixels: 100_000_000,
   squares: 200, maps: 100, tokensOnMap: 200, addAtOnce: 20, undo: 20,
   name: 12, privateName: 40, mapName: 60,
+  scenes: 100, sceneName: 60, sceneAmbience: 6, pdfBytes: 20 * 1024 * 1024, campaignFileBytes: 2 * 1024 ** 3,
+  classLevel: 60, speed: 40, fullName: 100,
 } as const;
 export const INFO_LIMITS = {
   entries: 200, line: 40, minScore: -20, maxScore: 99, minModifier: -10, maxModifier: 20, hp: 999, targets: 200,
   note: 5000, handouts: 200, handoutName: 60, handoutText: 600,
 } as const;
+
+/** The id of an entry in the rules. */
+export const RULES_ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
+export interface RulesRef { edition: Edition; id: string }
+
+/** From a starter id, or the path of a portrait. The only function that makes a picture address from `art`. */
+export function artUrl(art: string): string {
+  return art.includes('/') ? `/${art}` : `/art/${art}.svg`;
+}
 
 /** In picture pixels. Square (c, r) starts at (x0 + c*cellW, y0 + r*cellH). */
 export interface Grid { x0: number; y0: number; cellW: number; cellH: number; cols: number; rows: number }
@@ -121,6 +134,7 @@ export interface FightEntry {
     hp: Hp | null; lastHpChange: HpChange | null; note: string | null;
     /** Why players do not see it at the table now. Null: they do. */
     unseen: null | 'not-shown' | 'hidden-area' | 'off-map' | 'other-map';
+    rules: RulesRef | null;
   };
 }
 export interface DmFight {
@@ -166,6 +180,10 @@ export interface MapSummary {
   id: string; name: string; thumbUrl: string; pictureUrl: string; widthPx: number; heightPx: number;
   size: { cols: number; rows: number } | null;   // null: grid not set
   revealedCount: number;
+  /** Who is on it: the names of the players, in the order of the Tokens tab, and how many monsters. */
+  players: string[]; monsters: number;
+  /** Of the monsters, those not hidden from players. */
+  monstersShown: number;
   /** The version of its note, or null without one. */
   note: string | null;
 }
@@ -178,6 +196,37 @@ export interface DmToken {
   modifier: number;
   /** The version of its note, or null without one. */
   note: string | null;
+  /** Its stat block. Always null for a player. */
+  rules: RulesRef | null;
+  /** While it is missing, `art` is a starter picture. Always none for a monster. */
+  portrait: 'none' | 'ok' | 'missing';
+}
+export interface DmCharacter extends CharacterDetails { tokenId: string; modifier: number; updatedAt: string }
+
+export interface SceneSound { musicId: string | null; ambienceIds: string[]; musicVolume: number; ambienceVolume: number }
+export interface DmScene {
+  id: string; name: string;
+  /** Null: it was deleted. */
+  mapId: string | null;
+  handoutId: string | null;
+  /** Null: Start leaves the sound as it is. */
+  sound: SceneSound | null;
+  /** Sounds that were left out of `sound`, because they were deleted or are in another group now. */
+  missingSounds: number;
+}
+export interface DmScenes {
+  /** In the DM's order. */
+  list: DmScene[];
+  /** The one started last, while its map is at the table. */
+  started: { id: string; sceneId: string; name: string; at: string; canUndo: boolean } | null;
+}
+/** From GET /api/campaign-file/info. */
+export interface CampaignFileInfo {
+  bytes: number; sounds: number; missingPictures: number; mapsLeftOut: number; freeBytes: number;
+}
+/** From POST /api/campaign-file. */
+export interface ImportInfo {
+  importId: string; madeAt: string; maps: number; tokens: number; handouts: number; scenes: number;
 }
 export interface OpenMap {
   id: string;
@@ -187,7 +236,9 @@ export interface OpenMap {
   playersElsewhere: { id: string; name: string }[];
   lastAreaChange: { id: string; action: 'reveal' | 'hide' } | null;
 }
-export interface BackupInfo { id: string; madeAt: string; reason: 'before-update' | 'before-restore' | 'made-by-you' }
+export interface BackupInfo {
+  id: string; madeAt: string; reason: 'before-update' | 'before-restore' | 'before-import' | 'made-by-you';
+}
 
 /** Projector (device) pixels: round(innerWidth * devicePixelRatio), same for height. */
 export interface Screen { w: number; h: number; dpr: number }
@@ -353,10 +404,26 @@ export interface DmView {
   activity: DmActivity; lastTest: TestResult | null; sound: DmSound;
   fight: DmFight | null; handouts: DmHandouts;
   phones: DmPhones; tables: TableScreen[];
+  /** Players with details. */
+  characters: DmCharacter[];
+  scenes: DmScenes;
+  /** Not null: a campaign file takes the place of this campaign, and all changes are refused. */
+  importing: { percent: number } | null;
 }
 export type View = DmView | TableView | PlayerView;
 
 export type MoveInput = 'drag' | 'tap' | 'keys' | 'pad'; // later: 'camera'
+
+/** What `token.add` takes for a player besides the fields of every token. */
+export interface NewPlayer {
+  details: CharacterDetails | null; modifier: number;
+  /** From POST /api/portraits. */
+  portraitId: string | null;
+}
+/** `seen`: the maximum that the DM saw, so that damage made meanwhile counts. */
+export interface MaxHpChange { seen: number | null; max: number | null }
+/** `text` is the scene's name. */
+export interface SceneFields { text: string; mapId: string; handoutId: string | null; sound: SceneSound | null }
 
 export type Command =
   // a DM must send mapId, a table must not
@@ -384,7 +451,20 @@ export type Command =
   | { name: 'map.grid'; mapId: string; grid: Grid; drawLines: boolean }
   | { name: 'map.delete'; mapId: string }
   | { name: 'token.add'; mapId: string; kind: TokenKind; art: string; text: string; label: string;
-      size: TokenSize; count: number; near: Square; hp: number | null }
+      size: TokenSize; count: number; near: Square; hp: number | null;
+      rules: RulesRef | null;                                 // monsters only. Their modifier comes from the entry
+      player: NewPlayer | null }                              // players only
+  | { name: 'token.rules'; tokenId: string; rules: RulesRef } // for the same monsters on the map. Result has the count
+  | { name: 'token.portrait'; tokenId: string; portraitId: string | null; art: string }  // art: a starter id
+  | { name: 'character.save'; tokenId: string; details: CharacterDetails; modifier: number; hp: MaxHpChange | null }
+  | { name: 'scene.add' } & SceneFields                         // result has the id
+  | { name: 'scene.edit'; sceneId: string } & SceneFields
+  | { name: 'scene.move'; sceneId: string; beforeId: string | null }  // null: to the end
+  | { name: 'scene.delete'; sceneId: string }
+  | { name: 'scene.start'; sceneId: string; leaveFight: string | null }  // the fight that the DM agreed to leave
+  | { name: 'scene.undo'; startId: string }                     // the id in DmScenes.started
+  | { name: 'campaign.import'; importId: string }               // result has how many sounds were left out
+  | { name: 'campaign.import-forget'; importId: string }
   | { name: 'token.edit'; tokenId: string; text: string; label: string; size: TokenSize }
   | { name: 'token.shown'; tokenId: string; shown: boolean }
   | { name: 'token.condition'; tokenId: string; condition: Condition; on: boolean }
@@ -472,6 +552,10 @@ export const COMMAND_ROLES: Record<CommandName, readonly Role[]> = {
   'map.open': ['dm'], 'map.starter': ['dm'], 'map.rename': ['dm'], 'map.grid': ['dm'],
   'map.delete': ['dm'],
   'token.add': ['dm'], 'token.edit': ['dm'], 'token.shown': ['dm'], 'token.condition': ['dm'],
+  'token.rules': ['dm'], 'token.portrait': ['dm'], 'character.save': ['dm'],
+  'scene.add': ['dm'], 'scene.edit': ['dm'], 'scene.move': ['dm'], 'scene.delete': ['dm'],
+  'scene.start': ['dm'], 'scene.undo': ['dm'],
+  'campaign.import': ['dm'], 'campaign.import-forget': ['dm'],
   'token.place': ['dm'], 'token.takeOff': ['dm'], 'token.delete': ['dm'],
   'areas.set': ['dm'], 'areas.undo': ['dm'],
   'table.show': ['dm'], 'table.move': ['dm'], 'table.scale': ['dm'], 'table.follow': ['dm'],
@@ -509,10 +593,19 @@ export type ErrorCode =
   | 'no-laptop' | 'laptop-blocked'
   | 'no-fight' | 'no-hp' | 'unknown-handout' | 'bad-text'
   | 'mouse-off' // a table that is not the allowed one
-  | 'unknown-character' | 'wait' | 'answered' | 'cancelled' | 'no-network';
+  | 'unknown-character' | 'wait' | 'answered' | 'cancelled' | 'no-network'
+  | 'unknown-rules' | 'unknown-portrait'
+  | 'unknown-scene' | 'two-videos' | 'fight-running'
+  | 'unknown-import' | 'no-space' | 'backup-failed' | 'import-failed';
+/** What Start did besides the map. The first four hold names of players. */
+export interface StartReport {
+  cameAlong: string[]; hidden: string[]; tooBig: string[]; noRoom: string[];
+  sound: 'unchanged' | 'changed' | ErrorCode; missingSounds: number; handoutMissing: boolean;
+}
 export type Result =
-  | { ok: true; id?: string; count?: number; unchecked?: true }
-  | { ok: false; error: ErrorCode };
+  | { ok: true; id?: string; count?: number; unchecked?: true; start?: StartReport }
+  /** `id`: of the fight, with 'fight-running'. */
+  | { ok: false; error: ErrorCode; id?: string };
 
 export interface ClientMessage { t: 'cmd'; id: number; cmd: Command }
 export type ServerMessage =

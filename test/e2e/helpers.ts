@@ -128,7 +128,7 @@ export async function addToken(net: Wire, o: {
   };
   const id = await send({
     name: 'token.add', mapId, kind, art: kind === 'player' ? 'fighter' : 'goblin', text: o.name,
-    label: kind === 'player' ? o.name : '', size: o.size ?? 'medium', count: 1, near: o.at, hp: null,
+    label: kind === 'player' ? o.name : '', size: o.size ?? 'medium', count: 1, near: o.at, hp: null, rules: null, player: null,
   });
   await send({ name: 'token.move', mapId, tokenId: id, to: o.at, input: 'tap' });
   await send({ name: 'token.shown', tokenId: id, shown: o.shown ?? true });

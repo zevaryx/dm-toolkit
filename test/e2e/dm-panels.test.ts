@@ -627,6 +627,22 @@ for (const [size, options] of SIZES) {
   });
 }
 
+test('Add token starts empty again, in the form for the other kind too', async (t) => {
+  const d = await dm(t, LAPTOP);
+  const { tokens, page } = d;
+  await tab(page, 'Tokens');
+  await press(tokens, 'Add token');
+  const kind = (name: string): Locator => tokens.getByRole('radio', { name, exact: true });
+  await kind('Monster').check();
+  await field(tokens, 'Private name').fill('Wolf');
+  await kind('Player').check();
+  await press(tokens, 'Cancel');
+  await press(tokens, 'Add token');
+  assert.equal(await kind('Player').isChecked(), true);
+  await kind('Monster').check();
+  assert.equal(await field(tokens, 'Private name').inputValue(), '');
+});
+
 test('names are limited in characters, and what was put in last is cut', async (t) => {
   const { page, tokens } = await dm(t, LAPTOP);
   await tab(page, 'Tokens');
@@ -652,7 +668,7 @@ test('players who do not fit the map are named', async (t) => {
   };
   const mapId = d.view().open.id;
   for (const [text, size] of [['Tom', 'medium'], ['Kira', 'gargantuan']] as const) {
-    await must({ name: 'token.add', mapId, kind: 'player', art: 'fighter', text, label: '', size, count: 1, near: { col: 5, row: 5 }, hp: null });
+    await must({ name: 'token.add', mapId, kind: 'player', art: 'fighter', text, label: '', size, count: 1, near: { col: 5, row: 5 }, hp: null, rules: null, player: null });
   }
   const small = await must({ name: 'map.starter', starterId: 'cave' });
   await until(() => d.view().maps.some((m) => m.id === small), 'the cave');

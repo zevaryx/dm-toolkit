@@ -4,272 +4,272 @@
  * Colours, spacing and corners come from the properties in style.css, which is joined after this file
  * and also places #grid-steps.
  */
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(h2, h3, p, ul, fieldset) { margin: 0; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) h2 { font-size: 1.25rem; line-height: 1.25; overflow-wrap: anywhere; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) h3 { font-size: 1rem; line-height: 1.3; font-weight: 650; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) h2:focus { outline: none; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) ul { padding: 0; list-style: none; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) section { margin-top: 24px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) section > h3 { margin-bottom: var(--s2); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) fieldset { min-width: 0; padding: 0; border: 0; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(legend, .pn-field label) {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(h2, h3, p, ul, fieldset) { margin: 0; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) h2 { font-size: 1.25rem; line-height: 1.25; overflow-wrap: anywhere; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) h3 { font-size: 1rem; line-height: 1.3; font-weight: 650; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) h2:focus { outline: none; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) ul { padding: 0; list-style: none; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) section { margin-top: 24px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) section > h3 { margin-bottom: var(--s2); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) fieldset { min-width: 0; padding: 0; border: 0; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(legend, .pn-field label) {
   display: block; margin-bottom: 6px; padding: 0; font-size: .9375rem; font-weight: 600;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) form { display: flex; flex-direction: column; gap: 18px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-icon { width: 20px; height: 20px; flex: none; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(.pn-hint, .pn-detail) { color: var(--muted); font-size: .875rem; line-height: 1.4; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-hint { margin-top: 6px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(.pn-hint:empty, .pn-error:empty, .pn-note:empty, .pn-warning:empty) { display: none; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-detail[data-warn] { color: var(--warn); font-weight: 600; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-error {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) form { display: flex; flex-direction: column; gap: 18px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-icon { width: 20px; height: 20px; flex: none; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(.pn-hint, .pn-detail) { color: var(--muted); font-size: .875rem; line-height: 1.4; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-hint { margin-top: 6px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(.pn-hint:empty, .pn-error:empty, .pn-note:empty, .pn-warning:empty) { display: none; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-detail[data-warn] { color: var(--warn); font-weight: 600; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-error {
   margin-top: 6px; color: var(--error); font-size: .9375rem; font-weight: 600; line-height: 1.4;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-note {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-note {
   margin-bottom: 12px; padding: 10px 12px; font-size: .9375rem; line-height: 1.4;
   background: var(--raised); border-left: 4px solid var(--accent); border-radius: 4px var(--r2) var(--r2) 4px;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-empty {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-empty {
   margin-top: 16px; padding: 24px 16px; text-align: center; color: var(--muted);
   border: 1px dashed var(--border); border-radius: var(--r2);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-title { margin-bottom: var(--s4); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-title .pn-button { margin: -8px 0 4px -10px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-name { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-title { margin-bottom: var(--s4); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-title .pn-button { margin: -8px 0 4px -10px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-name { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 
 /* Buttons */
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) button { font: inherit; color: inherit; cursor: pointer; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-button {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) button { font: inherit; color: inherit; cursor: pointer; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-width: 44px; min-height: 44px; margin: 0; padding: 8px 14px; line-height: 1.25;
   text-decoration: none; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-button .pn-icon { margin-left: -2px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-button[aria-pressed="true"] {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-button .pn-icon { margin-left: -2px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-button[aria-pressed="true"] {
   background: var(--tint); border-color: var(--accent); font-weight: 600;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-primary { font-weight: 600; color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-danger { color: var(--error); border-color: currentColor; background: none; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-quiet { padding-inline: 10px; background: none; border-color: transparent; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(.pn-button:disabled, .pn-button[aria-disabled="true"], .pn-button[data-off]) {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-primary { font-weight: 600; color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-danger { color: var(--error); border-color: currentColor; background: none; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-quiet { padding-inline: 10px; background: none; border-color: transparent; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(.pn-button:disabled, .pn-button[aria-disabled="true"], .pn-button[data-off]) {
   opacity: .5; cursor: default;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-primary[aria-disabled="true"] { opacity: 1; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(button:focus-visible, input:focus-visible, select:focus-visible, label:has(:focus-visible)) {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-primary[aria-disabled="true"] { opacity: 1; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(button:focus-visible, input:focus-visible, select:focus-visible, label:has(:focus-visible)) {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-primary:focus-visible { outline-color: var(--text); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-primary:focus-visible { outline-color: var(--text); }
 @media (hover: hover) {
-  :is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(.pn-button:not(:disabled, .pn-primary, [aria-disabled="true"]):hover, .pn-row:hover) {
+  :is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(.pn-button:not(:disabled, .pn-primary, [aria-disabled="true"]):hover, .pn-row:hover) {
     background: var(--hover);
   }
-  :is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-primary:not(:disabled):hover { filter: brightness(1.08); }
+  :is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-primary:not(:disabled):hover { filter: brightness(1.08); }
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-switch {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-switch {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 48px;
   margin: 0; padding: 8px 12px; text-align: left; text-decoration: none;
   background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-switch[aria-pressed="true"] {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-switch[aria-pressed="true"] {
   padding: 8px 12px; text-decoration: none; font-weight: inherit; border: 1px solid var(--border); background: var(--raised); box-shadow: none;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-switch:disabled { opacity: .5; cursor: default; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-track {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-switch:disabled { opacity: .5; cursor: default; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-track {
   position: relative; flex: none; width: 36px; height: 20px; border: 2px solid var(--border); border-radius: 10px; background: var(--bg);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-track::after {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-track::after {
   content: ""; position: absolute; top: 3px; left: 3px; width: 10px; height: 10px; border-radius: 50%; background: var(--text);
   transition: transform .12s;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-switch[aria-pressed="true"] .pn-track {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-switch[aria-pressed="true"] .pn-track {
   background: var(--accent); border-color: var(--accent);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-switch[aria-pressed="true"] .pn-track::after {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-switch[aria-pressed="true"] .pn-track::after {
   background: var(--accent-ink); transform: translateX(16px);
 }
 
 /* Fields */
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(.pn-field input, select) {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(.pn-field input, select) {
   width: 100%; min-height: 44px; margin: 0; padding: 8px 12px; font: inherit; color: inherit;
   background: var(--bg); border: 1px solid var(--border); border-radius: var(--r2);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-field input[aria-invalid] { border: 2px solid var(--error); padding: 7px 11px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-field input:read-only { color: var(--muted); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-stepper { display: flex; gap: 8px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-stepper input { width: 72px; text-align: center; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(.pn-stepper .pn-button, .pn-counter .pn-button) { width: 44px; padding: 0; font-size: 1.375rem; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) input[type="checkbox"] {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-field input[aria-invalid] { border: 2px solid var(--error); padding: 7px 11px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-field input:read-only { color: var(--muted); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-stepper { display: flex; gap: 8px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-stepper input { width: 72px; text-align: center; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(.pn-stepper .pn-button, .pn-counter .pn-button) { width: 44px; padding: 0; font-size: 1.375rem; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) input[type="checkbox"] {
   flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--accent);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-check {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-check {
   display: flex; align-items: center; gap: 10px; min-height: 44px;
 }
 
 /* Radio buttons that look like one control */
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-choice label { position: relative; cursor: pointer; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-choice input {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-choice label { position: relative; cursor: pointer; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-choice input {
   position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-choice label:has(:disabled) { opacity: .5; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-segments {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-choice label:has(:disabled) { opacity: .5; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-segments {
   display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 3px; gap: 3px;
   background: var(--bg); border: 1px solid var(--border); border-radius: calc(var(--r2) + 3px);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-segments label {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-segments label {
   display: grid; place-items: center; min-height: 44px; font-size: .9375rem; font-weight: 600; border-radius: var(--r2);
   border: 2px solid transparent;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-segments label:has(:checked) { background: var(--tint); border-color: var(--accent); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-art-grid {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-segments label:has(:checked) { background: var(--tint); border-color: var(--accent); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-art-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-art-grid label {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-art-grid label {
   display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 3px 7px;
   font-size: .8125rem; line-height: 1.2; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-art-grid img { width: 46px; height: 46px; border-radius: 50%; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-art-grid label:has(:checked) {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-art-grid img { width: 46px; height: 46px; border-radius: 50%; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-art-grid label:has(:checked) {
   background: var(--tint); padding: 7px 2px 6px; border: 2px solid var(--accent); font-weight: 650;
 }
 
 /* Lists */
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-count { margin-left: 2px; color: var(--muted); font-weight: 500; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-list { display: flex; flex-direction: column; gap: 6px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-row {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-count { margin-left: 2px; color: var(--muted); font-weight: 500; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-list { display: flex; flex-direction: column; gap: 6px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-row {
   display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; margin: 0; padding: 8px 10px 8px 8px; text-align: left;
   background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-row > .pn-icon { color: var(--muted); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-row-text { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 3px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-row-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(.pn-chips, .pn-badges) { display: flex; flex-wrap: wrap; gap: 4px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(.pn-chips:empty, .pn-state:empty) { display: none; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-chip {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-row > .pn-icon { color: var(--muted); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-row-text { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 3px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-row-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(.pn-chips, .pn-badges) { display: flex; flex-wrap: wrap; gap: 4px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(.pn-chips:empty, .pn-state:empty) { display: none; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-chip {
   padding: 1px 7px; font-size: .8125rem; line-height: 1.4; background: var(--chip); border-radius: 10px;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-state {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-state {
   display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: .8125rem;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-state .pn-icon { width: 16px; height: 16px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-art { flex: none; width: 44px; height: 44px; overflow: hidden; border-radius: 50%; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-art[data-kind="monster"] {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-state .pn-icon { width: 16px; height: 16px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-art { flex: none; width: 44px; height: 44px; overflow: hidden; border-radius: 50%; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-art[data-kind="monster"] {
   border-radius: 0; clip-path: polygon(22% 0, 78% 0, 100% 22%, 100% 78%, 78% 100%, 22% 100%, 0 78%, 0 22%);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-art img { display: block; width: 100%; height: 100%; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-art[data-faded] img { opacity: .45; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-missing { margin-top: 10px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-missing .pn-button { margin-top: 8px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-art img { display: block; width: 100%; height: 100%; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-art[data-faded] img { opacity: .45; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-missing { margin-top: 10px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-missing .pn-button { margin-top: 8px; }
 
 /* One token */
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-identity { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-identity .pn-art { width: 60px; height: 60px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-conditions {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-identity { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-identity .pn-art { width: 60px; height: 60px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-conditions {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 6px;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-conditions label {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-conditions label {
   display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 8px 4px 12px; font-size: .875rem; cursor: pointer;
   background: var(--raised); border: 1px solid var(--border); border-radius: 22px;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-conditions label:has(:checked) {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-conditions label:has(:checked) {
   background: var(--tint); border-color: var(--accent); font-weight: 600;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-end { display: flex; flex-wrap: wrap; gap: 8px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-end { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* Maps */
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-maps { gap: 10px; margin-top: 16px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-map {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-maps { gap: 10px; margin-top: 16px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-map {
   padding: 9px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r2);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-map > .pn-actions { flex-wrap: nowrap; gap: 6px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-map .pn-button { padding-inline: 10px; font-size: .875rem; white-space: nowrap; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-map .pn-quiet { margin-left: auto; padding-inline: 4px; flex-direction: row-reverse; gap: 2px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-map .pn-quiet .pn-icon { width: 18px; height: 18px; margin: 0; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-map .pn-quiet[aria-expanded="true"] .pn-icon { transform: rotate(180deg); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-map-head { display: flex; gap: 12px; margin-bottom: 10px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-thumb {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-map > .pn-actions { flex-wrap: nowrap; gap: 6px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-map .pn-button { padding-inline: 10px; font-size: .875rem; white-space: nowrap; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-map .pn-quiet { margin-left: auto; padding-inline: 4px; flex-direction: row-reverse; gap: 2px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-map .pn-quiet .pn-icon { width: 18px; height: 18px; margin: 0; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-map .pn-quiet[aria-expanded="true"] .pn-icon { transform: rotate(180deg); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-map-head { display: flex; gap: 12px; margin-bottom: 10px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-thumb {
   flex: none; width: 92px; height: 64px; overflow: hidden; background: #000; border-radius: 6px;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-badge {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-badge {
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 5px; font-size: .8125rem; font-weight: 600; background: var(--chip); border-radius: 10px;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-badge .pn-icon { width: 15px; height: 15px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-at-table { color: var(--accent-ink); background: var(--accent); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-extra { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-extra > .pn-actions { display: grid; grid-template-columns: repeat(3, 1fr); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-extra > .pn-actions .pn-button { flex-direction: column; gap: 4px; padding-inline: 4px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-extra > .pn-actions .pn-icon { margin: 0; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-extra form { gap: 12px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-badge .pn-icon { width: 15px; height: 15px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-at-table { color: var(--accent-ink); background: var(--accent); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-extra { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-extra > .pn-actions { display: grid; grid-template-columns: repeat(3, 1fr); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-extra > .pn-actions .pn-button { flex-direction: column; gap: 4px; padding-inline: 4px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-extra > .pn-actions .pn-icon { margin: 0; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-extra form { gap: 12px; }
 
 /* Adding a map */
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-file { display: none; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-card {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-file { display: none; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-card {
   padding: 12px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r2);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-file-line { display: flex; align-items: center; gap: 10px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-file-line .pn-icon { width: 28px; height: 28px; color: var(--muted); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-progress { display: flex; flex-direction: column; gap: 10px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-progress-text { font-weight: 600; font-variant-numeric: tabular-nums; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) progress {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-file-line { display: flex; align-items: center; gap: 10px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-file-line .pn-icon { width: 28px; height: 28px; color: var(--muted); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-progress { display: flex; flex-direction: column; gap: 10px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-progress-text { font-weight: 600; font-variant-numeric: tabular-nums; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) progress {
   appearance: none; display: block; width: 100%; height: 10px; overflow: hidden;
   border: 1px solid var(--border); border-radius: 5px; background: var(--bg);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) progress::-webkit-progress-bar { background: var(--bg); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) progress::-webkit-progress-value { background: var(--accent); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) progress::-moz-progress-bar { background: var(--accent); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) progress:indeterminate {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) progress::-webkit-progress-bar { background: var(--bg); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) progress::-webkit-progress-value { background: var(--accent); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) progress::-moz-progress-bar { background: var(--accent); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) progress:indeterminate {
   background: repeating-linear-gradient(115deg, var(--accent) 0 12px, var(--tint) 12px 24px);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) progress:indeterminate::-webkit-progress-bar { background: transparent; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) progress:indeterminate::-moz-progress-bar { background: transparent; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(.pn-starter, .pn-backup) {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) progress:indeterminate::-webkit-progress-bar { background: transparent; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) progress:indeterminate::-moz-progress-bar { background: transparent; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(.pn-starter, .pn-backup) {
   display: flex; align-items: center; gap: 12px; padding: 8px 10px;
   background: var(--raised); border: 1px solid var(--line); border-radius: var(--r2);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-glyph {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-glyph {
   display: grid; place-items: center; flex: none; width: 44px; height: 44px; color: var(--accent); background: var(--tint); border-radius: 6px;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-glyph .pn-icon { width: 26px; height: 26px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-glyph .pn-icon { width: 26px; height: 26px; }
 
 /* Grid steps */
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-steps-head {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-steps-head {
   display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-steps-body:has(> :not([hidden], :empty)) { display: flex; flex-direction: column; gap: 14px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) :is(.pn-steps-head .pn-detail, .pn-note) { min-width: 0; overflow-wrap: anywhere; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-ask { font-weight: 600; line-height: 1.4; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-start { display: flex; flex-direction: column; gap: 10px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-match { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-mark-buttons {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-steps-body:has(> :not([hidden], :empty)) { display: flex; flex-direction: column; gap: 14px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) :is(.pn-steps-head .pn-detail, .pn-note) { min-width: 0; overflow-wrap: anywhere; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-ask { font-weight: 600; line-height: 1.4; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-start { display: flex; flex-direction: column; gap: 10px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-match { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-mark-buttons {
   display: flex; flex: 1; flex-direction: column; justify-content: space-between; gap: 4px;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-mark-buttons .pn-button { min-height: 46px; padding-inline: 6px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-pad { display: grid; flex: none; grid-template: repeat(3, 46px) / repeat(3, 46px); gap: 4px; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-pad button {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-mark-buttons .pn-button { min-height: 46px; padding-inline: 6px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-pad { display: grid; flex: none; grid-template: repeat(3, 46px) / repeat(3, 46px); gap: 4px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-pad button {
   display: grid; place-items: center; min-width: 0; min-height: 0; width: 46px; height: 46px; padding: 0;
   background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2);
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-pad svg { width: 22px; height: 22px; pointer-events: none; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-counts {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-pad svg { width: 22px; height: 22px; pointer-events: none; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-counts {
   display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-top: 12px; font-size: .9375rem;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-counts p { grid-column: 1 / -1; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-counter {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-counts p { grid-column: 1 / -1; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-counter {
   display: flex; align-items: center; justify-content: space-between; background: var(--bg); border-radius: var(--r2);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-counter .pn-button { padding: 0; }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-count-value {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-counter .pn-button { padding: 0; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-count-value {
   flex: 1; min-width: 0; text-align: center; font-weight: 600; font-size: .875rem; line-height: 1.15; font-variant-numeric: tabular-nums;
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-warning {
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-warning {
   display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: .9375rem; background: var(--raised); border: 1px solid var(--warn); border-radius: var(--r2);
 }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-warning .pn-icon { color: var(--warn); }
-:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, .sheet) .pn-steps-actions .pn-primary { margin-left: auto; }
-:is(#campaign, #backups) { margin-bottom: 24px; }
-:is(#campaign, #backups) > h3 { margin-bottom: 10px; }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-warning .pn-icon { color: var(--warn); }
+:is(#tokens, #fight, #sound, #maps, #grid-steps, #table-words, #campaign, #backups, #campaign-file, .sheet) .pn-steps-actions .pn-primary { margin-left: auto; }
+:is(#campaign, #backups, #campaign-file) { margin-bottom: 24px; }
+:is(#campaign, #backups, #campaign-file) > h3 { margin-bottom: 10px; }
 #backups > .pn-button { margin-bottom: 10px; }
 #backups > .pn-list { margin-top: 4px; }
 #backups > .pn-list + .pn-button { margin-top: 6px; }
@@ -277,6 +277,7 @@
 #tokens .pn-switch { margin-bottom: 10px; }
 :is(#tokens, #maps) .pn-title + .pn-switch + .pn-button, #maps .pn-title + .pn-button { width: 100%; }
 #tokens .pn-identity + .pn-error { margin: -6px 0 12px; }
+#tokens .pn-add { display: flex; flex-direction: column; gap: 18px; }
 #tokens fieldset + form { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
 #tokens .pn-saved { flex: 1; color: var(--muted); }
 #tokens .pn-actions .pn-primary { margin-left: auto; }
