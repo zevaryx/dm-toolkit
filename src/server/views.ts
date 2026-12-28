@@ -233,7 +233,7 @@ const scene = (s: DmScene): DmScene => ({
 });
 const scenes = ({ list, started: s }: DmScenes): DmScenes => ({
   list: list.map(scene),
-  started: s && { id: s.id, sceneId: s.sceneId, name: s.name, at: s.at, canUndo: s.canUndo },
+  started: s && { id: s.id, sceneId: s.sceneId, name: s.name, at: s.at, canUndo: s.canUndo, undoMovesTable: s.undoMovesTable },
 });
 
 function dmFight(

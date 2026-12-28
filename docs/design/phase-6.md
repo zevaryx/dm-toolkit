@@ -22,8 +22,10 @@ There are no new npm packages.
 3. **An export over 2 GB is off:** `The campaign is 2.3 GB. A file can hold 2 GB. Delete maps you no longer need.`
 4. **A portrait is placed first and uploaded after Use this.** `Uploading… 40%` stands below the round window. The picture is cut once and nothing is left over after **Cancel**.
 5. **The PDF is on disk while it is read**, in `data/tmp` like every upload, and is deleted before the answer is sent. The hint `The PDF is not kept.` stays true.
-6. **The optional link is left out.** Zeva chose the PDF alone (2026-12-28). `CharacterDraft` (section 5) is the place where a link would join.
-7. **Undo is off while the table view is locked**, if it would change the table's map: `Unlock the table view first.`
+6. **The optional link is left out.** The PDF alone was chosen (2026-12-28). `CharacterDraft` (section 5) is the place where a link would join.
+7. **Undo is off while the table view is locked**, if it would change the table's map (`started.undoMovesTable`): `Unlock the table view first.`
+8. **Forms follow other devices.** Edit of a character and of a scene takes over what another device or a restore changed, except where the DM typed. In a scene that was touched: `This scene was changed on another device. Save replaces that.` Deleted meanwhile: `This scene was deleted. Save adds it again.`
+9. **Signing out asks** when the form for a scene or a new player has something in it: `The scene or player that is not saved yet will be lost.`
 
 ## 3. Components
 
@@ -136,7 +138,7 @@ export interface SceneSound { musicId: string | null; ambienceIds: string[]; mus
 export interface DmScene { id: string; name: string; mapId: string | null; handoutId: string | null;
   sound: SceneSound | null; missingSounds: number }
 export interface DmScenes { list: DmScene[];
-  started: { id: string; sceneId: string; name: string; at: string; canUndo: boolean } | null }
+  started: { id: string; sceneId: string; name: string; at: string; canUndo: boolean; undoMovesTable: boolean } | null }
 
 // Result, ok, gains
 start?: { cameAlong: string[]; hidden: string[]; tooBig: string[]; noRoom: string[];

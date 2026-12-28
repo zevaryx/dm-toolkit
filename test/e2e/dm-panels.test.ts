@@ -309,6 +309,14 @@ test('what does not fit is refused in the page, next to its field', async (t) =>
   await press(tokens, 'Add');
   await until(() => d.view().open.tokens.length === 2, 'two wolves');
   assert.deepEqual(d.view().open.tokens.map((x) => x.label), ['Wolf 1', 'Wolf 2']);
+
+  // With room on the map, the limit is the one of all players.
+  await press(tokens, 'Add token');
+  await tokens.getByRole('radio', { name: 'Player', exact: true }).check();
+  await field(tokens, 'Name').fill('Tom');
+  d.wire.failNext('token.add', 'limit');
+  await press(tokens, 'Add');
+  await tokens.getByText('There are 100 players. Delete some first.').waitFor();
 });
 
 test('a refused change is taken back, and typed text outlives a disconnect', async (t) => {

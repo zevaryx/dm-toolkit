@@ -11,7 +11,7 @@ import {
 } from './panel-ui.ts';
 import type { IconName } from './panel-ui.ts';
 import { conditionButtons, conditionRef } from './rules.ts';
-import { openSheet } from './sheet.ts';
+import { closeSheet, openSheet } from './sheet.ts';
 import type { Sheet } from './sheet.ts';
 import { isOff, setOff, stopOffPresses } from './sound-parts.ts';
 
@@ -216,10 +216,10 @@ export function createHpSheet(ctx: DmContext): {
   }
   ctx.onChange(render);
 
-  /** `typedNow` and `focus`: as they were before another screen was opened from here. */
-  function open(tokenIds: readonly string[], halfIds: readonly string[], typedNow = '', focus: HTMLElement = number): void {
+  /** `typedNow` and `focus`: as they were before another screen was opened from here. False if the tokens are gone. */
+  function open(tokenIds: readonly string[], halfIds: readonly string[], typedNow = '', focus: HTMLElement = number): boolean {
     const view = ctx.view();
-    if (!view || !tokenIds.some((id) => creature(view, id))) return;
+    if (!view || !tokenIds.some((id) => creature(view, id))) return false;
     let mine: Open | null = null;
     const sheet = openSheet({
       title: 'Hit points', content,
@@ -230,7 +230,14 @@ export function createHpSheet(ctx: DmContext): {
         const text = number.value;
         const active = document.activeElement;
         const pressed = active instanceof HTMLElement && content.contains(active) ? active : number;
-        return { name: 'Hit points', open: () => open(tokenIds, halfIds, text, pressed) };
+        return {
+          name: 'Hit points',
+          open() {
+            if (open(tokenIds, halfIds, text, pressed)) return;
+            closeSheet();
+            ctx.message(TOKEN_DELETED);
+          },
+        };
       },
     });
     current = mine = { ids: [...tokenIds], half: new Set(halfIds), sheet, mapId: view.open.id };
@@ -240,6 +247,7 @@ export function createHpSheet(ctx: DmContext): {
     setText(error, '');
     render();
     (focus.isConnected ? focus : number).focus({ preventScroll: true });
+    return true;
   }
-  return { open };
+  return { open: (tokenIds, halfIds) => void open(tokenIds, halfIds) };
 }

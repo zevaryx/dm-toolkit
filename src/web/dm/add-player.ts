@@ -17,7 +17,10 @@ import type { AddForm, Typed } from './token-fields.ts';
 
 const NAME_HINT = 'Players see this name.';
 
-export function createAddPlayer(ctx: DmContext): AddForm<Typed> {
+export function createAddPlayer(ctx: DmContext): AddForm<Typed> & {
+  /** Something here would be lost if the page were closed. */
+  unsaved(): boolean;
+} {
   let onDone: (words: string | null) => void = () => undefined;
   let pickedArt = false;
   /** Uploaded, and not a player's yet. */
@@ -129,8 +132,9 @@ export function createAddPlayer(ctx: DmContext): AddForm<Typed> {
     const { modifier, maxHp: hp } = values;
     const details = { ...values.details, fullName };
     const portraitId = portrait?.portraitId ?? null;
-    const player: NewPlayer | null = hasDetails(details) || modifier !== 0 || portraitId !== null
-      ? { details: hasDetails(details) ? details : null, modifier, portraitId } : null;
+    // With initiative alone too: Character shows it, also while the player is on another map.
+    const has = hasDetails(details) || modifier !== 0;
+    const player: NewPlayer | null = has || portraitId !== null ? { details: has ? details : null, modifier, portraitId } : null;
     const problem = await addToken(ctx, {
       kind: 'player', art: art.value(), text, label: '', size: size.value(), count: 1, hp, rules: null, player,
     });
@@ -153,6 +157,7 @@ export function createAddPlayer(ctx: DmContext): AddForm<Typed> {
       pdf.update();
       host.replaceChildren(content);
     },
+    unsaved: () => portrait !== null || [name, fields.hp].some(({ input }) => input.value.trim() !== ''),
     typed: () => ({ art: pickedArt ? art.value() : null, size: size.value(), hp: fields.hp.input.value }),
   };
 }

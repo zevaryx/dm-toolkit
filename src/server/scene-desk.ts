@@ -167,7 +167,8 @@ export function createSceneDesk(o: SceneDeskOptions): SceneDesk {
     started() {
       const scene = last && sceneOf(last.sceneId);
       if (!last || !scene) return null;
-      return { id: last.id, sceneId: scene.id, name: scene.name, at: last.at, canUndo: hasMap(last.before.tableMapId) };
+      const { id, at, mapId, before: { tableMapId } } = last;
+      return { id, sceneId: scene.id, name: scene.name, at, canUndo: hasMap(tableMapId), undoMovesTable: tableMapId !== mapId };
     },
     look() {
       if (last && (last.mapId !== o.state().campaign.tableMapId || !sceneOf(last.sceneId))) last = null;

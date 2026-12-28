@@ -486,9 +486,11 @@ test('Undo ends with another map at the table, the old map deleted, the scene de
 
   start = await again();
   await ok(r.dm({ name: 'table.lock', locked: true }));
+  assert.deepEqual([r.view().scenes.started?.canUndo, r.view().scenes.started?.undoMovesTable], [true, true]);
   await fails(r.undo(start.id), 'table-locked');
   const same = await again(); // the lock lets the same map start
   await fails(r.undo(start.id), 'stale');
+  assert.equal(r.view().scenes.started?.undoMovesTable, false);
   await ok(r.undo(same.id));
   assert.equal(tableMap(r), r.cave, 'back to before the second start');
   await ok(r.dm({ name: 'table.lock', locked: false }));

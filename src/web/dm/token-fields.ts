@@ -11,6 +11,7 @@ import type { Choice, Field } from './panel-ui.ts';
 
 export const NO_NAME = 'Enter a name.';
 export const FULL_MAP = `This map has ${LIMITS.tokensOnMap} tokens. Delete some first.`;
+const TOO_MANY_PLAYERS = `There are ${LIMITS.players} players. Delete some first.`;
 export const TOO_LARGE = 'This size does not fit on this map.';
 export const FIRST_ART: Record<TokenKind, string> = { player: 'fighter', monster: 'goblin' };
 
@@ -96,8 +97,11 @@ export async function addToken(
   const view = ctx.view();
   if (!view) return errorText('lost');
   const result = await ctx.send({ name: 'token.add', mapId: view.open.id, near: ctx.middleSquare(), ...token });
+  // `limit` is about the map, or for a player with room on the map, about all players.
+  const isMapFull = token.kind === 'monster' || view.open.tokens.length + token.count > LIMITS.tokensOnMap;
   return result.ok ? null : errorText(result.error, {
-    limit: FULL_MAP, 'off-map': TOO_LARGE, 'bad-name': NO_NAME, stale: 'The open map changed. Try again.',
+    limit: isMapFull ? FULL_MAP : TOO_MANY_PLAYERS, 'off-map': TOO_LARGE, 'bad-name': NO_NAME,
+    stale: 'The open map changed. Try again.',
   });
 }
 

@@ -38,6 +38,17 @@ test('a name is shortened to its first whole words that fit', () => {
 
 test('a picture address comes from a starter id or a path', () => {
   assert.equal(artUrl('goblin'), '/art/goblin.svg');
-  assert.equal(artUrl('portrait/AbC'), '/portrait/AbC');
-  assert.equal(artUrl('pictures/AbC/picture.jpg'), '/pictures/AbC/picture.jpg');
+  const id = 'Ab-_'.repeat(5) + 'Cd';
+  assert.equal(artUrl(`portrait/${id}`), `/portrait/${id}`);
+  assert.equal(artUrl(`pictures/${id}/picture.jpg`), `/pictures/${id}/picture.jpg`);
+});
+
+test('any other picture gives a starter picture, and never another address', () => {
+  const id = 'A'.repeat(22);
+  for (const art of [
+    '', 'nobody', 'Goblin', ' goblin', 'goblin\n', '../goblin', 'goblin.svg', 'constructor', '/', '//evil.example/x', 'https://evil.example/x.png',
+    'portrait/', `portrait/${id}x`, `portrait/${id.slice(1)}`, `portrait/${id}\n`, `portrait/${id}/..`, `/portrait/${id}`, `portrait/${id.slice(1)}.`,
+    `pictures/${id}`, `pictures/${id}/original`, `pictures/${id}/thumb.jpg`, `pictures/${id}/picture.jpg?x`, `pictures/${id}/pictureXjpg`,
+    `pictures/../../${id}/picture.jpg`, `x/pictures/${id}/picture.jpg`,
+  ]) assert.equal(artUrl(art), '/art/fighter.svg', JSON.stringify(art));
 });

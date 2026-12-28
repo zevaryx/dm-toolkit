@@ -12,7 +12,11 @@ export interface Stage {
   setGridMode(on: boolean): void;           // hides tokens, areas and tools
 }
 /** `label`: the accessible name, where it says more than the words. It contains them. */
-export interface MessageAction { text: string; label?: string; icon: IconName; run(): void }
+export interface MessageAction {
+  text: string; label?: string; icon: IconName; run(): void;
+  /** Why it is off just now, or ''. Asked again with each new view. */
+  whyOff?(): string;
+}
 export interface DmContext {
   send: Ask; view(): DmView | null; live(): boolean;
   onChange(run: () => void): void;          // new view, or live changed

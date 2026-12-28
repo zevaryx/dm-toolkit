@@ -30,6 +30,8 @@ export interface TokensPanel {
   open(tokenId: string): void;
   /** Add token, filled in from an entry of the rules. */
   addMonster(ref: RulesRef): void;
+  /** The form for a new player has something in it. */
+  unsaved(): boolean;
 }
 
 const whyNotSeen = (t: DmToken): string => (!t.shown ? HIDDEN : t.inHiddenArea ? IN_HIDDEN_AREA : '');
@@ -467,6 +469,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   ctx.onChange(update);
 
   return {
+    unsaved: () => isAdding && kind.value() === 'player' && newPlayer.unsaved(),
     open(id) {
       ctx.showTab('tokens');
       openDetails(id);

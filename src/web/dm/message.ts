@@ -1,14 +1,20 @@
 /** The message at the top with the result of a change, over any tab. It goes by itself. */
 import type { DmContext } from './context.ts';
 import { announce, el, setText } from './dom.ts';
-import { h, isOnScreen, pressButton } from './panel-ui.ts';
+import { h, isOnScreen, pressButton, uid } from './panel-ui.ts';
+import { isOff, setOff } from './sound-parts.ts';
 
 const SHOWN_MS = 10_000;
 
-export function createMessage(host: HTMLElement): { show: DmContext['message']; hide(): void } {
-  const words = h('p');
+export function createMessage(host: HTMLElement): {
+  show: DmContext['message']; hide(): void;
+  /** Call with each new view. */
+  update(): void;
+} {
+  const words = h('p', { id: uid() });
   const buttons = h('div', { class: 'message-actions' });
   let timer = 0;
+  let update = (): void => undefined;
   host.append(words, buttons);
 
   function hide(): void {
@@ -31,18 +37,31 @@ export function createMessage(host: HTMLElement): { show: DmContext['message']; 
 
   return {
     hide,
+    update: () => update(),
     show(text, actions = []) {
       if (host.contains(document.activeElement)) hide();
       window.clearTimeout(timer);
-      setText(words, text);
-      buttons.replaceChildren(...actions.map((action) => {
+      const made = actions.map((action) => {
         const b = pressButton(action.text, { icon: action.icon }, () => {
+          if (isOff(b)) return;
           hide();
           action.run();
         });
         if (action.label !== undefined) b.setAttribute('aria-label', action.label);
-        return b;
-      }));
+        return { b, whyOff: () => action.whyOff?.() ?? '' };
+      });
+      buttons.replaceChildren(...made.map(({ b }) => b));
+      update = () => {
+        const why = made.map(({ b, whyOff }) => {
+          const reason = whyOff();
+          setOff(b, reason !== '');
+          if (reason === '') b.removeAttribute('aria-describedby');
+          else b.setAttribute('aria-describedby', words.id);
+          return reason;
+        });
+        setText(words, [text, ...why].filter(Boolean).join(' '));
+      };
+      update();
       buttons.hidden = actions.length === 0;
       host.hidden = false;
       timer = window.setTimeout(expire, SHOWN_MS);

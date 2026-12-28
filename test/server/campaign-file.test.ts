@@ -83,7 +83,10 @@ test('an import gives equal rows with new ids, its own pictures and sounds, and 
     for (const name of ['original', 'picture.jpg', 'thumb.jpg']) assert.ok(await to.images.has(pictureId), name);
     if (play) assert.ok((await to.images.cleanTile(pictureId, play.gridId, 0)).length > 0);
   }
-  assert.ok(await to.images.has(players[0]?.portraitId ?? ''));
+  const portrait = join(to.dataDir, 'pictures', players[0]?.portraitId ?? '');
+  assert.deepEqual(await readdir(portrait), ['picture.jpg'], 'a portrait is one picture alone');
+  const { width, height } = await sharp(await readFile(join(portrait, 'picture.jpg'))).metadata();
+  assert.deepEqual([width, height], [384, 384]);
   assert.equal(readMaps(to.db.sql).find(({ id }) => id === campaign.tableMapId)?.name, 'The inn');
 
   const library = readSounds(to.db.sql);
@@ -135,6 +138,32 @@ test('the same sound is not added twice, and what does not fit in the library is
   const known = new Set(readSounds(to.db.sql).map(({ id }) => id));
   const named = [...(JSON.parse(String(scene?.ambience)) as string[]), String(scene?.music_id)];
   assert.deepEqual(named.map((id) => known.has(id)), [true, false], 'the scene can say that one is missing');
+});
+
+test('a campaign from before the limit of 100 players still opens, is backed up and restored; only an import refuses it', async (t) => {
+  const from = await house(t, busyCampaign);
+  from.db.change((sql) => {
+    const { campaign: { id, tableMapId } } = readState(sql, []);
+    for (let i = 0; i < 120; i += 1) {
+      const tokenId = newId();
+      sql.prepare(`INSERT INTO token (id, campaign_id, kind, name, label, art, size, shown)
+        VALUES (?, ?, 'player', ?, ?, 'fighter', 'medium', 1)`).run(tokenId, id, `P ${i}`, `P ${i}`);
+      sql.prepare('INSERT INTO placement (token_id, map_id, col, row) VALUES (?, ?, 0, 0)').run(tokenId, tableMapId);
+    }
+  });
+  const before = contentOf(from.db.sql);
+  const file = await from.export();
+  const { id } = await from.db.backup('made-by-you');
+  from.db.change((sql) => sql.exec("DELETE FROM token WHERE name LIKE 'P %'"));
+  await from.db.restore(id);
+  assert.deepEqual(contentOf(from.db.sql), before);
+  from.db.close();
+  await from.images.close();
+  const again = await openHouse(t, from.dataDir);
+  assert.deepEqual(contentOf(again.db.sql), before);
+
+  const to = await house(t);
+  await assert.rejects(to.take(file), refusedAs('damaged'));
 });
 
 test('missing pictures stay out: a map with its fight and table view, a handout and a portrait only as pictures', async (t) => {

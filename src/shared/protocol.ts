@@ -1,4 +1,5 @@
 import type { CharacterDetails } from './character.ts';
+import { STARTER_TOKENS } from './starters.ts';
 
 export type Role = 'dm' | 'table' | 'player';
 export interface Point { x: number; y: number }
@@ -21,7 +22,7 @@ export const SCALES = [0.25, 0.5, 0.75, 1, 1.5, 2] as const;
 export type Scale = (typeof SCALES)[number];
 export const LIMITS = {
   uploadBytes: 30 * 1024 * 1024, sidePx: 12000, pixels: 100_000_000,
-  squares: 200, maps: 100, tokensOnMap: 200, addAtOnce: 20, undo: 20,
+  squares: 200, maps: 100, tokensOnMap: 200, players: 100, addAtOnce: 20, undo: 20,
   name: 12, privateName: 40, mapName: 60,
   scenes: 100, sceneName: 60, sceneAmbience: 6, pdfBytes: 20 * 1024 * 1024, campaignFileBytes: 2 * 1024 ** 3,
   classLevel: 60, speed: 40, fullName: 100,
@@ -35,9 +36,15 @@ export const INFO_LIMITS = {
 export const RULES_ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 export interface RulesRef { edition: Edition; id: string }
 
-/** From a starter id, or the path of a portrait. The only function that makes a picture address from `art`. */
+/** A portrait, as players and as the DM get it. */
+const PORTRAIT_PATH = /^(?:portrait\/[A-Za-z0-9_-]{22}|pictures\/[A-Za-z0-9_-]{22}\/picture\.jpg)$/;
+/**
+ * From a starter id, or the path of a portrait. The only function that makes a picture address from `art`.
+ * Anything else gives a starter picture, so that no value can name another address.
+ */
 export function artUrl(art: string): string {
-  return art.includes('/') ? `/${art}` : `/art/${art}.svg`;
+  if (PORTRAIT_PATH.test(art)) return `/${art}`;
+  return `/art/${STARTER_TOKENS.some(({ id }) => id === art) ? art : 'fighter'}.svg`;
 }
 
 /** In picture pixels. Square (c, r) starts at (x0 + c*cellW, y0 + r*cellH). */
@@ -217,8 +224,8 @@ export interface DmScene {
 export interface DmScenes {
   /** In the DM's order. */
   list: DmScene[];
-  /** The one started last, while its map is at the table. */
-  started: { id: string; sceneId: string; name: string; at: string; canUndo: boolean } | null;
+  /** The one started last, while its map is at the table. `undoMovesTable`: Undo needs a table view that is not locked. */
+  started: { id: string; sceneId: string; name: string; at: string; canUndo: boolean; undoMovesTable: boolean } | null;
 }
 /** From GET /api/campaign-file/info. */
 export interface CampaignFileInfo {

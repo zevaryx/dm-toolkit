@@ -25,6 +25,8 @@ export interface SceneForm {
   /** For the names, also while the form is closed. */
   loadSounds(): void;
   update(): void;
+  /** Something was typed or chosen and is not saved. */
+  unsaved(): boolean;
 }
 
 interface Option { value: string; text: string }
@@ -70,6 +72,9 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
   const handouts = createHandoutStore(ctx, () => update());
   let scene: DmScene | null = null;
   let isOpen = false;
+  /** As the form was when nothing had been changed in it. */
+  let untouched = '';
+  let isSending = false;
   let mapId = '';
   let handoutId = '';
   let mix: SceneSound = { musicId: null, ambienceIds: [], musicVolume: 50, ambienceVolume: 40 };
@@ -180,11 +185,16 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
 
   // ---- Saving
 
+  const values = (): string => JSON.stringify([
+    name.input.value, mapId, handoutId, change.value() === 'change' && [mix.musicId, mix.ambienceIds, mix.musicVolume, mix.ambienceVolume]]);
+  const isTouched = (): boolean => isOpen && values() !== untouched;
+  /** Said once, when the scene was changed or deleted on another device. */
+  const elsewhere = h('p', { class: 'pn-warning', role: 'status' });
   const saveError = errorLine();
   const save = pressButton('Save', { icon: 'save', look: 'primary', submit: true });
   const form = h('form', { novalidate: true, class: 'sc-form' }, name.box, mapBox,
     h('div', {}, change.element, mixBox, soundError), handoutBox,
-    h('div', { class: 'sc-footer' }, saveError, h('div', { class: 'pn-actions' }, pressButton('Cancel', {}, () => cancel()), save)));
+    h('div', { class: 'sc-footer' }, elsewhere, saveError, h('div', { class: 'pn-actions' }, pressButton('Cancel', {}, () => cancel()), save)));
   const element = h('div', { hidden: true }, title.element, form);
 
   function cancel(): void {
@@ -211,11 +221,14 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
     }
     const editing = scene;
     const fields = { text, mapId, handoutId: handoutId || null, sound: isChange ? mix : null };
+    isSending = true;
     const result = await ctx.send(editing ? { name: 'scene.edit', sceneId: editing.id, ...fields } : { name: 'scene.add', ...fields });
+    isSending = false;
     // The DM may have left the form, and opened another, before the answer.
     if (!isOpen || scene?.id !== editing?.id) return;
     if (!result.ok) {
       setText(saveError, errorText(result.error, { limit: TOO_MANY_SCENES, 'bad-name': 'Enter a name.' }));
+      update();
       return;
     }
     forget();
@@ -227,6 +240,51 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
   });
 
   // ---- What the server says
+
+  /** Fills the form with what is saved, or for a new scene with the open map. */
+  function show(next: DmScene | null, view: DmView): void {
+    scene = next;
+    setText(title.heading, next ? 'Edit scene' : 'Add scene');
+    for (const line of [mapError, soundError, saveError, elsewhere]) setText(line, '');
+    name.fail('');
+    name.input.value = next?.name ?? '';
+    // The name of a scene that is there stays, also with another map.
+    fromMap = next ? '\n' : '';
+    mapId = '';
+    if (next) mapId = next.mapId ?? '';
+    else chooseMap(view.open.id);
+    if (next && next.mapId === null) setText(mapError, 'Its map was deleted. Choose another.');
+    handoutId = next?.handoutId ?? '';
+    change.set(next?.sound ? 'change' : 'leave');
+    mix = next?.sound ? { ...next.sound, ambienceIds: [...next.sound.ambienceIds] } : quiet(view.sound);
+    untouched = values();
+  }
+
+  /** Also if only something in it was deleted, which the form shows by itself. */
+  function isLike(before: DmScene, now: DmScene): boolean {
+    return now.name === before.name && (now.mapId ?? before.mapId) === before.mapId
+      && (now.handoutId ?? before.handoutId) === before.handoutId
+      && (now.missingSounds > before.missingSounds || JSON.stringify(now.sound) === JSON.stringify(before.sound));
+  }
+
+  /** Another device, or a restore, may change or delete the scene that is open here. */
+  function followScene(view: DmView): void {
+    if (!scene || isSending) return; // what comes now may be this form's own change
+    const now = view.scenes.list.find(({ id }) => id === scene?.id);
+    if (!now) {
+      scene = null;
+      untouched = ''; // nothing else has it now
+      setText(title.heading, 'Add scene');
+      setText(elsewhere, 'This scene was deleted. Save adds it again.');
+      return;
+    }
+    const isSame = isLike(scene, now);
+    const wasTouched = isTouched();
+    scene = now;
+    if (isSame) return;
+    if (wasTouched) setText(elsewhere, 'This scene was changed on another device. Save replaces that.');
+    else show(now, view);
+  }
 
   /** What was deleted meanwhile leaves the form. A list that has not come yet says nothing about that. */
   function dropDeleted(view: DmView): void {
@@ -279,11 +337,14 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
   function update(): void {
     const view = ctx.view();
     if (!view || !isOpen) return;
+    followScene(view);
     if (isOnScreen(element)) {
       sounds.load();
       handouts.load();
     }
+    const wasTouched = isTouched();
     dropDeleted(view);
+    if (!wasTouched) untouched = values();
     fill(mapSelect, [...(mapId === '' ? [{ value: '', text: 'Choose a map' }] : []), ...view.maps.map((map) => ({ value: map.id, text: map.name }))], mapId);
     const map = mapOf(mapId);
     const lines = map ? mapLines(map) : [];
@@ -311,24 +372,12 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
   return {
     element, update,
     loadSounds: () => sounds.load(),
+    unsaved: isTouched,
     open(next) {
       const view = ctx.view();
       if (!view) return;
-      scene = next;
       isOpen = true;
-      setText(title.heading, next ? 'Edit scene' : 'Add scene');
-      for (const line of [mapError, soundError, saveError]) setText(line, '');
-      name.fail('');
-      name.input.value = next?.name ?? '';
-      // The name of a scene that is there stays, also with another map.
-      fromMap = next ? '\n' : '';
-      mapId = '';
-      if (next) mapId = next.mapId ?? '';
-      else chooseMap(view.open.id);
-      if (next && next.mapId === null) setText(mapError, 'Its map was deleted. Choose another.');
-      handoutId = next?.handoutId ?? '';
-      change.set(next?.sound ? 'change' : 'leave');
-      mix = next?.sound ? { ...next.sound, ambienceIds: [...next.sound.ambienceIds] } : quiet(view.sound);
+      show(next, view);
       update();
       title.heading.focus();
     },

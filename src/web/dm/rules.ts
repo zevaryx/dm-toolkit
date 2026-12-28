@@ -389,7 +389,9 @@ export function createRules(ctx: DmContext): RulesSheet {
       name: 'Stat block', scroll: 0, focus: null,
       element: h('div', { class: 'rules-entry' }, backButton(from?.name),
         result === '' ? null : h('p', { class: 'pn-note', role: 'status' }, result),
-        h('div', { class: 'rules-token' }, points, pressButton('Hit points', {}, () => ctx.openHitPoints([tokenId]))),
+        // From Hit points the way back does this, and keeps the number typed there.
+        h('div', { class: 'rules-token' }, points,
+          from ? null : pressButton('Hit points', {}, () => ctx.openHitPoints([tokenId]))),
         conditions.element, h('div', { class: 'rules-note' }, note.element), other, place, change),
       update() {
         const view = ctx.view();

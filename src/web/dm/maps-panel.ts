@@ -53,6 +53,8 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
   forget(): void;
   /** A handout, or what was typed for one, is not saved. */
   unsaved(): boolean;
+  /** The form for a scene has something in it that is not saved. */
+  unsavedScene(): boolean;
 } {
   const note = createNote(host);
   const problem = errorLine();
@@ -482,5 +484,5 @@ export function createMapsPanel(host: HTMLElement, gridHost: HTMLElement, ctx: D
   isUndecided = kept === null;
   onWidth(update);
   ctx.onChange(update);
-  return { forget: handouts.forget, unsaved: handouts.unsaved };
+  return { forget: handouts.forget, unsaved: handouts.unsaved, unsavedScene: scenes.unsaved };
 }

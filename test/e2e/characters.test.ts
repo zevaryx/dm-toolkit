@@ -220,11 +220,11 @@ test('a character is typed by hand, on a laptop and on a narrow phone', { timeou
     await seen(sheet, 'Saved.');
     await until(() => hp(dm, plain) === '21/21/0', 'the hit points');
 
-    // Another device changes the maximum while it is edited here.
+    // Another device changes the maximum after another one was typed here. An untouched field follows it instead.
     await press(sheet, 'Edit');
     const client = await startDmClient(t, server.url);
-    await client.must({ name: 'hp.change', what: 'max', amount: 25, targets: [{ id: token(dm, plain).id, half: false }] });
     await field(sheet, 'Maximum hit points').fill('30');
+    await client.must({ name: 'hp.change', what: 'max', amount: 25, targets: [{ id: token(dm, plain).id, half: false }] });
     await press(sheet, 'Save');
     await seen(sheet, 'The maximum hit points were changed on another device. Look at them, then try again.');
     assert.equal(await value(sheet, 'Maximum hit points'), '25');

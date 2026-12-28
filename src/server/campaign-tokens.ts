@@ -84,8 +84,8 @@ export function addTokens(sql: DatabaseSync, cmd: AddToken): string[] {
   if (kind === 'player' && count !== 1) throw new Refused('limit');
   const tokens = readTokens(sql, mapId);
   if (tokens.length + count > LIMITS.tokensOnMap) throw new Refused('limit');
-  // Players are on no map or many, so the limit of one map would not hold them.
-  if (kind === 'player' && readPlayers(sql).length >= LIMITS.tokensOnMap) throw new Refused('limit');
+  // Players are on no map or many, so the limit of one map would not hold them. An older campaign may have more.
+  if (kind === 'player' && readPlayers(sql).length >= LIMITS.players) throw new Refused('limit');
 
   const campaignId = readCampaign(sql).id;
   const nextPlace = placesNear(grid, cmd.near, tokens);

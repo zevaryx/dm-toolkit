@@ -30,6 +30,8 @@ function describe(scene: DmScene, mapName: string | undefined): string {
 /** `onList` says whether the list is the screen that shows, rather than one that leads back to it. */
 export function createScenes(ctx: DmContext, onList: (isList: boolean) => void): {
   element: HTMLElement; shown(): void;
+  /** The form has something in it that is not saved. */
+  unsaved(): boolean;
 } {
   const element = h('div', { class: 'sc', hidden: true });
   const note = createNote(element);
@@ -92,10 +94,17 @@ export function createScenes(ctx: DmContext, onList: (isList: boolean) => void):
       text: 'Undo', label: `Undo the start of ${scene.name}`, icon: 'undo',
       // The message is gone after any press on it, so one that does not count brings it back.
       run: () => (isSettling() ? say() : void undo(startId, scene.name)),
+      whyOff: () => (ctx.view()?.scenes.started?.id === startId ? undoBlocked() : ''),
     }]);
     say();
   });
 
+  /** Why the last start cannot be undone just now, though it could be later. */
+  function undoBlocked(): string {
+    const view = ctx.view();
+    if (!view) return '';
+    return showBlocked(view) || (view.tableView.locked && view.scenes.started?.undoMovesTable ? LOCKED : '');
+  }
   const undo = (startId: string, name: string): Promise<void> => guarded(async () => {
     quiet();
     const result = await ctx.send({ name: 'scene.undo', startId });
@@ -122,7 +131,6 @@ export function createScenes(ctx: DmContext, onList: (isList: boolean) => void):
     if (started) void undo(started.id, started.name);
   });
   ignoreHeldEnter(undoButton);
-  undoButton.setAttribute('aria-describedby', startedWords.id);
   const startedBox = h('div', { class: 'sc-started' }, startedWords, undoButton);
   const unlockError = errorLine();
   const unlock = pressButton('Unlock table view', {}, oneAtATime(async () => {
@@ -136,7 +144,7 @@ export function createScenes(ctx: DmContext, onList: (isList: boolean) => void):
     if (isOnScreen(heading)) heading.focus();
     announce('Table view unlocked.');
   }));
-  const lockedWords = h('p', { id: uid() }, `Start is off. ${LOCKED}`);
+  const lockedWords = h('p', { id: uid() }, '');
   const lockedBox = h('div', { class: 'sc-locked' }, lockedWords, unlock, unlockError);
   const blocked = h('p', { class: 'pn-hint pn-locked', id: uid() });
   const empty = h('p', { class: 'pn-empty' }, 'No scenes yet. A scene is a map and its sound, ready to start with one tap.');
@@ -287,7 +295,10 @@ export function createScenes(ctx: DmContext, onList: (isList: boolean) => void):
     startedBox.hidden = !started;
     if (started) setText(startedWords, `Started "${started.name}" at ${timeOf(started.at)}.`);
     undoButton.hidden = started?.canUndo !== true;
-    setOff(undoButton, !ctx.live());
+    const isMoveLocked = view.tableView.locked && started?.undoMovesTable === true;
+    setOff(undoButton, !ctx.live() || undoBlocked() !== '');
+    undoButton.setAttribute('aria-describedby', [startedWords, ...(showBlocked(view) ? [blocked] : isMoveLocked ? [lockedWords] : [])].map(({ id }) => id).join(' '));
+    setText(lockedWords, `${isMoveLocked && started.canUndo ? 'Start and Undo are' : 'Start is'} off. ${LOCKED}`);
     if (isUndoFocused && (startedBox.hidden || undoButton.hidden) && isOnScreen(heading)) heading.focus();
     setText(blocked, showBlocked(view));
     lockedBox.hidden = !view.tableView.locked || view.scenes.list.length === 0;
@@ -312,5 +323,5 @@ export function createScenes(ctx: DmContext, onList: (isList: boolean) => void):
   element.append(note.element, listScreen, form.element);
   stopOffPresses(element);
   ctx.onChange(update);
-  return { element, shown: update };
+  return { element, shown: update, unsaved: form.unsaved };
 }

@@ -395,6 +395,29 @@ async function charactersInPrivate(dm: DmClient, { word, seed, pictures }: Secre
   }
 }
 
+/** Looks things up, and gives stat blocks to a new monster and to two that are there, one of them shown to players. */
+async function rulesInPrivate(dm: DmClient, { word }: Secrets, round: number): Promise<void> {
+  const edition = round % 2 ? '2024' : '2014';
+  const goblin = round % 2 ? 'm-goblin-warrior' : 'm-goblin';
+  for (const path of ['', `/${goblin}`, '/c-prone']) {
+    const reply = await fetch(`${dm.url}/api/rules/${edition}${path}`, { headers: { cookie: dm.cookie } });
+    assert.equal(reply.status, 200, path);
+    await reply.arrayBuffer();
+  }
+  const known = dm.view().open.tokens;
+  const { id: mapId } = dm.view().open;
+  await dm.must({
+    name: 'token.add', mapId, kind: 'monster', art: 'goblin', text: `${word} sneak`, label: '', size: 'small', count: 2,
+    near: { col: 3, row: 4 }, hp: 10, rules: { edition, id: goblin }, player: null,
+  });
+  const added = dm.view().open.tokens.filter(({ id }) => known.every((other) => other.id !== id));
+  assert.deepEqual(added.map(({ rules }) => rules), [{ edition, id: goblin }, { edition, id: goblin }]);
+  for (const { id: tokenId } of [...added, ...known.filter(({ name }) => [`${word} rat`, `${word} boss`].includes(name))]) {
+    await dm.must({ name: 'token.rules', tokenId, rules: { edition: '2024', id: 'm-ogre' } });
+  }
+  for (const { id: tokenId } of added) await dm.must({ name: 'token.delete', tokenId });
+}
+
 /** Things a DM does in private. `round` makes each time different. */
 async function inPrivate(dm: DmClient, { word, seed, busy: isBusy, pictures }: Secrets, round: number): Promise<void> {
   const mapId = dm.view().open.id;
@@ -431,6 +454,7 @@ async function inPrivate(dm: DmClient, { word, seed, busy: isBusy, pictures }: S
     await dm.must({ name: 'map.open', mapId });
   }
   await charactersInPrivate(dm, { word, seed, busy: isBusy, pictures }, round);
+  await rulesInPrivate(dm, { word, seed, busy: isBusy, pictures }, round);
   await dm.must({ name: 'campaign.edition', edition: round % 2 ? '2014' : '2024' });
   await dm.must({ name: 'backup.make' });
 }
@@ -1188,7 +1212,7 @@ test('a table client receives the same bytes whatever is hidden, in play, fit an
   for (const { raw: atTable, phones } of records) {
     for (const text of [...atTable, ...phones.flatMap((phone) => phone.raw)]) {
       assert.ok(!text.includes('Boss'), `the hidden boss in ${text.slice(0, 200)}`);
-      for (const word of ['Zyxomma', 'Quagswag', PRIVATE_VIDEO, 'lair', 'Sample map', 'Ruined']) {
+      for (const word of ['Zyxomma', 'Quagswag', PRIVATE_VIDEO, 'lair', 'Sample map', 'Ruined', '"rules', '"edition', 'm-goblin', 'm-ogre', 'c-prone']) {
         assert.ok(!text.toLowerCase().includes(word.toLowerCase()), `${word} in ${text.slice(0, 200)}`);
       }
     }

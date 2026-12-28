@@ -46,11 +46,10 @@ function must(ok: boolean): asserts ok {
 const TABLES = ['campaign', 'map', 'token', 'placement', 'character', 'note', 'handout', 'fight', 'fight_entry',
   'scene', 'sound'] as const;
 type Table = (typeof TABLES)[number];
-const PLAYERS = 100;
 const TOKENS = 20_000;
 /** More than these are refused before a row is stored. */
 const MOST_ROWS: Record<Table, number> = {
-  campaign: 1, map: LIMITS.maps, token: TOKENS, placement: LIMITS.maps * LIMITS.tokensOnMap, character: PLAYERS,
+  campaign: 1, map: LIMITS.maps, token: TOKENS, placement: LIMITS.maps * LIMITS.tokensOnMap, character: LIMITS.players,
   note: TOKENS + LIMITS.maps, handout: INFO_LIMITS.handouts, fight: 1, fight_entry: INFO_LIMITS.entries,
   scene: LIMITS.scenes, sound: SOUND_LIMITS.sounds,
 };
@@ -161,7 +160,7 @@ export function insertRows(sql: DatabaseSync, { tables }: FileHeader): void {
         }));
       }
     }
-    must(Number(sql.prepare("SELECT count(*) AS n FROM token WHERE kind = 'player'").get()?.n) <= PLAYERS);
+    must(Number(sql.prepare("SELECT count(*) AS n FROM token WHERE kind = 'player'").get()?.n) <= LIMITS.players);
     sql.exec('COMMIT');
   } catch (error) {
     if (sql.isTransaction) sql.exec('ROLLBACK');

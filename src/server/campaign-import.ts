@@ -18,7 +18,7 @@ import { BackupFailed, SaveFailed, StorageLost } from './db.ts';
 import type { Db } from './db.ts';
 import { renameHeld } from './files.ts';
 import { ImageFailure } from './images.ts';
-import type { Images, PreparedPicture } from './images.ts';
+import type { Images, PictureUse, PreparedPicture } from './images.ts';
 import { migrate, MIGRATIONS } from './schema.ts';
 import type { SoundFiles } from './sound-files.ts';
 import { SoundRefused } from './sound-format.ts';
@@ -282,7 +282,7 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
         await rm(path, { force: true });
       }
     }
-    async function prepare(entry: PlacedFile, kind: 'map' | 'handout'): Promise<PreparedPicture> {
+    async function prepare(entry: PlacedFile, kind: PictureUse): Promise<PreparedPicture> {
       const picture = await use(entry, (path) => images.prepare(path, signal, kind));
       created.pictures.push(picture.pictureId);
       return picture;
@@ -306,8 +306,8 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
     const portraits = by('portrait');
     for (const { id, portraitId } of rows.players) {
       const entry = portraitId === null ? undefined : portraits.get(portraitId);
-      // As a handout until `prepare` knows portraits: a new JPEG as well, with the longest side limited.
-      if (entry) made.portraits.set(id, (await prepare(entry, 'handout')).pictureId);
+      // It is square already, so all of it is kept.
+      if (entry) made.portraits.set(id, (await prepare(entry, 'portrait')).pictureId);
     }
 
     const library = readSounds(db.sql);

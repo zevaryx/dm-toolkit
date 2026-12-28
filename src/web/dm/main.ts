@@ -42,6 +42,7 @@ const SAVED_MS = 5000;
 const NOTICE_MS = 10_000;
 const IN_FLIGHT_MS = 1000;
 const UNSAVED = 'Notes or handout changes that are not saved yet will be lost.';
+const UNSAVED_FORM = 'The scene or player that is not saved yet will be lost.';
 const TABS: readonly Tab[] = ['map', 'tokens', 'fight', 'sound', 'maps', 'setup'];
 
 type Link = 'live' | 'quiet' | 'reconnecting' | 'offline';
@@ -108,6 +109,7 @@ const ctx: DmContext = {
   message: (text, actions) => message.show(text, actions),
   stage,
 };
+ctx.onChange(message.update);
 const hpSheet = createHpSheet(ctx);
 const noteSheet = createNoteSheet(ctx);
 const phones = createPhones(ctx);
@@ -415,8 +417,11 @@ button('try-now').addEventListener('click', () => connection?.retryNow());
 for (const name of TABS) button(`tab-${name}`).addEventListener('click', () => showTab(name));
 button('fit-open').addEventListener('click', () => void send({ name: 'fit.open' }));
 button('sign-out').addEventListener('click', async () => {
-  if ((noteSheet.unsaved() || mapsPanel.unsaved())
-    && !(await ask(`Sign out this device? ${UNSAVED}`, 'Stay signed in', 'Sign out'))) return;
+  const lossOf = [
+    noteSheet.unsaved() || mapsPanel.unsaved() ? UNSAVED : '',
+    mapsPanel.unsavedScene() || tokensPanel.unsaved() ? UNSAVED_FORM : '',
+  ].filter(Boolean).join(' ');
+  if (lossOf !== '' && !(await ask(`Sign out this device? ${lossOf}`, 'Stay signed in', 'Sign out'))) return;
   // The server closes this device's sockets as it signs out; that must not read as "expired".
   signingOut = true;
   signOutLostAt = null;

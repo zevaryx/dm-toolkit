@@ -44,6 +44,8 @@ export interface DetailFields {
   /** With `isPdf`, an empty field says that the PDF did not have it. */
   fill(from: CharacterDraft, isPdf: boolean): void;
   clear(): void;
+  /** The saved values changed: only what the DM left as it was before follows them. */
+  follow(before: CharacterDraft, now: CharacterDraft): void;
   /** Null after pointing at the first field that is wrong. `show` is called before, if it is in `element`. */
   read(show: () => void): DetailValues | null;
 }
@@ -86,6 +88,7 @@ export function createDetailFields(): DetailFields {
     h('fieldset', {}, h('legend', {}, 'Abilities'),
       h('div', { class: 'ch-two' }, ...scores.map(({ score }) => score.field.box))));
 
+  const numberText = (n: number | null, isSigned = false): string => (n === null ? '' : isSigned ? signed(n) : String(n));
   function put(field: Field, value: string, hint: string, isPdf: boolean): void {
     field.input.value = value;
     field.fail('');
@@ -93,11 +96,19 @@ export function createDetailFields(): DetailFields {
   }
   function fill(from: CharacterDraft, isPdf: boolean): void {
     for (const { field, hint, pick, isSigned } of numbers) {
-      const n = pick(from);
-      put(field, n === null ? '' : isSigned ? signed(n) : String(n), hint, isPdf);
+      put(field, numberText(pick(from), isSigned), hint, isPdf);
     }
     put(speed, from.speed ?? '', '', isPdf);
     put(classLevel, from.classLevel ?? '', 'For example Fighter 3, Wizard 2.', isPdf);
+    for (const { show } of scores) show();
+  }
+  function follow(before: CharacterDraft, now: CharacterDraft): void {
+    const change = ({ input }: Field, old: string, next: string): void => {
+      if (input.value === old && old !== next) input.value = next;
+    };
+    for (const { field, pick, isSigned } of numbers) change(field, numberText(pick(before), isSigned), numberText(pick(now), isSigned));
+    change(speed, before.speed ?? '', now.speed ?? '');
+    change(classLevel, before.classLevel ?? '', now.classLevel ?? '');
     for (const { show } of scores) show();
   }
 
@@ -114,7 +125,7 @@ export function createDetailFields(): DetailFields {
   }
 
   return {
-    hp: maxHp.field, element, fill,
+    hp: maxHp.field, element, fill, follow,
     clear: () => fill({ ...NO_DETAILS, maxHp: null, initiative: null }, false),
     read(show) {
       const hp = readNumber(maxHp, show);

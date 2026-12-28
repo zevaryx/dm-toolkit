@@ -11,11 +11,11 @@ import { setText } from './dom.ts';
 import { creature, hpWords } from './hp-change.ts';
 import type { Creature } from './hp-change.ts';
 import {
-  errorLine, errorText, h, oneAtATime, pressButton, TOKEN_DELETED, uid,
+  errorLine, errorText, h, ignoreSecondPress, oneAtATime, pressButton, TOKEN_DELETED, uid,
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
-import { openSheet } from './sheet.ts';
-import type { Sheet } from './sheet.ts';
+import { openSheet, wayBack } from './sheet.ts';
+import type { Sheet, WayBack } from './sheet.ts';
 import { infoRow } from './token-fields.ts';
 
 const HP_CHANGED = 'The maximum hit points were changed on another device. Look at them, then try again.';
@@ -83,8 +83,10 @@ export function createCharacter(ctx: DmContext): { open(tokenId: string): void }
   let current: Open | null = null;
   let screen: Screen = 'read';
   let draft: CharacterDraft | null = null;
-  /** The maximum that the DM saw when Edit was opened. */
-  let seenMax: number | null = null;
+  /** The screen that led here, as Hit points with the number that was typed. */
+  let from: WayBack | null = null;
+  /** The saved values that the fields of Edit began with. They follow the server, except the maximum once it is typed over. */
+  let seen: CharacterDraft | null = null;
 
   function known(tokenId: string): Known {
     const saved = characterOf(ctx, tokenId);
@@ -126,7 +128,10 @@ export function createCharacter(ctx: DmContext): { open(tokenId: string): void }
   const updateWords = update.button.lastElementChild ?? update.button;
   const editWords = edit.lastElementChild ?? edit;
   const updated = h('p', { class: 'pn-hint' });
-  const read = h('div', { class: 'ch-read' }, facts, none, update.element, edit, updated,
+  const leave = pressButton('', { icon: 'back', look: 'quiet' }, () => from?.open());
+  leave.addEventListener('click', ignoreSecondPress);
+  const leaveRow = h('div', { class: 'ch-back' }, leave);
+  const read = h('div', { class: 'ch-read' }, leaveRow, facts, none, update.element, edit, updated,
     h('p', { class: 'pn-hint' }, 'Only you see these details.'));
 
   // ---- Editing
@@ -138,12 +143,25 @@ export function createCharacter(ctx: DmContext): { open(tokenId: string): void }
     h('div', { class: 'ch-foot' }, editProblem,
       h('div', { class: 'pn-actions' }, pressButton('Cancel', {}, () => show('read', edit)), save)));
 
+  function savedNow(tokenId: string): CharacterDraft {
+    const { details, modifier, hasAny } = known(tokenId);
+    const maxHp = creature(ctx.view(), tokenId)?.hp?.max ?? null;
+    return { ...details, maxHp, initiative: hasAny || modifier !== 0 ? modifier : null };
+  }
+  /** Changes from another device, or a restore, are not undone by Save. */
+  function followSaved(tokenId: string): void {
+    if (!seen) return;
+    const now = savedNow(tokenId);
+    fields.follow(seen, now);
+    const isMaxTyped = fields.hp.input.value.trim() !== String(now.maxHp ?? '');
+    // The server refuses a typed maximum if the one it was meant to replace has changed.
+    seen = { ...now, maxHp: isMaxTyped ? seen.maxHp : now.maxHp };
+  }
+
   function openEdit(): void {
     if (!current) return;
-    const one = creature(ctx.view(), current.tokenId);
-    const { details, modifier, hasAny } = known(current.tokenId);
-    seenMax = one?.hp?.max ?? null;
-    fields.fill({ ...details, maxHp: seenMax, initiative: hasAny || modifier !== 0 ? modifier : null }, false);
+    seen = savedNow(current.tokenId);
+    fields.fill(seen, false);
     setText(editProblem, '');
     show('edit', fields.hp.input);
   }
@@ -151,13 +169,13 @@ export function createCharacter(ctx: DmContext): { open(tokenId: string): void }
   const submit = oneAtATime(async () => {
     const mine = current;
     const values = fields.read(() => undefined);
-    if (!mine || !values || !ctx.live()) return;
+    if (!mine || !values || !seen || !ctx.live()) return;
     const { fullName } = known(mine.tokenId).details;
     const { maxHp: max } = values;
     setText(editProblem, '');
     const result = await ctx.send({
       name: 'character.save', tokenId: mine.tokenId, details: { ...values.details, fullName }, modifier: values.modifier,
-      hp: max === seenMax ? null : { seen: seenMax, max },
+      hp: max === seen.maxHp ? null : { seen: seen.maxHp, max },
     });
     if (current !== mine) {
       if (!result.ok) ctx.message(errorText(result.error, { stale: HP_CHANGED }));
@@ -170,8 +188,8 @@ export function createCharacter(ctx: DmContext): { open(tokenId: string): void }
     }
     setText(editProblem, errorText(result.error, { stale: HP_CHANGED }));
     if (result.error !== 'stale') return;
-    seenMax = creature(ctx.view(), mine.tokenId)?.hp?.max ?? null;
-    fields.hp.input.value = seenMax === null ? '' : String(seenMax);
+    seen = savedNow(mine.tokenId);
+    fields.hp.input.value = String(seen.maxHp ?? '');
     fields.hp.input.focus();
   });
   editForm.addEventListener('submit', (e) => {
@@ -307,7 +325,10 @@ export function createCharacter(ctx: DmContext): { open(tokenId: string): void }
     editForm.hidden = screen !== 'edit';
     updateBox.hidden = screen !== 'update';
     if (screen === 'read') renderRead(current.tokenId);
-    if (screen === 'edit') save.disabled = !ctx.live();
+    if (screen === 'edit') {
+      followSaved(current.tokenId);
+      save.disabled = !ctx.live();
+    }
     if (screen === 'update') renderUpdate(one);
   }
   ctx.onChange(render);
@@ -317,6 +338,9 @@ export function createCharacter(ctx: DmContext): { open(tokenId: string): void }
       const view = ctx.view();
       if (!view || creature(view, tokenId)?.kind !== 'player') return;
       let mine: Open | null = null;
+      from = wayBack(); // before the next sheet takes its place
+      leaveRow.hidden = from === null;
+      setText(leave.lastElementChild ?? leave, from?.name ?? '');
       const sheet = openSheet({
         title: 'Character', content,
         onClose() {

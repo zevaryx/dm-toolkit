@@ -17,7 +17,7 @@ import { newId, readState } from '../../src/server/campaign.ts';
 import { openDb } from '../../src/server/db.ts';
 import type { Db, RestoreStep } from '../../src/server/db.ts';
 import { createImages } from '../../src/server/images.ts';
-import type { Images } from '../../src/server/images.ts';
+import type { Images, PictureUse } from '../../src/server/images.ts';
 import { createSoundFiles } from '../../src/server/sound-files.ts';
 import type { SoundFiles } from '../../src/server/sound-files.ts';
 import { addSound } from '../../src/server/sound-library.ts';
@@ -78,7 +78,7 @@ export async function openHouse(
 export const picture = (seed: number, w = 200, h = 120): Promise<Buffer> =>
   paint(w, h, (x, y) => [(x * 7 + seed) % 256, (y * 5) % 256, (x + y + seed * 40) % 256]).png().toBuffer();
 
-async function prepared(house: House, seed: number, use: 'map' | 'handout'): ReturnType<Images['prepare']> {
+async function prepared(house: House, seed: number, use: PictureUse): ReturnType<Images['prepare']> {
   const path = join(house.dataDir, 'tmp', `${newId()}.png`);
   await writeFile(path, await picture(seed));
   return house.images.prepare(path, undefined, use);
@@ -106,7 +106,7 @@ export async function busyCampaign(house: House): Promise<void> {
   const cave = await prepared(house, 2, 'map');
   const innCut = { ...(await images.cut(inn, GRID)), grid: GRID, drawLines: true };
   const letter = await prepared(house, 3, 'handout');
-  const portrait = await prepared(house, 4, 'handout');
+  const portrait = await prepared(house, 4, 'portrait');
   const rain = await sound(house, RAIN);
   const unused = await sound(house, 70);
   db.change((sql) => {
