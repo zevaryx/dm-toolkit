@@ -1,0 +1,35 @@
+/* Signing in, the welcome and the password. See docs/design/phase-7-interface.md. */
+.access-host { display: contents; }
+.access-card {
+  width: min(400px, 100%); display: flex; flex-direction: column; gap: var(--s2); padding: var(--s5);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r3); overflow-wrap: anywhere;
+}
+.access-card .field, .access-card p { margin: 0; }
+.access-card h1:focus:not(:focus-visible) { outline: none; }
+.access-card summary { min-height: 44px; padding-top: 10px; cursor: pointer; }
+.access-link { display: flex; align-items: center; min-height: 44px; color: var(--accent); font-weight: 600; }
+/* Stronger than the rule for all fields, which comes later. */
+input.sr[autocomplete="username"] { width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; }
+
+.pw-form { display: flex; flex-direction: column; gap: var(--s2); margin-top: var(--s2); }
+.pw-form .field, .pw-form p { margin: 0; }
+.pw-form .actions { margin: var(--s2) 0 0; }
+#password-setup .pw-back { margin-top: var(--s2); }
+.access-card code { white-space: nowrap; }
+
+#addresses { margin-top: var(--s2); overflow-wrap: anywhere; }
+#addresses p:last-child { margin-bottom: 0; }
+
+/* The page keeps its size behind the welcome, so that the map is drawn right when it shows. */
+#app[data-welcome] { position: relative; }
+#app[data-welcome] #play { position: absolute; inset: 52px 0 0; visibility: hidden; }
+#app[data-welcome] :is(.page-notice, #phones-asking, #handout-bar, #message-place) { display: none; }
+#welcome { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s4); display: flex; }
+/* Centred, and still all of it can be scrolled to. */
+#welcome .access-card { width: min(560px, 100%); height: max-content; margin: auto; gap: var(--s4); }
+#welcome h1 { margin: 0; }
+#welcome section > * + * { margin-top: var(--s2); }
+#welcome section h2 { margin: 0; font-size: var(--t-body); }
+.wc-address { user-select: all; -webkit-user-select: all; font-weight: 700; }
+.wc-address.alone { display: block; }
+@media (max-width: 359px) { .access-card, main#join { padding: var(--s3); } }

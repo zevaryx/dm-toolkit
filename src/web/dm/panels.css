@@ -361,3 +361,5 @@
 #campaign-file form { margin-top: 12px; }
 #campaign-file .pn-import { margin-top: 20px; }
 #campaign-file :is(.pn-note, .pn-error) { margin-top: 10px; }
+#campaign-file .pw-form { gap: var(--s2); }
+#campaign-file .pw-form .primary { color: var(--accent-ink); }

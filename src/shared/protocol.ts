@@ -234,6 +234,8 @@ export interface CampaignFileInfo {
   bytes: number; sounds: number; missingPictures: number; mapsLeftOut: number; freeBytes: number;
   /** A campaign from before the limit may have more than a file can hold. */
   players: number;
+  /** An export and an upload are refused until this device has given the password again. */
+  needsPassword: boolean;
 }
 /** From POST /api/campaign-file. */
 export interface ImportInfo {

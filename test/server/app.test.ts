@@ -127,8 +127,13 @@ test('join, session and sign-out', async (t) => {
   const { port, lines } = await appWithToken(t);
   const session = async (cookie = ''): Promise<unknown> =>
     JSON.parse((await http(port, 'GET', '/api/session', { headers: cookie ? { cookie } : {} })).body);
-  assert.deepEqual(await session(), { signedIn: false, reason: 'none' });
-  assert.deepEqual(await session('dmtk=old'), { signedIn: false, reason: 'expired' });
+  const out = { signedIn: false, way: 'code', isPublic: false, publicUrl: null };
+  const home = { dm: `http://127.0.0.1:${port}`, table: `http://127.0.0.1:${port}/table` };
+  const signedIn = {
+    signedIn: true, welcome: false, hasPassword: false, publicUrl: null, isPublic: false, version: 'unknown', install: 'source', home,
+  };
+  assert.deepEqual(await session(), { ...out, reason: 'none' });
+  assert.deepEqual(await session('dmtk=old'), { ...out, reason: 'expired' });
 
   const wrong = await post(port, '/api/join', { code: '12345', remember: true });
   assert.equal(wrong.status, 401);
@@ -139,16 +144,16 @@ test('join, session and sign-out', async (t) => {
   assert.equal(joined.status, 200);
   assert.deepEqual(JSON.parse(joined.body), { ok: true });
   const cookie = cookieOf(joined);
-  assert.deepEqual(await session(cookie), { signedIn: true });
+  assert.deepEqual(await session(cookie), signedIn);
 
   const dm = await openDm(port, cookie);
   const otherDevice = await openDm(port, await join6(port));
   const table = await openTable(port, { cookie });
-  const out = await http(port, 'POST', '/api/signout', { headers: { cookie, origin: `http://127.0.0.1:${port}` } });
-  assert.equal(out.status, 200);
-  assert.match(out.headers['set-cookie']?.[0] ?? '', /^dmtk=; .*Max-Age=0/);
+  const bye = await http(port, 'POST', '/api/signout', { headers: { cookie, origin: `http://127.0.0.1:${port}` } });
+  assert.equal(bye.status, 200);
+  assert.match(bye.headers['set-cookie']?.[0] ?? '', /^dmtk=; .*Max-Age=0/);
   assert.equal(await dm.closed(), 4401);
-  assert.deepEqual(await session(cookie), { signedIn: false, reason: 'expired' });
+  assert.deepEqual(await session(cookie), { ...out, reason: 'expired' });
   assert.deepEqual(await otherDevice.send(move(otherDevice, 1, 1)), { ok: true });
   assert.equal(table.closeCode, null);
 });
@@ -173,7 +178,7 @@ test('malformed and oversized bodies are refused', async (t) => {
   for (const body of ['', '{', '[]', 'null', '5', '{"code":"918273"}', '{"code":"918273","remember":1}']) {
     assert.equal((await post(port, '/api/join', body)).status, 400, body);
   }
-  assert.equal((await post(port, '/api/join', { code: CODE, remember: true, x: 'x'.repeat(1024) })).status, 413);
+  assert.equal((await post(port, '/api/join', { code: CODE, remember: true, x: 'x'.repeat(2048) })).status, 413);
   assert.equal((await post(port, '/api/join', '{}', { 'content-type': 'text/plain' })).status, 415);
   assert.equal((await post(port, '/api/join', { code: CODE, remember: false })).status, 200);
 });
@@ -521,7 +526,9 @@ test('with HTTPS, each listener keeps its own cookie and credential', async (t) 
   assert.equal(joined.status, 200);
   assert.match(joined.cookie, /^__Host-dmtk=.*; Secure/);
   const cookie = joined.cookie.split(';')[0] ?? '';
-  assert.deepEqual(JSON.parse((await https('GET', '/api/session', { cookie })).body), { signedIn: true });
+  const { signedIn, home } = JSON.parse((await https('GET', '/api/session', { cookie })).body);
+  assert.equal(signedIn, true);
+  assert.deepEqual(home, { dm: `https://127.0.0.1:${tlsPort}`, table: `http://127.0.0.1:${port}/table` });
 
   // A phone and a table get cookies for HTTPS only there.
   for (const [path, sent, name] of [['/api/play', { key: PHONE_KEY }, 'player'], ['/api/table', {}, 'table']] as const) {
@@ -581,7 +588,7 @@ test('with HTTPS, plain HTTP serves no DM functions to other computers', async (
   assert.equal((await http(port, 'GET', '/table')).body, 'table');
   assert.equal((await post(port, '/api/join', { code: CODE, remember: true })).status, 403);
   assert.deepEqual(JSON.parse((await http(port, 'GET', '/api/session', { headers: { cookie } })).body),
-    { signedIn: false, reason: 'none' });
+    { signedIn: false, reason: 'none', way: 'https', isPublic: false, publicUrl: null });
   const dm = new Client(port, 'dm', { cookie });
   assert.equal(await dm.closed(), 4401);
   assert.deepEqual(dm.raw, []);

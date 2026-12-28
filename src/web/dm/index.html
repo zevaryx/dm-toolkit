@@ -172,8 +172,10 @@
       <section class="section">
         <h3>Screens</h3>
         <ul id="screens"></ul>
+        <div id="addresses"></div>
       </section>
       <p class="section code-line">Join code <strong id="join-code"></strong></p>
+      <div id="password-setup" class="section" hidden></div>
       <section class="section">
         <div class="row">
           <button id="fit-open" type="button" aria-describedby="fit-state fit-why">Table fit</button>
@@ -219,12 +221,15 @@
       <div id="campaign" class="section"></div>
       <div id="backups" class="section"></div>
       <div id="campaign-file" class="section" hidden></div>
+      <div id="version" class="section" hidden></div>
       <button id="sign-out" type="button">Sign out this device</button>
       <p id="signout-error" class="error" role="alert"></p>
       </section>
       <section id="sheet" aria-labelledby="sheet-title" hidden></section>
     </div>
   </div>
+
+  <main id="welcome" hidden></main>
 
   <main id="fit" hidden>
     <p id="fit-waiting" class="notice warn" role="status" hidden></p>

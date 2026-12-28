@@ -232,6 +232,8 @@ It does not put monsters back. Monsters stay where they are, with their hit poin
 ## Campaign file
 A section in Setup, **Campaign file**: `One file with your maps, tokens, characters, notes, handouts and scenes, to take to another computer.`
 
+While there is a DM password, an export and an import ask for it first. See part C of [phase-7-interface.md](phase-7-interface.md).
+
 ### Export
 **Export campaign**, `About 240 MB, with the 6 sounds your scenes use.` Hint: `The file holds your private names and notes. Give it only to someone who may read them.`
 1. `Making the file… 40%` with **Cancel**. Other tabs keep working. The file holds the campaign as it was at the start.

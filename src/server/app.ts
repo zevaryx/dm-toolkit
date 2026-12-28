@@ -3,10 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import type { Install } from '../shared/access.ts';
+import { createAccessRoutes } from './access-http.ts';
+import { createAccess } from './access.ts';
 import { createAuth, newJoinCode } from './auth.ts';
 import { createCampaignExport } from './campaign-export.ts';
 import { createCampaignFileRoutes } from './campaign-file-http.ts';
@@ -21,15 +24,18 @@ import type { StaticFile } from './http.ts';
 import { createHandoutRoutes } from './handouts-http.ts';
 import { createImages } from './images.ts';
 import type { Images } from './images.ts';
-import { createConnectionLimit, lanAddresses } from './network.ts';
+import { createConnectionLimit, createHomeCheck, lanAddresses, markPublic } from './network.ts';
 import { createNoteRoutes } from './notes-http.ts';
 import { createPictureRoutes, loadArt } from './pictures-http.ts';
+import type { Hasher } from './password.ts';
 import { newPhoneKey } from './phones.ts';
 import { createPlayRoutes } from './play-http.ts';
 import { createPlayerHttp } from './player-http.ts';
+import { originAt } from '../shared/player-origin.ts';
 import { createPortraits } from './portraits.ts';
 import { createRulesRoutes } from './rules-http.ts';
 import { createRules } from './rules.ts';
+import { createRunning } from './running.ts';
 import { createSession } from './session.ts';
 import { createSetup } from './setup.ts';
 import type { SetupState } from './setup.ts';
@@ -38,7 +44,7 @@ import type { VideoCheck } from './sound-desk.ts';
 import { createSoundFiles } from './sound-files.ts';
 import type { SoundFiles } from './sound-files.ts';
 import { createSoundRoutes } from './sounds-http.ts';
-import { messageOf, openStore } from './store.ts';
+import { messageOf, openStore, openWelcome } from './store.ts';
 import type { StateFile } from './store.ts';
 import { createTiles } from './tiles.ts';
 import { createUploads } from './upload-http.ts';
@@ -46,11 +52,18 @@ import { createVideoChecker } from './video-check.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ANY_ADDRESS = '0.0.0.0';
+/** The proxy runs on this computer. */
+const PROXY_ADDRESS = '127.0.0.1';
 const RECEIVE_TIMEOUT_MS = 10_000;
 /** Open connections. Neither limit applies to the DM's own computer. */
 const MAX_CONNECTIONS_PER_ADDRESS = 50;
 const MAX_CONNECTIONS = 1000;
+/** The public door's own, so that the internet cannot use up the home's. */
+const MAX_PUBLIC_CONNECTIONS = 200;
+const PUBLIC_HTTPS_ONLY = 'max-age=2592000';
 const CLOSE_WAIT_MS = 500;
+/** What a home router gives out. */
+const IS_LAN = /^(10|172\.(1[6-9]|2\d|3[01])|192\.168)\./;
 /** How often port 0 may give a port whose neighbour is taken. */
 const PORT_TRIES = 20;
 
@@ -63,7 +76,23 @@ export interface AppOptions {
   port: number; dataDir: string; host?: string;
   /** Uses the next port too. */
   tls?: { cert: Buffer; key: Buffer; port: number };
+  /**
+   * The door for a proxy on this computer. `url` is what people open, such as
+   * https://dnd.example.com. Uses the next port too.
+   */
+  publicDoor?: { url: string; port: number };
+  /** Replaces what the app finds. */
+  homeAddress?: string;
+  /** A DM's page may tell which home address is the right one, for a container that cannot know. */
+  learnsAddress?: boolean;
+  version?: string;
+  /** How the app got here. Default: source. */
+  install?: Install;
   joinCode?: string; // tests only
+  /** Tests only. Default: scrypt. */
+  hash?: Hasher;
+  /** For how long a confirmed password counts. Tests only. */
+  confirmClock?(): number;
   /** The key in the code for phones. Tests only. */
   phoneKey?: string;
   /** Built pages. Default: dist/web. */
@@ -81,7 +110,16 @@ export interface App {
   port: number;
   /** Null without HTTPS. */
   tlsPort: number | null;
+  /** Null without a public address. */
+  publicPort: number | null;
   joinCode: string;
+  /** On the home network, the best one first. */
+  addresses: readonly string[];
+  hasPassword(): boolean;
+  /** For the first password of the public address. Null: not needed. */
+  setupUrl(): string | null;
+  /** The DM page for this computer's own browser. It may hold a key that signs in once. */
+  ownUrl(): string;
   /** The first one. A DM can make a new one. */
   phoneKey: string;
   close(): Promise<void>;
@@ -214,6 +252,14 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   const host = o.host ?? ANY_ADDRESS;
   const starterFile = (id: string): string => join(assetsDir, 'maps', `${id}.png`);
   const store = await openStore(o.dataDir, o.log);
+  const publicUrl = o.publicDoor?.url ?? null;
+  let password = await store.loadPassword();
+  if (password?.public && !publicUrl) {
+    // From now on it may cross the Wi-Fi unencrypted, so it may never open the public address again.
+    password = { ...password, public: false };
+    await store.savePassword(password);
+  }
+  const welcome = await openWelcome(o.dataDir, parts.isNew);
   const saved = await store.loadState();
   const soundFiles = createSoundFiles(o.dataDir, assetsDir);
   await openCampaign(db, parts.isNew, images, soundFiles, starterFile(SAMPLE_MAP.id), saved, o.log);
@@ -225,8 +271,8 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
 
   let port = o.port;
   let tlsPort = o.tls?.port ?? null;
-  const addresses = host === ANY_ADDRESS ? lanAddresses() : [host];
-  const tableHost = addresses[0] ?? 'localhost';
+  let publicPort = o.publicDoor?.port ?? null;
+  const addresses = o.homeAddress !== undefined ? [o.homeAddress] : host === ANY_ADDRESS ? lanAddresses() : [host];
 
   const state: SetupState = { fit: saved?.fit ?? null, lastTest: saved?.lastTest ?? null, textBothSides: saved?.textBothSides ?? true };
   const toFile = (change: Partial<SetupState> = {}): StateFile =>
@@ -244,10 +290,14 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   const newPortraits = createNewPortraits();
   const imports = createCampaignImports({ dataDir: o.dataDir, db, images, soundFiles, log: o.log });
   const session = createSession({
-    db, images, tiles, soundFiles, rules, portraits, newPortraits, imports, setup, joinCode, now: serverNow, checkVideo: o.checkVideo ?? videos.check,
+    db, images, tiles, soundFiles, rules, portraits, newPortraits, imports, setup, now: serverNow, checkVideo: o.checkVideo ?? videos.check,
     starterFile, log: o.log,
+    // Asked for each view. With a password the code opens nothing, so no screen should show one.
+    get joinCode() {
+      return access.hasPassword() ? '' : joinCode;
+    },
     phones: { saved: savedPhones, key: phoneKey, store, addresses, port: () => port },
-    tableUrl: () => `http://${tableHost}:${port}/table`,
+    tableUrl: () => `http://${addresses[0] ?? 'localhost'}:${port}/table`,
     onStorageLost: o.onFatal ?? ((error) => {
       throw error;
     }),
@@ -272,12 +322,45 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
     createRulesRoutes({ rules }),
     createCharacterRoutes({ images, uploads, portraits, newPortraits }),
     createCampaignFileRoutes({
+      auth, access: { needsConfirm: (deviceId) => access.needsConfirm(deviceId) },
       dataDir: o.dataDir, uploads, imports, campaignExport: createCampaignExport({ dataDir: o.dataDir, db, soundFiles }),
       beginJob: session.beginUpload, whyNoImport: session.whyNoImport,
     }),
   ];
 
   const connections = createConnectionLimit(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
+  const publicConnections = createConnectionLimit(MAX_PUBLIC_CONNECTIONS, MAX_PUBLIC_CONNECTIONS);
+  /** Apart, because nobody signs in on that port and strangers could fill it. */
+  const publicPlayerConnections = createConnectionLimit(MAX_PUBLIC_CONNECTIONS, MAX_PUBLIC_CONNECTIONS);
+  const isFromHome = createHomeCheck(o.log);
+
+  const access = createAccess({
+    auth, saved: password, publicUrl, hash: o.hash, now: o.confirmClock, log: o.log,
+    save: store.changePassword,
+    useLocalKey: (key) => running.use(key),
+    onPassword: () => running.dropKey(),
+    closeDevice: (id) => sockets.closeDevice(id),
+    info: {
+      version: o.version ?? 'unknown', install: o.install ?? 'source', isNew: welcome.isDue,
+      home() {
+        const [address] = addresses;
+        if (address === undefined) return null;
+        return {
+          dm: tlsPort === null ? `http://${address}:${port}` : `https://${address}:${tlsPort}`,
+          table: `http://${address}:${port}/table`,
+        };
+      },
+    },
+    learnAddress(address) {
+      if (!o.learnsAddress || o.homeAddress !== undefined || !IS_LAN.test(address) || addresses[0] === address) return;
+      const others = addresses.filter((other) => other !== address);
+      addresses.splice(0, addresses.length, address, ...others); // the phones' code reads the same list
+    },
+  });
+  const running = createRunning({ dataDir: o.dataDir, hasKey: !access.hasPassword(), log: o.log });
+  const accessRoutes = createAccessRoutes({
+    access, auth, closeDevice: (id) => sockets.closeDevice(id), endWelcome: welcome.end,
+  });
 
   function createServers(): Server[] {
     const plain = createHttpServer(SERVER_TIMEOUTS);
@@ -292,34 +375,71 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
 
   const servers = createServers();
   const playerServers = createServers();
-  const sockets = createSockets({ session, auth, build, tlsOn: o.tls !== undefined, log: o.log });
+  const sockets = createSockets({ session, auth, build, tlsOn: o.tls !== undefined, publicOn: access.publicOn, log: o.log });
   const http = createHttp({
-    files, auth, routes: [pictures, soundRoutes, noteRoutes, handoutRoutes, playRoutes, ...prepRoutes], log: o.log,
+    files, auth, routes: [pictures, soundRoutes, noteRoutes, handoutRoutes, playRoutes, ...prepRoutes, accessRoutes], access, log: o.log,
     saveDevices: () => store.saveDevices(() => auth.toFile()),
     closeDevice: sockets.closeDevice,
     tlsPort: () => tlsPort,
   });
   const player = createPlayerHttp({ files: parts.playerFiles, log: o.log });
+  function admitHome(socket: Socket): void {
+    if (isFromHome(socket)) connections.admit(socket);
+  }
   servers.forEach((server, i) => {
     const secure = i === 1;
-    server.on('connection', connections.admit);
+    server.on('connection', admitHome);
     server.on('request', (req: IncomingMessage, res: ServerResponse) => http.handle(req, res, secure));
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) =>
       sockets.upgrade(req, socket, head, secure));
   });
   playerServers.forEach((server, i) => {
-    server.on('connection', connections.admit); // one count for both
+    server.on('connection', admitHome); // one count for both
     server.on('request', (req: IncomingMessage, res: ServerResponse) => player.handle(req, res, i === 1));
     server.on('upgrade', player.upgrade);
     // Node's own answer would lack our headers.
     server.on('clientError', (_error, socket) => socket.destroy());
   });
 
+  /** The app and the player's page for the proxy. The browser's side of both is HTTPS. */
+  function createPublicServers(url: string): [Server, Server] {
+    const appHost = new URL(url).host;
+    const playerHost = new URL(originAt('https:', appHost, 1)).host;
+    const pair: [Server, Server] = [createHttpServer(SERVER_TIMEOUTS), createHttpServer(SERVER_TIMEOUTS)];
+    const [app, forPlayer] = pair;
+    for (const [server, name, limit] of [
+      [app, appHost, publicConnections], [forPlayer, playerHost, publicPlayerConnections],
+    ] as const) {
+      server.on('connection', (socket) => {
+        markPublic(socket, name); // first, since a socket without a mark counts as one from home
+        limit.admit(socket);
+      });
+      // Node's own answer would lack our headers.
+      server.on('clientError', (_error, socket) => socket.destroy());
+    }
+    app.on('request', (req, res) => {
+      res.setHeader('Strict-Transport-Security', PUBLIC_HTTPS_ONLY);
+      http.handle(req, res, true);
+    });
+    app.on('upgrade', (req, socket, head) => sockets.upgrade(req, socket, head, true));
+    forPlayer.on('request', (req, res) => {
+      res.setHeader('Strict-Transport-Security', PUBLIC_HTTPS_ONLY);
+      player.handle(req, res, true);
+    });
+    forPlayer.on('upgrade', player.upgrade);
+    return pair;
+  }
+  const publicServers = publicUrl === null ? null : createPublicServers(publicUrl);
+
   async function shutDown(): Promise<void> {
     sockets.close();
     await session.close();
-    const closed = [...servers, ...playerServers].filter((s) => s.listening).map(stopListening);
-    const impatient = setTimeout(connections.destroyAll, CLOSE_WAIT_MS);
+    const closed = [...servers, ...playerServers, ...(publicServers ?? [])].filter((s) => s.listening).map(stopListening);
+    const impatient = setTimeout(() => {
+      connections.destroyAll();
+      publicConnections.destroyAll();
+      publicPlayerConnections.destroyAll();
+    }, CLOSE_WAIT_MS);
     await Promise.all(closed);
     clearTimeout(impatient);
     await store.flush();
@@ -329,6 +449,7 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
     await images.close(); // ends a job that a command or an upload is waiting for
     videos.close();
     await shutDown();
+    await running.end();
     db.close(); // last, once no request can still add a map
   }
 
@@ -337,11 +458,20 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   try {
     if (plain && plainPlayer) port = await listenOnPair(plain, plainPlayer, o.port, host);
     if (secure && securePlayer && o.tls) tlsPort = await listenOnPair(secure, securePlayer, o.tls.port, host);
+    if (publicServers && o.publicDoor) {
+      publicPort = await listenOnPair(...publicServers, o.publicDoor.port, PROXY_ADDRESS);
+    }
   } catch (error) {
     await shutDown();
     throw error;
   }
 
+  await running.start(port);
+
   let closing: Promise<void> | null = null;
-  return { port, tlsPort, joinCode, phoneKey, close: () => (closing ??= close()) };
+  return {
+    port, tlsPort, publicPort, joinCode, phoneKey, addresses,
+    hasPassword: access.hasPassword, setupUrl: access.setupUrl, ownUrl: running.url,
+    close: () => (closing ??= close()),
+  };
 }

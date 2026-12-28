@@ -19,7 +19,11 @@ function raw(t: TestContext, port: number, text: string): { socket: Socket; got(
   socket.on('data', (chunk) => (got += chunk.toString()));
   socket.on('error', () => undefined);
   socket.write(text);
-  return { socket, got: () => got, closed: once(socket, 'close').then(() => Date.now() - started) };
+  // Not events.once, which fails on 'error': being cut off can also arrive as a reset.
+  const closed = new Promise<number>((resolve) => {
+    socket.once('close', () => resolve(Date.now() - started));
+  });
+  return { socket, got: () => got, closed };
 }
 
 /** Sends a little of the body every 100 ms. */

@@ -1,10 +1,11 @@
 /** Reads values out of database rows, which may come from a file somebody changed. */
 import type { SQLOutputValue } from 'node:sqlite';
+import { COMMAND } from './command.ts';
 
 export type Row = Record<string, SQLOutputValue>;
 
 export const UNREADABLE = 'The saved campaign could not be read. Nothing was deleted. ' +
-  'To use the last backup, run: npm start -- --restore latest';
+  `To use the last backup, run: ${COMMAND} --restore latest`;
 
 export class Unreadable extends Error {
   constructor(cause: unknown) {

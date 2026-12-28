@@ -1,0 +1,85 @@
+# D&D DM Toolkit on a Linux home server.
+#
+#   docker compose up -d        start
+#   docker compose logs app     see the addresses and the join code
+#   docker compose down         stop. Your maps and sounds are kept.
+#   docker compose pull && docker compose up -d      update
+#
+# Nothing here needs changing. The settings you can put in a file called .env
+# beside this one are in env.example.
+
+name: dm-toolkit
+
+services:
+  app:
+    image: ${DMTK_IMAGE:-ghcr.io/zevaryx/dm-toolkit}:${DMTK_VERSION:-latest}
+    # Uses the server's ports 3000 and 3001 directly. So the app finds the home
+    # address by itself, sees who really connects, and the server's firewall applies.
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      # Empty, and so not used, unless DMTK_PUBLIC_NAME is set.
+      DMTK_PUBLIC_URL: ${DMTK_PUBLIC_NAME:+https://${DMTK_PUBLIC_NAME}}
+      DMTK_HOME_ADDRESS: ${DMTK_HOME_ADDRESS:-}
+    volumes:
+      - data:/data
+
+  # For a public https:// address. Only starts with COMPOSE_PROFILES=public.
+  # Uses the server's ports 80, 443 and 444.
+  caddy:
+    image: caddy:2
+    profiles: [public]
+    network_mode: host
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      DMTK_PUBLIC_NAME: ${DMTK_PUBLIC_NAME:-}
+    # Without a name, say so and do not start.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$DMTK_PUBLIC_NAME" ]; then
+          echo 'The public address needs a name. In the file .env, add a line such as DMTK_PUBLIC_NAME=dm.example.org, then run: docker compose up -d' >&2
+          exit 1
+        fi
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      # Certificates. Kept, so that they are not asked for again and again.
+      - caddy-data:/data
+      - caddy-config:/config
+
+configs:
+  caddyfile:
+    # "admin off": the admin port would be open to every program on the server.
+    content: |
+      {
+      	admin off
+      }
+      ${DMTK_PUBLIC_NAME:-} {
+      	reverse_proxy 127.0.0.1:3080
+      }
+      # The page around YouTube's player.
+      ${DMTK_PUBLIC_NAME:-}:444 {
+      	reverse_proxy 127.0.0.1:3081
+      }
+
+volumes:
+  data:
+    name: dm-toolkit-data
+  caddy-data:
+    name: dm-toolkit-caddy-data
+  caddy-config:
+    name: dm-toolkit-caddy-config

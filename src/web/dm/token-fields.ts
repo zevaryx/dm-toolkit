@@ -52,7 +52,7 @@ export const hpField = (): Field =>
 
 export const artField = (onPick: () => void): Choice<string> =>
   choice<string>('Picture', STARTER_TOKENS.map(({ id, name }) => ({
-    value: id, text: name, picture: h('img', { src: artUrl(id), alt: '', width: 48, height: 48 }),
+    value: id, text: name, picture: h('img', { loading: 'lazy', src: artUrl(id), alt: '', width: 48, height: 48 }),
   })), 'pn-art-grid', onPick);
 
 /** Says what is wrong and puts the focus there. */

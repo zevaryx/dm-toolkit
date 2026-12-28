@@ -9,7 +9,7 @@ import type { Command, Role, ServerMessage, View } from '../shared/protocol.ts';
 import { deviceCookie } from './auth.ts';
 import type { Auth } from './auth.ts';
 import { mayActAsDm, passesGuard, splitUrl } from './http.ts';
-import { callerOf } from './network.ts';
+import { callerFrom, limitKey, publicHostOf } from './network.ts';
 import type { Actor, Session, Urgency } from './session.ts';
 import { messageOf } from './store.ts';
 
@@ -70,7 +70,11 @@ interface Conn {
 }
 
 export interface SocketsOptions {
-  session: Session; auth: Auth; build: string; tlsOn: boolean;
+  session: Session; auth: Auth; build: string;
+  /** There is an HTTPS server of our own. */
+  tlsOn: boolean;
+  /** The public door has its password. Asked each time, since that can begin while the app runs. */
+  publicOn?(): boolean;
   log(line: string): void;
 }
 export interface Sockets {
@@ -111,7 +115,7 @@ function parseRole(v: string | null): Role | null {
 }
 
 export function createSockets(o: SocketsOptions): Sockets {
-  const { session, auth } = o;
+  const { session, auth, publicOn = () => false } = o;
   const conns = new Set<Conn>();
   function createWss(role: Role): WebSocketServer {
     // closeTimeout is missing from @types/ws.
@@ -291,7 +295,7 @@ export function createSockets(o: SocketsOptions): Sockets {
   }
 
   const actorOf = (conn: Conn): Actor =>
-    ({ kind: 'screen', role: conn.role, connId: conn.id, clientId: conn.clientId });
+    ({ kind: 'screen', role: conn.role, connId: conn.id, clientId: conn.clientId, deviceId: conn.credentialId });
 
   /** Notes that the client is alive. False, after closing it, if it sends too much. */
   function hear(conn: Conn): boolean {
@@ -363,7 +367,7 @@ export function createSockets(o: SocketsOptions): Sockets {
 
   function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, secure: boolean): void {
     if (closing) return refuse(socket, '503 Service Unavailable');
-    const caller = callerOf(req.socket);
+    const caller = callerFrom(req);
     if (!caller) return void socket.destroy();
     if (!passesGuard(req, secure, true)) return refuse(socket, '403 Forbidden');
     const { path, query } = splitUrl(req);
@@ -372,15 +376,19 @@ export function createSockets(o: SocketsOptions): Sockets {
     const role = parseRole(params.get('role'));
     const clientId = params.get('client');
     if (!role || !isClientId(clientId)) return refuse(socket, '400 Bad Request');
+    const isPublic = publicHostOf(req.socket) !== null;
+    // Tables and phones must use the home network. No cookie is read for them.
+    if (isPublic && role !== 'dm') return refuse(socket, '403 Forbidden');
     // After the guard, so a hostile website cannot use up a phone's allowance.
-    if (!caller.own && !countUpgrade(role, caller.address)) return refuse(socket, '429 Too Many Requests');
+    if (!caller.own && !countUpgrade(role, limitKey(caller.address))) return refuse(socket, '429 Too Many Requests');
 
     const cookies = req.headers.cookie;
     const who: Newcomer = { role, clientId, ...caller, credentialId: null, tableHash: null };
     switch (role) {
       case 'dm': {
         const device = auth.check(cookies, secure);
-        if (!device || !('id' in device) || !mayActAsDm(caller, secure, o.tlsOn)) {
+        const mayBeDm = isPublic ? publicOn() : mayActAsDm(caller, secure, o.tlsOn || publicOn());
+        if (!('id' in device) || !mayBeDm) {
           return turnAway(wss.dm, req, socket, head, CLOSE.signedOut);
         }
         who.credentialId = device.id;

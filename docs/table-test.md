@@ -1,6 +1,6 @@
 # Table test
 
-Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase 2, steps 13 to 20 try phase 3 (sound), steps 21 to 27 try phase 4 (fights, handouts and notes), steps 28 to 38 try phase 5 (player phones, and text for a TV), and steps 39 to 43 try phase 6 (characters, portraits, scenes and the campaign file). Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
+Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase 2, steps 13 to 20 try phase 3 (sound), steps 21 to 27 try phase 4 (fights, handouts and notes), steps 28 to 38 try phase 5 (player phones, and text for a TV), steps 39 to 43 try phase 6 (characters, portraits, scenes and the campaign file), and steps 44 to 48 try phase 7 (installing, the password and a home server). Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
 
 **Before you start**
 
@@ -14,6 +14,7 @@ Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase
 - For steps 21 to 27, also have a revealed map at the table with two players and two monsters on it, and a YouTube link added on the **Sound** tab.
 - For steps 28 to 38, also have a revealed map at the table with a player token for each player, at least two players with their own phones, an iPhone on iOS 16 if someone has one, and a mouse on the table computer.
 - For steps 39 to 43, also have your own character on D&D Beyond (exported with **Manage**, then **Export to PDF**), two maps with grids, a player token, a music and an ambience sound, a handout, an approved player phone, and a second computer with the app installed.
+- For steps 44 to 48, do not use `npm start`: stop that copy first. Have a published release, a Windows computer or Mac that never had the app, and a DM who has not used it. For steps 47 and 48, also a Linux home server with Docker, and for step 48 a domain name and access to your router.
 
 ## 1. Laptop and phones open the app
 
@@ -384,6 +385,46 @@ Nobody has yet judged by ear whether these are good enough.
 
 **If it fails, write down:** both computers' systems, the size of the file, what was missing or different, and any message.
 
+## 44. Install from the instructions alone
+
+**Do:** Give the other DM only the [install guide](install.md). Let them install, start the app, and get the table page and their phone connected. Do not help.
+
+**Expect:** They manage it. On Windows, the SmartScreen and network questions look as the guide says. The browser opens on the welcome page without a code, and **Start playing** closes it.
+
+**If it fails, write down:** the system and its version, where they stopped, and the exact words on screen.
+
+## 45. Password
+
+**Do:** Set a password in **Setup**. Sign in on a phone. On another device, type a wrong password five times. Then close the app, [reset the password](install.md#forgot-the-password) and start again.
+
+**Expect:** The phone signs in with the password. After five wrong tries the device has to wait. After the reset, the app asks for a join code and the maps are still there.
+
+**If it fails, write down:** the step, the device and the exact words.
+
+## 46. Update and move
+
+**Do:** Add a map, then [update](install.md#update) the app (installing the same version again also counts). If you have data from `npm start`, [move it](install.md#move-your-data) to the installed app.
+
+**Expect:** Everything is still there, and phones that were signed in stay signed in.
+
+**If it fails, write down:** the system, the two versions, what was missing and any message.
+
+## 47. Home server
+
+**Do:** Follow the [self-host guide](self-host.md) up to **Password**. Connect the table and a player phone. Restart the server. [Back up to a file](self-host.md#back-up-to-a-file).
+
+**Expect:** The logs show the server's home address and a join code. After the restart the app is back by itself with the same maps. The backup file is made.
+
+**If it fails, write down:** the server's system, `docker compose version`, and the last lines of `docker compose logs app`.
+
+## 48. Public address
+
+**Do:** Follow [Public address](self-host.md#public-address). Set the password with the setup link. Then sign in on a phone with Wi-Fi off, open `/table` at the public address, and sign in at home with the public name.
+
+**Expect:** The DM page works from outside. `/table` says `This works only at home`. At home the public name loads, with a local DNS entry if needed. The table screen and player phones still work on the home addresses.
+
+**If it fails, write down:** the router, what failed (mobile data or Wi-Fi), and the logs of `app` and `caddy` without the setup link.
+
 ## Results
 
 Copy this and fill it in.
@@ -447,6 +488,11 @@ iPhone and browser:
 41. Start a scene:                   pass / fail -
 42. Undo a scene start:              pass / fail -
 43. Export and import:               pass / fail - file size
+44. Install from the instructions:   pass / fail - system
+45. Password, wait and reset:        pass / fail -
+46. Update and move keep data:       pass / fail -
+47. Home server and backup file:     pass / fail -
+48. Public address:                  pass / fail / not used -
 
 Notes:
 ```
