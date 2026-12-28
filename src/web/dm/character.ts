@@ -11,7 +11,7 @@ import { setText } from './dom.ts';
 import { creature, hpWords } from './hp-change.ts';
 import type { Creature } from './hp-change.ts';
 import {
-  errorLine, errorText, h, ignoreSecondPress, oneAtATime, pressButton, TOKEN_DELETED, uid,
+  errorLine, errorText, h, icon, ignoreSecondPress, oneAtATime, pressButton, TOKEN_DELETED, uid,
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
 import { openSheet, wayBack } from './sheet.ts';
@@ -200,7 +200,8 @@ export function createCharacter(ctx: DmContext): { open(tokenId: string): void }
   // ---- Updating
 
   const checkLine = h('p', { class: 'ch-check', tabindex: -1 });
-  const other = h('p', { class: 'pn-warning' });
+  const otherWords = h('span');
+  const other = h('p', { class: 'pn-warning', id: uid() }, icon('warn'), otherWords);
   const rows = h('div', { class: 'ch-changes', role: 'group', 'aria-label': 'What is different' });
   const updateProblem = errorLine();
   const accept = pressButton('Update', { look: 'primary' }, oneAtATime(async () => sendUpdate()));
@@ -249,7 +250,10 @@ export function createCharacter(ctx: DmContext): { open(tokenId: string): void }
     const isSame = list.length === 0;
     setText(checkLine, isSame ? 'Nothing to update. The app already has these details.' : 'Check this, then press Update.');
     const stranger = otherName(draft, known(current.tokenId), one.name);
-    setText(other, stranger === null ? '' : `This PDF is for "${stranger}". You are updating ${one.name}.`);
+    setText(otherWords, stranger === null ? '' : `This PDF is for "${stranger}". You are updating ${one.name}.`);
+    other.hidden = stranger === null;
+    if (stranger === null) accept.removeAttribute('aria-describedby');
+    else accept.setAttribute('aria-describedby', other.id);
     accept.hidden = isSame;
     accept.disabled = !ctx.live() || !list.some(({ key }) => boxes.get(key)?.input.checked);
     setText(back.lastElementChild ?? back, isSame ? 'Back' : 'Cancel');

@@ -421,7 +421,8 @@ export interface DmView {
   characters: DmCharacter[];
   scenes: DmScenes;
   /** Not null: a campaign file takes the place of this campaign, and all changes are refused. */
-  importing: { percent: number } | null;
+  /** `cancelled`: it was told to stop, which may come too late. */
+  importing: { importId: string; percent: number; cancelled: boolean } | null;
 }
 export type View = DmView | TableView | PlayerView;
 

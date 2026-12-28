@@ -106,7 +106,7 @@ test('while the table view is locked, Undo of a scene is off and says why, in th
   const inList = button(dm.maps, 'Undo');
   assert.deepEqual([await isOff(inMessage), await isOff(inList)], [false, false]);
   await s.client.must({ name: 'table.lock', locked: true });
-  await seen(dm.maps, 'Start and Undo are off. Unlock the table view first.');
+  await seen(dm.maps, 'Start is off for scenes on other maps, and so is Undo. Unlock the table view first.');
   await dm.message.getByText(/^"Ambush" started\..* Unlock the table view first\.$/).waitFor();
   assert.deepEqual([await isOff(inMessage), await isOff(inList)], [true, true]);
   await sleep(700);
@@ -127,7 +127,7 @@ test('while the table view is locked, Undo of a scene is off and says why, in th
   await press(dm.maps, 'Start: Ambush');
   await inList.waitFor();
   assert.equal(await isOff(inList), false);
-  await seen(dm.maps, 'Start is off. Unlock the table view first.');
+  await seen(dm.maps, 'Start is off for scenes on other maps. Unlock the table view first.');
   await sleep(700);
   await inList.click();
   await until(() => s.client.view().scenes.started === null, 'the Undo');

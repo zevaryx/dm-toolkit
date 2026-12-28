@@ -47,7 +47,7 @@ test('a portrait shows for the DM under its own path and for players under its a
   let isThere = true;
   const r = await campaignRig(t, undefined, {}, {
     portraits: {
-      sync: async () => undefined, get: () => null, forgetAll: () => undefined,
+      sync: async () => false, get: () => null, forgetAll: () => undefined,
       artFor: (id) => (isThere && id === portraitId ? 'portrait/address' : null),
       state: () => (isThere ? 'ok' : 'missing'),
     },
@@ -86,10 +86,28 @@ test('during an import all changes are refused and the DM sees how far it is; th
   const views: DmView['importing'][] = [];
   r.session.onChange(() => views.push(r.view().importing));
   assert.deepEqual(await r.dm({ name: 'campaign.import', importId: 'file' }), { ok: true, count: 3 });
-  assert.deepEqual(during, [{ percent: 40 }, { ok: false, error: 'busy' }, null, 'busy']);
-  assert.deepEqual([views[0], views.at(-1)], [{ percent: 0 }, null]);
+  assert.deepEqual(during, [{ importId: 'file', percent: 40, cancelled: false }, { ok: false, error: 'busy' }, null, 'busy']);
+  assert.deepEqual([views[0], views.at(-1)], [{ importId: 'file', percent: 0, cancelled: false }, null]);
   assert.deepEqual(r.view().campaign, { edition: '2024', playersMayMove: true, showBloodied: true });
   await ok(r.dm({ name: 'campaign.moves', allowed: false }));
+});
+
+test('any DM device can stop an import, and all see that it was told to', async (t) => {
+  const seen: DmView['importing'][] = [];
+  const r = await importRig(t, async (_id, onPercent) => {
+    onPercent(40);
+    const { importId } = r.view(DM2).importing ?? {};
+    await ok(r.dm2({ name: 'campaign.import-forget', importId: 'another' }));
+    seen.push(r.view().importing);
+    await ok(r.dm2({ name: 'campaign.import-forget', importId: importId ?? '' }));
+    onPercent(50);
+    seen.push(r.view().importing);
+    return { ok: false, error: 'import-failed' };
+  });
+  r.session.dmJoined(DM2.connId, DM2.clientId);
+  await fails(r.dm({ name: 'campaign.import', importId: 'file' }), 'import-failed');
+  assert.deepEqual(seen, [{ importId: 'file', percent: 40, cancelled: false }, { importId: 'file', percent: 50, cancelled: true }]);
+  assert.equal(r.view().importing, null);
 });
 
 test('an import that is refused or fails leaves the campaign, and one is not begun while something else runs', async (t) => {

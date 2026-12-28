@@ -19,7 +19,7 @@ Extends the [phase 1](phase-1-interface.md), [phase 2](phase-2-interface.md), [p
 
 ## Placement
 - **Tabs stay as they are.** A seventh would leave 45 px for each at 320 px, too narrow for `Initiative`.
-- **Rules:** a 44 px book icon at the right end of the header, always in the same place. **1 asking** stands to its left. Under 400 px, while a phone is asking, `Connected` and `Table locked` show only their icons and keep their names for screen readers. Any other connection state keeps its words. The button is hidden during the grid steps and table fit.
+- **Rules:** a 44 px book icon at the right end of the header, always in the same place. **1 asking** stands to its left. Under 400 px, while a phone is asking, `Connected` and `Table locked` show only their icons and keep their names for screen readers. Any other connection state keeps its words. On a phone held sideways the Map tab has the tools left of the book, and **1 asking** beside `Connected`; under 820 px the two words there are icons at all times. The button is hidden during the grid steps and table fit.
 - Rules, a stat block and a character open as the small screen of phase 4: a sheet on a phone, in place of the panel on a laptop.
 - **Scenes:** the first of three choices at the top of the Maps tab: **Scenes** / **Maps** / **Handouts**.
 - **Characters:** in **Add token** and in a player's details.
@@ -44,7 +44,7 @@ From the top: heading **Rules** and **Close**, then:
 3. The list. A row has the name and one line: `Monster · Challenge 1/4`, `Spell · Level 3`, `Condition`, `Item · Weapon`, `Item · Rare`.
 4. At the end: `2024 rules. Change this in Setup.` and **About these rules**.
 
-- The list changes while typing. Names that begin with the typed text come first, then names with a word that does, then the rest. Capitals, accents and apostrophes do not matter.
+- The list changes while typing, so Enter in the field only closes a phone's keyboard. Names that begin with the typed text come first, then names with a word that does, then the rest. Capitals, accents and apostrophes do not matter.
 - At most 50 rows, then **Show 50 more**.
 - Nothing typed, `Everything`: **Last opened**, up to 8 entries on this device. The first time: `Type a name, or choose what to show.` With another choice: the whole list by name.
 - Nothing found: `Nothing called "beholder" in the 2024 rules. The app has only the free rules, not everything from the books.` With a choice other than Everything, also **Search everything**.
@@ -107,12 +107,13 @@ Both documents ask for no other credit to Wizards.
 
 After a PDF: `Reading the PDF…`, then the same form, filled in, under the line `Check this, then press Add.`
 1. **Name**, up to 12 characters. If it was longer: `Shortened from "Thorin Oakenshield". Players see this name.`
-2. **Picture:** the starter set, chosen by class, and **Choose a portrait**.
+2. **Picture:** only the one that is chosen, by class at first, such as `Picture: Bard`, so that the numbers to check come soon. **Change picture** opens the starter set and **Choose a portrait**. Without a PDF these show at once.
 3. **Maximum hit points**, **Armor class**, **Speed**, **Initiative**, **Passive Perception**.
 4. **Class and level**, one text field, up to 60 characters, for example `Fighter 3, Wizard 2`.
 5. **Strength** to **Charisma**, six number fields, two across. The modifier shows beside each.
 6. **Size**, as now. **Cancel**, **Add**.
 
+- What is typed while the PDF is read stays, and the focus stays in that field.
 - Only **Name** is required. A field that was not found is empty and says `Not found in the PDF. Type it or leave it empty.`
 - Current hit points start at the maximum.
 - A wrong number: `Enter a whole number from 1 to 30.`, with that field's own limits.
@@ -120,7 +121,7 @@ After a PDF: `Reading the PDF…`, then the same form, filled in, under the line
 ### Portrait
 - **Choose a portrait** (`PNG, JPEG or WebP, up to 30 MB. Players see this picture.`), then `Uploading… 40%` and the errors of phase 2.
 - **Place the portrait:** the picture under a round window. Drag it, or use the pad of phase 2. **Zoom in**, **Zoom out**, or pinch. It starts at the largest square that fits, near the top, where a face usually is. **Cancel** / **Use this**.
-- A player's details gain **Change picture** beside the big picture. It offers the starter set and a portrait. The old picture stays until **Use this**.
+- A player's details gain **Change picture** beside the big picture. It offers the starter set and a portrait. The old picture stays until **Use this**. **Cancel** or **Close** while placing goes back to that choice, with what was picked in it.
 - Picture missing on the computer: a starter picture shows everywhere, and the details say `Portrait missing. Choose it again.`
 
 ### Character screen
@@ -143,7 +144,7 @@ After the PDF is read, a list of only what differs, each with a tick box, all ti
 **Cancel** / **Update**. Then `Kira updated.`
 - **Current hit points keep the damage taken.** When the maximum rises by 8, the current number rises by 8. When it falls, the current number drops only if it is above the new maximum. At 0 it stays 0. Temporary hit points stay. The number in the PDF for current hit points is not used, since the app knows better.
 - Name and picture never change by an update. A fight's order does not change.
-- Another name in the PDF: `This PDF is for "Bryn Ashdown". You are updating Kira.` It does not stop the update.
+- Another name in the PDF: `This PDF is for "Bryn Ashdown". You are updating Kira.`, with a warning icon and as the description of **Update**. It does not stop the update.
 - No difference: `Nothing to update. The app already has these details.`
 
 ### Errors
@@ -178,11 +179,11 @@ Heading **Scenes**, **Add scene**, `Players do not see scene names.` Rows, in th
 3. **Sound:** **Leave as it is** (default) / **Change it**. The second one shows:
    - **Use what is playing now**, which fills in the rest. Off when nothing plays.
    - **Music**, a menu, `No music` first.
-   - **Ambience**, a menu that adds a row, up to 6, each with **Remove**.
+   - **Ambience**, a menu with **Add** beside it, which adds a row, up to 6, each with **Remove**. Choosing alone adds nothing, since the arrow keys change a closed menu. **Add** keeps the focus. Saved before **Add** was pressed: `"Rain" is chosen and not added. Press Add, or choose nothing there.`
    - **Music volume** and **Ambience volume**, as in the Sound tab.
    - `No music and no ambience: Start makes it quiet.`, when true.
 4. **Handout**, a menu, `No handout` first. Hint: `It covers the map until you take it down.`
-5. **Cancel**, **Save**. Only a name and a map are needed. `Enter a name.` / `Choose a map.`
+5. **Cancel**, **Save**, always in view. Only a name and a map are needed. `Enter a name.` / `Choose a map.`
 
 The menus work without a table computer, so sound can be prepared in silence. Only one YouTube video can be in a mix: `Only one YouTube video can play at a time.`
 
@@ -194,7 +195,7 @@ One tap, with no question in the ordinary case:
 4. The sound changes with the usual fades. A sound that already plays goes on without a break. Effects are left alone.
 5. A handout or the code for phones at the table is taken down. The scene's own handout is shown, if it has one.
 
-Then a message at the top: `"Ambush" started. Kira and Tom came along.` **Undo**. If nothing is revealed: `Everything on this map is hidden. Use Areas to reveal part of it.`
+Then a message at the top: `"Ambush" started. Kira and Tom came along.` **Undo**. If nothing is revealed: `Everything on this map is hidden. Use Areas to reveal part of it.` What was wrong with the last start also stays under `Started "Ambush" at 20:14.` in the list, on the device that started it.
 
 **This is a second exception to the two-step rule.** The choice was made when the scene was prepared. An accident is made unlikely, and easy to put right:
 - **Start** is only in this list, never on the Map tab or in a message.
@@ -211,10 +212,12 @@ Then a message at the top: `"Ambush" started. Kira and Tom came along.` **Undo**
 - In a hidden area: `Kira is in a hidden area.` Too big or map full: the scene starts, and the phase 2 words are added.
 - Their places on the old map stay. **Place players here** in Tokens still brings the others.
 
-**Starting a scene again** does the same and does not put monsters back. Monsters stay where they are, with their hit points. The party often returns to a place, and the dead should stay dead. A second tap could otherwise wipe out a fight. To play a scene fresh, restore a backup or delete the old monsters.
+**Starting a scene again**, or on two devices at once, does the same. While it is still on, **Undo** on any device leads back to what was there before the first start, and players who came along later leave too.
+
+It does not put monsters back. Monsters stay where they are, with their hit points. The party often returns to a place, and the dead should stay dead. A second tap could otherwise wipe out a fight. To play a scene fresh, restore a backup or delete the old monsters.
 
 **Start is off, with its reason in words**
-- Locked table view: `Start is off. Unlock the table view first.` with **Unlock table view** at the top of the list. The lock protects marker writing, so Start never opens it. A scene whose map is already at the table can start, since the view does not move.
+- Locked table view: `Start is off for scenes on other maps. Unlock the table view first.`, or `Start is off for scenes on other maps, and so is Undo. …`, with **Unlock table view** at the top of the list. The lock protects marker writing, so Start never opens it. A scene whose map is already at the table can start, since the view does not move.
 - `Grid not set` / `Its map was deleted. Edit the scene to choose another.`
 - `Finish table fit first.` / `Not available during the load test.`
 
@@ -243,7 +246,7 @@ A section in Setup, **Campaign file**: `One file with your maps, tokens, charact
 **Import campaign**, `This replaces your campaign. A backup is made first.`
 1. Choose a file. `Uploading… 40%` with **Cancel**; on a phone also `Keep this phone unlocked until the upload ends.` Then `Checking the file…` Nothing has changed yet.
 2. `Replace your campaign with this file from 3 May, 19:40? It has 12 maps, 30 tokens, 8 handouts and 5 scenes. Sound stops, and the table may show a different map. A backup of now is made first, so you can go back with Restore.` **Keep current** (default) / **Replace**.
-3. `Importing… 60%` with **Cancel**, on the device that started it. `Cancelling…`, then `Import cancelled. Nothing was changed.`, or, when it was done already, `It was too late to cancel.` before the words of step 4. Every DM device shows `A campaign is being imported.`, and changes are off.
+3. `Importing… 60%` with **Cancel**, on the device that started it. `Cancelling…`, then `Import cancelled. Nothing was changed.`, or, when it was done already, `It was too late to cancel.` before the words of step 4. Every DM device shows `A campaign is being imported.`, and changes are off. Another device, or this one after a reload, has **Cancel** beside that, with the same results; meanwhile all show `Cancelling the import…`.
 4. `Campaign imported. To go back, restore the backup "Before import".`
 
 - Sounds in the file are added to the library. Your own stay, and the same sound is not added twice. No room: `Your sound library is full. 3 sounds were left out.`
@@ -257,7 +260,7 @@ A section in Setup, **Campaign file**: `One file with your maps, tokens, charact
 - `This file was made by a newer version of the app. Update the app on this computer, then try again.` An older file is updated without a word.
 - `Not enough free disk space on the computer running the app. The import needs 480 MB, and 90 MB is free.` This is checked before the upload, again before replacing.
 - `The backup could not be made, so nothing was imported. Free some disk space, then try again.`
-- After these two, when they come while replacing, **Try again** asks the question of step 2 again. The file need not be sent again.
+- After these two, or when something else runs or the table view was locked meanwhile, **Try again** asks the question of step 2 again. The file need not be sent again.
 - `The upload stopped. Try again.`
 - `The import failed. Your campaign is as it was.`
 
@@ -275,10 +278,11 @@ If the page loses the app during step 3: `The connection was lost. Check the map
 - **Focus:** an opened entry focuses its heading. Back returns to the row or button that opened it. After **Start** it goes to the map on a phone and stays on **Start** on a laptop. After **Undo** and Delete it goes to the Scenes heading. **Up** and **Down** behave as in Change order. After a PDF it goes to `Check this, then press Add.`, after an error to the button that failed.
 - **Structure:** real headings in every entry, so a screen reader can jump to Actions. Tables have header cells. A box that scrolls sideways takes the focus and has a name.
 - **Names:** `Rules`, `Fireball, spell, level 3`, `Stat block: Goblin 1`, `Read about Prone`, `Start: Ambush`, `More: Ambush`, `Move Ambush up`, `Portrait, drag or use the arrows`, `Remove Rain from this scene`. Dashes in numbers are read as `minus 1`.
-- **Announced politely:** `12 found.` once typing pauses, the result of Start with who came along, updates, and progress only at the start, each quarter and the end.
+- **Announced politely:** `12 found.` once typing pauses, the result of Start with who came along, updates, `Rain added.`, and progress only at the start, each quarter and the end.
 - `Now`, missing, not found and off are words or icons, never colour alone.
 - Fields not found in the PDF have their hint tied to them. They are not marked as errors.
-- At 200% text the abilities go two across or one, rows wrap, and the bottom buttons stay in view.
+- The progress bar is named `Upload` until the file is checked, then `Import`.
+- At 200% text the abilities go two across or one, rows and choices wrap, and the bottom buttons stay in view.
 
 ## Data needed
 **To the DM page**

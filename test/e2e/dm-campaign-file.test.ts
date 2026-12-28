@@ -8,7 +8,7 @@ import type { Browser, Page } from 'playwright';
 import { busyCampaign, openHouse, packFile, unpackFile } from '../server/campaign-file-rig.ts';
 import { wire } from './helpers.ts';
 import type { Wire } from './helpers.ts';
-import { button, isFocused, LAPTOP, NARROW, openDm, PHONE, press } from './info-rig.ts';
+import { button, isFocused, isOff, LAPTOP, NARROW, openDm, PHONE, press } from './info-rig.ts';
 import type { Dm } from './info-rig.ts';
 import { sleep, startBrowser, startDmClient, startServer, tempDir, until } from './real-helpers.ts';
 import type { Server } from './real-helpers.ts';
@@ -154,12 +154,26 @@ test('every refusal says what is wrong and that nothing was changed', { timeout:
   assert.equal(await again.isVisible(), false);
   assert.equal(commands.filter(({ name }) => name === 'campaign.import').length, 7);
 
+  // The same while something else runs, or while the table view is locked: then once it is unlocked.
+  for (const error of ['busy', 'table-locked'] as const) {
+    await sleep(550);
+    failNext('campaign.import', error);
+    await choose(dm, good);
+    await press(dm.dialog, 'Replace');
+    await again.waitFor();
+    await sleep(550);
+    await again.click();
+    await press(dm.dialog, 'Replace');
+    await says(dm, 'Campaign imported. To go back, restore the backup "Before import".');
+  }
+
   // Cancel, in time and too late.
   await sleep(550);
   hold('campaign.import');
   await choose(dm, good);
   await press(dm.dialog, 'Replace');
   await says(dm, 'Importing… 0%');
+  await section(dm).getByRole('progressbar', { name: 'Import' }).waitFor();
   await press(section(dm), 'Cancel');
   await says(dm, 'Cancelling…');
   await press(section(dm), 'Cancel');
@@ -208,6 +222,7 @@ test('an upload shows how far it is and can be cancelled, and an export that can
   await choose(dm, path);
   await says(dm, /^Uploading… [1-9]\d*%$/);
   await says(dm, 'Keep this phone unlocked until the upload ends.');
+  await section(dm).getByRole('progressbar', { name: 'Upload' }).waitFor();
   assert.ok(await isFocused(button(section(dm), 'Cancel')));
   await press(section(dm), 'Cancel');
   await says(dm, 'Upload cancelled. Nothing was changed.');
@@ -232,5 +247,62 @@ test('an upload shows how far it is and can be cancelled, and an export that can
   await client.must({ name: 'token.delete', tokenId });
   await says(dm, 'About 5 MB, with the 1 sound your scenes use.');
   assert.equal(await button(section(dm), 'Export campaign').isEnabled(), true);
+  assert.deepEqual(dm.problems, []);
+});
+
+test('another device, or this one after a reload, can cancel an import; a view that says so is all it needs', { timeout: 60_000 }, async (t) => {
+  const server = await startServer(t);
+  const browser = await startBrowser(t);
+  // The import itself is over in a moment, so the page is told about one that never ends.
+  let importing: object | null = null;
+  let campaignKey = '';
+  const names: string[] = [];
+  const dm = await openDm(browser, server.url, PHONE, async (page) => {
+    await page.routeWebSocket(/\/ws/, (ws) => {
+      const real = ws.connectToServer();
+      real.onMessage((text) => {
+        const message = JSON.parse(String(text)) as { t: string; view?: Record<string, unknown> };
+        if (message.t === 'view' && message.view) {
+          Object.assign(message.view, { importing, ...(campaignKey && { campaignKey }) });
+        }
+        ws.send(JSON.stringify(message));
+      });
+      ws.onMessage((text) => {
+        const { cmd } = JSON.parse(String(text)) as { cmd?: { name: string; importId?: string } };
+        if (cmd) names.push(`${cmd.name} ${cmd.importId ?? ''}`);
+        real.send(text);
+      });
+    });
+  });
+  const client = await startDmClient(t, server.url);
+  let moves = false;
+  const tell = async (next: typeof importing): Promise<void> => {
+    importing = next;
+    await client.must({ name: 'campaign.moves', allowed: moves });
+    moves = !moves;
+  };
+  const importId = 'I'.repeat(22);
+  const notice = dm.page.locator('#notice-import');
+  const cancel = button(notice, 'Cancel the import');
+  await tell({ importId, percent: 20, cancelled: false });
+  await notice.getByText('A campaign is being imported.').waitFor();
+  await cancel.click();
+  await notice.getByText('Cancelling the import…').waitFor();
+  assert.equal(await isOff(cancel), true);
+  await cancel.click({ force: true });
+  assert.deepEqual(names.filter((name) => name.startsWith('campaign.')), [`campaign.import-forget ${importId}`]);
+  await tell(null);
+  await dm.message.getByText('Import cancelled. Nothing was changed.').waitFor();
+  assert.equal(await notice.isVisible(), false);
+
+  await tell({ importId, percent: 90, cancelled: false });
+  await cancel.click();
+  campaignKey = 'another';
+  await tell(null);
+  await dm.message.getByText('It was too late to cancel. Campaign imported. To go back, restore the backup "Before import".').waitFor();
+  // Cancelled by somebody else: nothing to press, and nothing to say here.
+  await tell({ importId, percent: 1, cancelled: true });
+  await notice.getByText('Cancelling the import…').waitFor();
+  assert.equal(await isOff(cancel), true);
   assert.deepEqual(dm.problems, []);
 });

@@ -63,8 +63,10 @@ export interface PdfPicker {
   update(): void;
 }
 
-/** The focus goes to the button after an error. After a draft it is for `onDraft`. */
-export function createPdfPicker(ctx: DmContext, text: string, look: ButtonLook, onDraft: (draft: CharacterDraft) => void): PdfPicker {
+/** The focus goes to the button after an error. After a draft it is for `onDraft`. `onStart`: a file was chosen. */
+export function createPdfPicker(
+  ctx: DmContext, text: string, look: ButtonLook, onDraft: (draft: CharacterDraft) => void, onStart: () => void = () => undefined,
+): PdfPicker {
   const picker = h('input', {
     type: 'file', class: 'pn-file', tabindex: -1, 'aria-hidden': 'true', accept: 'application/pdf,.pdf',
   });
@@ -97,6 +99,7 @@ export function createPdfPicker(ctx: DmContext, text: string, look: ButtonLook, 
     reset();
     const mine = new AbortController();
     reading = mine;
+    onStart();
     update();
     announce(READING);
     const timer = window.setTimeout(() => mine.abort(), GIVE_UP_MS);

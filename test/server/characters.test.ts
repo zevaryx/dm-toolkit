@@ -223,6 +223,37 @@ test('the portraits in memory: read once, limited, and forgotten', async () => {
   assert.deepEqual([reads, ...['a', 'c', 'bad', 'empty'].map(portraits.state)], [1, 'ok', 'ok', 'ok', 'missing']);
 });
 
+test('a portrait that could not be read shows by itself once a later try finds it, with one more view', async (t) => {
+  let isBroken = false;
+  const newPortraits = createNewPortraits();
+  const portraits = createPortraits({
+    images: {
+      async read() {
+        if (isBroken) throw new Error('busy disk');
+        return Buffer.from('jpeg');
+      },
+    },
+    log: () => undefined,
+  });
+  const r = await campaignRig(t, undefined, {}, { portraits, newPortraits });
+  const kira = await r.add({ name: 'Kira' });
+  newPortraits.add(id('A'));
+  await ok(r.dm({ name: 'token.portrait', tokenId: kira.id, portraitId: id('A'), art: 'bard' }));
+  portraits.forgetAll();
+  isBroken = true;
+  const touch = async (on: boolean): Promise<void> => {
+    await ok(r.dm({ name: 'token.condition', tokenId: kira.id, condition: 'prone', on }));
+    await new Promise(setImmediate);
+  };
+  await touch(true);
+  assert.equal(r.token(kira.id).portrait, 'missing');
+  isBroken = false;
+  const revs: string[] = [];
+  r.session.onChange(() => revs.push(r.token(kira.id).portrait));
+  await touch(false);
+  assert.deepEqual(revs, ['missing', 'ok']);
+});
+
 test('a portrait that is no longer wanted when it has been read gets no address', async () => {
   let finish = (): void => undefined;
   const portraits = createPortraits({

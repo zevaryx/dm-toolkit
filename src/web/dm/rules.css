@@ -79,8 +79,9 @@
 /* As high as the number beside it, so that Hit points does not grow. */
 :root:root :is(#sheet, #sheet-dialog) .hp-stats { margin: -5px 0 -5px auto; padding-block: 0; }
 :root:root :is(#sheet, #sheet-dialog) .hp .rules-conditions { flex-basis: 100%; gap: 6px; margin-top: 2px; }
-#tokens .rules-read { display: flex; align-items: baseline; gap: 12px; margin: 12px 0 28px; }
+#tokens .rules-read { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; margin: 12px 0 28px; }
 #tokens .rules-read > span { font-weight: 600; }
+#tokens .rules-read > .rules-conditions { flex: 1 1 min-content; min-width: 0; }
 #tokens .rules-source { margin: 0; }
 /* The book must not push the words beside it into a second line. */
 #table-locked { white-space: nowrap; }

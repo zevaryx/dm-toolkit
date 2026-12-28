@@ -207,6 +207,85 @@ test('the message has Undo too, and a double tap starts once and undoes nothing'
   assert.deepEqual(dm.problems, []);
 });
 
+test('ambience is added with a button, up to six, and what is only chosen is not lost', async (t) => {
+  const s = await stage(t);
+  const response = await fetch(`${s.server.url}/api/sounds`, { headers: { cookie: s.client.cookie } });
+  const { sounds } = await response.json() as { sounds: { id: string; name: string; group: string }[] };
+  const rain = sounds.find(({ group }) => group === 'ambience') ?? assert.fail('no ambience');
+  const dm = await openDm(s.browser, s.server.url, SMALL);
+  await openScenes(dm);
+  await press(dm.maps, 'Add scene');
+  await dm.maps.getByRole('radio', { name: 'Change it' }).check();
+  const [choose, add] = [menu(dm, 'Ambience'), button(dm.maps, 'Add this ambience')];
+  await until(() => choose.isEnabled(), 'the sounds');
+  assert.equal(await isOff(add), true);
+  await choose.selectOption(rain.id);
+  assert.equal(await button(dm.maps, `Remove ${rain.name} from this scene`).count(), 0, 'choosing adds nothing');
+  // A change elsewhere leaves the choice.
+  await s.client.addToken({ text: 'Ash', kind: 'player', at: { col: 2, row: 2 } });
+  await until(() => dm.view().maps.some(({ players }) => players.includes('Ash')), 'the change');
+  assert.equal(await choose.inputValue(), rain.id);
+
+  await press(dm.maps, 'Save');
+  await seen(dm.maps, `"${rain.name}" is chosen and not added. Press Add, or choose nothing there.`);
+  assert.equal(await isFocused(add), true);
+  await add.click();
+  await button(dm.maps, `Remove ${rain.name} from this scene`).waitFor();
+  await dm.page.locator('#live').getByText(`${rain.name} added.`).waitFor({ state: 'attached' });
+  assert.deepEqual([await choose.inputValue(), await isFocused(add), await isOff(add)], ['', true, true]);
+  assert.equal(await dm.maps.getByText('is chosen and not added').count(), 0);
+
+  // Save is in view while the form is scrolled to its beginning, and covers no field with the focus.
+  const inView = (): Promise<boolean> => button(dm.maps, 'Save').evaluate((e) => {
+    const { bottom, top } = e.getBoundingClientRect();
+    return e.contains(document.elementFromPoint(e.getBoundingClientRect().left + 9, (top + bottom) / 2));
+  });
+  await dm.maps.evaluate((e) => e.scrollTo(0, 0));
+  assert.equal(await inView(), true);
+  await menu(dm, 'Handout').focus();
+  assert.equal(await inView(), true);
+  const [low, top] = [await menu(dm, 'Handout').boundingBox(), await button(dm.maps, 'Save').boundingBox()];
+  assert.ok(low && top && low.y + low.height <= top.y, 'the field is above Save');
+  await checkLayout(dm.page, dm.maps);
+
+  const others = sounds.filter(({ id, group }) => group === 'ambience' && id !== rain.id).slice(0, 5);
+  for (const { id } of others) {
+    await choose.selectOption(id);
+    await add.click();
+  }
+  if (others.length === 5) {
+    await seen(dm.maps, '6 is the most.');
+    assert.deepEqual([await isOff(add), await isFocused(add), await choose.isDisabled()], [true, true, true]);
+  }
+  await press(dm.maps, 'Save');
+  await seen(dm.maps, '"Forest road" added.');
+  assert.equal(s.client.view().scenes.list[0]?.sound?.ambienceIds.length, 1 + others.length);
+  assert.deepEqual(dm.problems, []);
+});
+
+test('what was wrong with a start stays in the list of the device that started it', async (t) => {
+  const s = await stage(t);
+  const dark = await s.client.starterMap('temple', false);
+  await s.scene({ mapId: dark });
+  const [dm, other] = [await openDm(s.browser, s.server.url, LAPTOP), await openDm(s.browser, s.server.url, LAPTOP)];
+  const HIDDEN = 'Everything on this map is hidden. Use Areas to reveal part of it.';
+  for (const one of [dm, other]) await openScenes(one);
+  await press(dm.maps, 'Start: Ambush');
+  await seen(dm.message, `"Ambush" started. Kira and Tom came along. ${HIDDEN}`);
+  await seen(dm.maps, HIDDEN);
+  await seen(other.maps, /^Started "Ambush" at/);
+  assert.equal(await other.maps.getByText(HIDDEN).count(), 0);
+
+  // The other device starts it too: the way back of the first still works, and leads to before.
+  await press(other.maps, 'Start: Ambush');
+  await seen(other.message, `"Ambush" started. ${HIDDEN}`);
+  await later();
+  await press(dm.maps, 'Undo');
+  await until(() => atTable(s.client) === s.tavern, 'the tavern');
+  await dm.maps.getByText(HIDDEN).waitFor({ state: 'hidden' });
+  assert.deepEqual([dm.problems, other.problems], [[], []]);
+});
+
 test('scenes are put in order, edited and deleted, and other questions name them', async (t) => {
   const s = await stage(t);
   await s.client.must({ name: 'handout.text', text: 'Letter', body: 'Hello' });
@@ -299,7 +378,7 @@ test('a running fight asks, and a locked table view turns Start off', async (t) 
   assert.equal(await dm.message.isVisible(), false);
 
   await s.client.must({ name: 'table.lock', locked: true });
-  await seen(dm.maps, 'Start is off. Unlock the table view first.');
+  await seen(dm.maps, 'Start is off for scenes on other maps. Unlock the table view first.');
   assert.equal(await isOff(button(dm.maps, 'Start: Ambush')), true);
   assert.equal(await isOff(button(dm.maps, 'Start: Stay')), false, 'its map is at the table already');
   await checkLayout(dm.page, dm.maps);

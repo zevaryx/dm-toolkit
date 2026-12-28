@@ -1,7 +1,7 @@
 /** The message at the top with the result of a change, over any tab. It goes by itself. */
 import type { DmContext } from './context.ts';
 import { announce, el, setText } from './dom.ts';
-import { h, isOnScreen, pressButton, uid } from './panel-ui.ts';
+import { h, ignoreSecondPress, isOnScreen, pressButton, uid } from './panel-ui.ts';
 import { isOff, setOff } from './sound-parts.ts';
 
 const SHOWN_MS = 10_000;
@@ -33,6 +33,7 @@ export function createMessage(host: HTMLElement): {
   }
 
   // It may lie over a button. A tap on the words puts it away, and Undo stays where the change was made.
+  words.addEventListener('click', ignoreSecondPress);
   words.addEventListener('click', () => hide());
 
   return {
@@ -47,6 +48,8 @@ export function createMessage(host: HTMLElement): {
           hide();
           action.run();
         });
+        // What it lay over is under the finger then, such as the book.
+        b.addEventListener('click', ignoreSecondPress);
         if (action.label !== undefined) b.setAttribute('aria-label', action.label);
         return { b, whyOff: () => action.whyOff?.() ?? '' };
       });

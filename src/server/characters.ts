@@ -17,7 +17,7 @@ export interface CharacterDesk {
   run(actor: Actor, cmd: CharacterCommand): Result | Promise<Result>;
   /** What `token.add` writes for a player. Throws Refused. */
   addPart(player: NewPlayer): Promise<AddPart>;
-  /** Called after every change: lets go of the portraits that no player has. */
+  /** Called after every change: lets go of the portraits that no player has, and tries again those that are missing. */
   look(): void;
 }
 
@@ -88,7 +88,7 @@ function saveCharacter(sql: DatabaseSync, { tokenId, details, modifier, hp }: Co
 export function createCharacterDesk(o: CharacterDeskOptions): CharacterDesk {
   /** Being read for a player who does not have them yet. */
   const coming = new Set<string>();
-  const sync = (): Promise<void> =>
+  const sync = (): Promise<boolean> =>
     o.portraits.sync([...o.state().players.flatMap(({ portraitId }) => portraitId ?? []), ...coming]);
 
   /** So that the first view with it has its address. */
@@ -141,7 +141,9 @@ export function createCharacterDesk(o: CharacterDeskOptions): CharacterDesk {
         },
       };
     },
-    // What it reads was read before, so there is nothing to wait for.
-    look: () => void sync(),
+    // Mostly there is nothing to read. A portrait that could not be read before, or had no room, may come now.
+    look: () => void sync().then((isNew) => {
+      if (isNew) o.changed();
+    }),
   };
 }

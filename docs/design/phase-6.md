@@ -132,7 +132,7 @@ export interface CharacterDraft extends CharacterDetails { maxHp: number | null;
 DmToken      += { rules: RulesRef | null; portrait: 'none' | 'ok' | 'missing' }
 FightEntry.token += { rules: RulesRef | null; modifier: number }
 MapSummary   += { players: string[]; monsters: number; monstersShown: number }   // who is on it
-DmView       += { characters: DmCharacter[]; scenes: DmScenes; importing: { percent: number } | null;
+DmView       += { characters: DmCharacter[]; scenes: DmScenes; importing: { importId: string; percent: number; cancelled: boolean } | null;
   campaignKey: string }   // another one after a restore or import, so that the page does not call a map deleted
 export interface DmCharacter extends CharacterDetails { tokenId: string; modifier: number; updatedAt: string }
 export interface SceneSound { musicId: string | null; ambienceIds: string[]; musicVolume: number; ambienceVolume: number }
@@ -288,7 +288,7 @@ bringPlayers(sql, state, mapId, tokenIds): { placed: string[]; hidden: string[];
 2. `prepare` the handout. Missing: go on without it, `handoutMissing`.
 3. **From here without `await`.** Check step 1 again. Remember the table's map, this device's open map, the shown handout and `snapshot()`.
 4. One `store.change`: the table's map, and `bringPlayers`. If it fails, nothing has changed (`save-failed`).
-5. `swap` the handout, `presence.open` for this device, forget the old start and keep the new one.
+5. `swap` the handout, `presence.open` for this device, forget the old start and keep the new one (but see below for the same scene again).
 6. `mix`. Then one view goes to everybody.
 
 **Who comes along:** player tokens on the table's map before the start that have no place on the scene's map. If no player token was on that map, all player tokens. They are placed shown ones first, then in the order of the Tokens tab, as many as fit. The start square is beside a player who is there, else the middle of the table view, and the nearest free revealed square is taken before a hidden one.
@@ -304,6 +304,8 @@ bringPlayers(sql, state, mapId, tokenIds): { placed: string[]; hidden: string[];
 - `sound: null` in the scene: `mix` is not called, `unchanged`.
 
 **Undo:** one `store.change` with the old map at the table, and without the places of those who came along, where col and row are still the ones given. Then `swap` back (under a new address), this device's map, and `mix(snapshot)`, each only if it still exists. The result says in `undo` what became of the sound. If the old map was deleted, `stale`. `known` stays, since players may have seen them. The press within 0.6 s is ignored by the page.
+
+**Started again while it is on** (the same scene, and its map at the table), as by two devices at once: the start keeps its id, its time and its first `before`, so the Undo of each device works and leads back to before the first start. Those who are placed now are added to those who came along. For the sound, the first mix that a start replaced counts. The open map from before is kept for each device. If the map from before was deleted meanwhile, it is a new start.
 
 **Deleting** a map, sound or handout needs no new code on the server. The page counts the scenes in its view for the question.
 
@@ -341,7 +343,7 @@ export interface FileHeader {
 5. The file waits in `data/tmp` under a random id. One at a time; it goes after an hour, with the next upload, with `import-forget`, and at the next start.
 
 **Replace** (`campaign.import`), refused while the table view is locked, a job runs, or during table fit or the load test:
-1. Set the `restoring` flag, so all changes give `busy`. The view shows `importing`. Check space again: the size of the file and twice the database. Only then the handout is taken down and the sound stops (`interrupt('restore')`). After `no-space` and `backup-failed` the file waits on, so that the DM can press again. `import-forget` stops an import that runs, up to the swap.
+1. Set the `restoring` flag, so all changes give `busy`. The view shows `importing`. Check space again: the size of the file and twice the database. Only then the handout is taken down and the sound stops (`interrupt('restore')`). After `no-space` and `backup-failed`, and when the import was refused before that (`busy`, `table-locked`), the file waits on, so that the DM can press again. `import-forget` stops an import that runs, up to the swap. Any DM device can send it, since `importing` names the import; `cancelled` then says so to all.
 2. Copy each file out to `data/tmp` by its place in the container, then treat it as an upload: `images.prepare` and `cut` for maps, `prepare` for handouts and portraits (whole square), `inspect` and `soundFiles.keep` for sounds. So every picture and grid id is new, nothing names a path, and prepared tiles are never taken from the file. A map whose picture gets another width or height than its row is `import-failed`.
 3. A sound is already there if the library has the same starter id, the same video id and group, or a file of the same size and SHA-256. No room (`roomForSound`): left out and counted.
 4. Swap, by the code that restore uses:

@@ -521,7 +521,7 @@ test('the code for phones is taken down by a start and comes back', async (t) =>
   assert.equal(r.tableView().handout?.kind, 'code');
 });
 
-test('Undo ends with another map at the table, the old map deleted, the scene deleted, or a newer start', async (t) => {
+test('Undo ends with another map at the table, the old map deleted or the scene deleted, and not with the same scene again', async (t) => {
   const r = await sceneRig(t);
   const id = await r.make();
   const again = (): Promise<{ id: string }> => r.started(id);
@@ -535,19 +535,56 @@ test('Undo ends with another map at the table, the old map deleted, the scene de
   assert.deepEqual([r.view().scenes.started?.canUndo, r.view().scenes.started?.undoMovesTable], [true, true]);
   await fails(r.undo(start.id), 'table-locked');
   const same = await again(); // the lock lets the same map start
-  await fails(r.undo(start.id), 'stale');
-  assert.equal(r.view().scenes.started?.undoMovesTable, false);
-  await ok(r.undo(same.id));
-  assert.equal(tableMap(r), r.cave, 'back to before the second start');
+  assert.deepEqual([same.id, r.view().scenes.started?.undoMovesTable], [start.id, true]);
+  await fails(r.undo(start.id), 'table-locked');
   await ok(r.dm({ name: 'table.lock', locked: false }));
+  await ok(r.undo(start.id));
+  assert.equal(tableMap(r), r.tavern, 'back to before the first start');
 
-  await ok(r.dm({ name: 'table.show', mapId: r.tavern }));
   start = await again();
   await ok(r.dm({ name: 'map.delete', mapId: r.tavern }));
   assert.deepEqual([r.view().scenes.started?.id, r.view().scenes.started?.canUndo], [start.id, false]);
   await fails(r.undo(start.id), 'stale');
   await ok(r.dm({ name: 'scene.delete', sceneId: id }));
   assert.equal(r.view().scenes.started, null);
+});
+
+test('a scene started twice keeps the way back to before the first start, for both devices', async (t) => {
+  const r = await sceneRig(t);
+  const rain = r.sound('Rain', 'ambience');
+  const kira = await r.add({ name: 'Kira' });
+  const note = await letter(r);
+  await ok(r.dm({ name: 'handout.show', handoutId: note }));
+  const id = await r.make({ sound: mix(null, [rain]) });
+  r.session.dmJoined(DM2.connId, DM2.clientId);
+
+  // Two devices at once. The sound cannot change yet.
+  const [first, second] = await Promise.all([r.started(id), r.dm2({ name: 'scene.start', sceneId: id, leaveFight: null })]);
+  assert.ok(second.ok && second.id === first.id);
+  assert.deepEqual([first.cameAlong, second.start?.cameAlong], [['Kira'], []]);
+  // Later once more: the table computer is there now, and the players were taken off the map.
+  await r.ready();
+  const tom = await r.add({ name: 'Tom' });
+  for (const { id: tokenId } of [kira, tom]) await ok(r.dm({ name: 'token.takeOff', mapId: r.cave, tokenId }));
+  const { at } = r.view().scenes.started ?? {};
+  const third = await r.started(id);
+  assert.deepEqual([third.sound, third.cameAlong], ['changed', ['Kira', 'Tom']]);
+  assert.equal(r.view().scenes.started?.at, at);
+
+  await ok(r.dm2({ name: 'scene.undo', startId: first.id }));
+  assert.deepEqual([tableMap(r), r.at(r.cave), r.view().scenes.started, r.view(DM2).open.id], [r.tavern, {}, null, r.tavern]);
+  assert.deepEqual([r.tableView().handout?.kind, r.view().sound.ambience], ['text', []]);
+  await fails(r.undo(first.id), 'stale');
+
+  // Not another scene, also on the same map: that start is a step of its own.
+  const one = await r.started(id);
+  const other = await r.started(await r.make({ text: 'Camp' }));
+  assert.notEqual(other.id, one.id);
+  await fails(r.undo(one.id), 'stale');
+  // What was there before is gone: the last start can still be undone, as far as it goes.
+  const again = await r.started(id);
+  assert.equal(r.view().scenes.started?.undoMovesTable, false);
+  await ok(r.undo(again.id));
 });
 
 test('scenes come back with a backup, without the start', async (t) => {

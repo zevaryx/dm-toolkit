@@ -10,10 +10,11 @@ import type { DmContext } from './context.ts';
 import { announce, setText } from './dom.ts';
 import { creature } from './hp-change.ts';
 import {
-  errorLine, errorText, h, icon, oneAtATime, pressButton, uid,
+  errorLine, errorText, h, icon, ignoreSecondPress, oneAtATime, pressButton, uid,
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
 import { openSheet } from './sheet.ts';
+import type { Sheet } from './sheet.ts';
 import { artField } from './token-fields.ts';
 import { checkFile, startPortraitUpload } from './upload.ts';
 import type { PortraitUpload } from './upload.ts';
@@ -76,9 +77,11 @@ export interface Placed {
 
 /**
  * Opens the small screen where the picture is moved under the round window. `use` gets the uploaded portrait and
- * returns what went wrong, or null: then the screen closes.
+ * returns what went wrong, or null: then the screen closes. `back`: after Cancel or Close.
  */
-export function placePortrait(ctx: DmContext, file: File, use: (placed: Placed) => Promise<string | null>): void {
+export function placePortrait(
+  ctx: DmContext, file: File, use: (placed: Placed) => Promise<string | null>, back?: () => void,
+): void {
   const address = URL.createObjectURL(file);
   const image = h('img', { alt: '', draggable: 'false' });
   const hole = h('div', { class: 'ch-hole', 'aria-hidden': 'true' });
@@ -98,6 +101,7 @@ export function placePortrait(ctx: DmContext, file: File, use: (placed: Placed) 
     if (sending) sending.cancel();
     else sheet.close();
   });
+  cancel.addEventListener('click', ignoreSecondPress);
   const save = pressButton('Use this', { look: 'primary' }, oneAtATime(async () => {
     await upload();
   }));
@@ -109,6 +113,7 @@ export function placePortrait(ctx: DmContext, file: File, use: (placed: Placed) 
   let sending: PortraitUpload | null = null;
   let isBusy = false;
   let isClosed = false;
+  let isUsed = false;
 
   const size = (): Size => ({ w: box.clientWidth, h: box.clientHeight });
   /** The sides of the window on the screen, and of the largest square in the picture. */
@@ -234,7 +239,8 @@ export function placePortrait(ctx: DmContext, file: File, use: (placed: Placed) 
     let wrong = end.kind === 'failed' ? end.text : null;
     if (end.kind === 'done') {
       wrong = await use({ portraitId: end.id, preview: await crop() });
-      if (wrong === null) return sheet.close();
+      isUsed = wrong === null;
+      if (isUsed) return sheet.close();
     } else if (end.kind === 'cancelled') announce('Upload cancelled.');
     sending = null;
     isBusy = false;
@@ -244,13 +250,14 @@ export function placePortrait(ctx: DmContext, file: File, use: (placed: Placed) 
   }
 
   const sheet = openSheet({
-    title: 'Place the portrait', content,
-    onClose() {
+    title: 'Place the portrait', content, leadsBack: back !== undefined,
+    onClose(isLeft) {
       isClosed = true;
       refresh = null;
       sending?.cancel();
       resized.disconnect();
       URL.revokeObjectURL(address);
+      if (isLeft && !isUsed) back?.();
     },
   });
   follow(ctx, update);
@@ -261,8 +268,11 @@ export function placePortrait(ctx: DmContext, file: File, use: (placed: Placed) 
 
 // ---- A player's details
 
-/** The starter set and a portrait, for a player who is there already. The old picture stays until Use this. */
-function openPictures(ctx: DmContext, token: DmToken): void {
+/**
+ * The starter set and a portrait, for a player who is there already. The old picture stays until Use this.
+ * `opener` gets the focus at the end.
+ */
+function openPictures(ctx: DmContext, token: DmToken, opener: HTMLElement): void {
   const { id: tokenId, name } = token;
   /** What shows while the portrait is missing. */
   const fallback = (): string => {
@@ -287,6 +297,10 @@ function openPictures(ctx: DmContext, token: DmToken): void {
     placePortrait(ctx, file, async ({ portraitId, preview }) => {
       if (preview !== null) URL.revokeObjectURL(preview);
       return send(portraitId, picked ?? fallback());
+    }, () => {
+      opener.focus({ preventScroll: true }); // where the next Close leads
+      open();
+      picker.button.focus({ preventScroll: true });
     });
   });
   const problem = errorLine();
@@ -302,16 +316,20 @@ function openPictures(ctx: DmContext, token: DmToken): void {
   const content = h('div', { class: 'ch-pictures' }, picker.element, art.element,
     h('div', { class: 'ch-foot' }, problem,
       h('div', { class: 'pn-actions' }, pressButton('Cancel', {}, () => sheet.close()), save)));
-  update();
-  const sheet = openSheet({ title: `Picture: ${name}`, content, onClose: () => (refresh = null) });
-  follow(ctx, update);
+  let sheet: Sheet;
+  function open(): void {
+    sheet = openSheet({ title: `Picture: ${name}`, content, onClose: () => (refresh = null) });
+    follow(ctx, update);
+    update();
+  }
+  open();
 }
 
 /** In a player's details, beside the big picture. */
 export function portraitRow(ctx: DmContext): Row<DmToken> {
   let token: DmToken | null = null;
   const button = pressButton('Change picture', {}, () => {
-    if (token) openPictures(ctx, token);
+    if (token) openPictures(ctx, token, button);
   });
   const missing = h('p', { class: 'pn-warning', id: uid() }, icon('warn'), 'Portrait missing. Choose it again.');
   const element = h('div', { class: 'ch-picture' }, button, missing);

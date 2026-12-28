@@ -572,18 +572,12 @@ export function createSession(o: SessionOptions): Session {
     const why = whyNoSwap();
     if (why) return no(why);
     if (!imports.has(importId)) return no('unknown-import');
-    importing = { percent: 0 };
+    importing = { importId, percent: 0, cancelled: false };
     tell('now');
-    return swapCampaign(async (begin) => {
-      try {
-        return await imports.replace(importId, (percent) => {
-          importing = { percent };
-          tell('soon');
-        }, begin);
-      } finally {
-        importing = null; // the views at the end say so
-      }
-    }, (error) => {
+    return swapCampaign((begin) => imports.replace(importId, (percent) => {
+      if (importing) importing = { ...importing, percent };
+      tell('soon');
+    }, begin), (error) => {
       o.log(`Could not import the campaign: ${reasonOf(error)}`);
       return no('import-failed');
     });
@@ -620,6 +614,7 @@ export function createSession(o: SessionOptions): Session {
       }
     }
     restoring = false;
+    importing = null; // not before, so that no view says it is over and still has the old campaign's key
     backups = db.backups();
     changed();
     return result;
@@ -710,7 +705,12 @@ export function createSession(o: SessionOptions): Session {
       case 'scene.start': return sceneDesk.start(actor, cmd.sceneId, cmd.leaveFight);
       case 'scene.undo': return sceneDesk.undo(actor, cmd.startId);
       case 'campaign.import': return importCampaign(cmd.importId);
-      case 'campaign.import-forget': return imports.forget(cmd.importId).then(() => OK);
+      case 'campaign.import-forget':
+        if (importing?.importId === cmd.importId) {
+          importing = { ...importing, cancelled: true };
+          tell('now');
+        }
+        return imports.forget(cmd.importId).then(() => OK);
       case 'backup.make': return makeBackup();
       case 'backup.restore': return restore(cmd.backupId);
       case 'player.move': return movePlayer(actor, cmd);

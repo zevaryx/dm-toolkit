@@ -10,7 +10,7 @@ import {
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
 import { createSoundStore } from './sound-library.ts';
-import { rowsOf, setOff, volumeControl } from './sound-parts.ts';
+import { isOff, rowsOf, setOff, volumeControl } from './sound-parts.ts';
 
 export const TOO_MANY_SCENES = `There are ${LIMITS.scenes} scenes. Delete one first.`;
 const TWO_VIDEOS = 'Only one YouTube video can play at a time.';
@@ -127,10 +127,22 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
   const musicSelect = h('select', { id: uid() });
   musicSelect.addEventListener('change', () => setMix({ ...mix, musicId: musicSelect.value || null }));
   const addSelect = h('select', { id: uid() });
+  /** Chosen in the menu, and not added yet. The arrow keys go through a closed menu one by one, so choosing is not adding. */
+  let toAdd = '';
   addSelect.addEventListener('change', () => {
-    const { value } = addSelect;
-    if (value !== '' && mix.ambienceIds.length < LIMITS.sceneAmbience) setMix({ ...mix, ambienceIds: [...mix.ambienceIds, value] });
+    toAdd = addSelect.value;
+    setText(soundError, hasTwoVideos() ? TWO_VIDEOS : '');
+    update();
   });
+  // It keeps the focus, also when there is nothing more to add.
+  const addButton = pressButton('Add', { icon: 'add' }, () => {
+    const added = soundOf(toAdd);
+    if (!added || isOff(addButton)) return;
+    toAdd = '';
+    setMix({ ...mix, ambienceIds: [...mix.ambienceIds, added.id] });
+    announce(`${added.name} added.`);
+  });
+  addButton.setAttribute('aria-label', 'Add this ambience');
   const ambienceList = h('ul', { class: 'pn-list' });
   const ambienceRows = keyedList<{ id: string; name: string }>(ambienceList, ({ id }): Row<{ id: string; name: string }> => {
     const words = h('span', { class: 'pn-name' });
@@ -149,7 +161,7 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
     };
   });
   const addHint = h('p', { class: 'pn-hint', id: uid() });
-  addSelect.setAttribute('aria-describedby', addHint.id);
+  for (const control of [addSelect, addButton]) control.setAttribute('aria-describedby', addHint.id);
   const musicVolume = volumeControl('Music volume', 0, 'Music', async (volume) => setMix({ ...mix, musicVolume: volume }));
   const ambienceVolume = volumeControl('Ambience volume', 0, 'Ambience', async (volume) => setMix({ ...mix, ambienceVolume: volume }));
   const makesQuiet = h('p', { class: 'pn-hint' }, 'No music and no ambience: Start makes it quiet.');
@@ -161,7 +173,8 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
     h('div', { class: 'sc-volume' }, h('span', { 'aria-hidden': 'true' }, text), control);
   const mixBox = h('div', { class: 'sc-mix' }, h('div', {}, useNow, nothingPlays), notLoaded, gone,
     h('div', { class: 'pn-field' }, h('label', { for: musicSelect.id }, 'Music'), musicSelect),
-    h('div', { class: 'pn-field' }, h('label', { for: addSelect.id }, 'Ambience'), addSelect, addHint, ambienceList),
+    h('div', { class: 'pn-field' }, h('label', { for: addSelect.id }, 'Ambience'),
+      h('div', { class: 'sc-add' }, addSelect, addButton), addHint, ambienceList),
     volumeLine('Music volume', musicVolume.element), volumeLine('Ambience volume', ambienceVolume.element), makesQuiet);
 
   const soundOf = (id: string | null) => (id === null ? undefined : sounds.get(id));
@@ -186,7 +199,7 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
   // ---- Saving
 
   const values = (): string => JSON.stringify([
-    name.input.value, mapId, handoutId, change.value() === 'change' && [mix.musicId, mix.ambienceIds, mix.musicVolume, mix.ambienceVolume]]);
+    name.input.value, mapId, handoutId, change.value() === 'change' && [mix.musicId, mix.ambienceIds, mix.musicVolume, mix.ambienceVolume, toAdd]]);
   const isTouched = (): boolean => isOpen && values() !== untouched;
   /** Said once, when the scene was changed or deleted on another device. */
   const elsewhere = h('p', { class: 'pn-warning', role: 'status' });
@@ -217,6 +230,12 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
     setText(soundError, isWrongMix ? TWO_VIDEOS : '');
     if (text === null || mapId === '' || isWrongMix) {
       (text === null ? name.input : mapId === '' ? mapSelect : musicSelect).focus();
+      return;
+    }
+    const waiting = isChange ? soundOf(toAdd) : undefined;
+    if (waiting) {
+      setText(soundError, `"${waiting.name}" is chosen and not added. Press Add, or choose nothing there.`);
+      addButton.focus();
       return;
     }
     const editing = scene;
@@ -257,6 +276,7 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
     handoutId = next?.handoutId ?? '';
     change.set(next?.sound ? 'change' : 'leave');
     mix = next?.sound ? { ...next.sound, ambienceIds: [...next.sound.ambienceIds] } : quiet(view.sound);
+    toAdd = '';
     untouched = values();
   }
 
@@ -318,12 +338,15 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
     const isFull = mix.ambienceIds.length >= LIMITS.sceneAmbience;
     fill(musicSelect, loading ? [{ value: '', text: 'Loading sounds…' }] : [{ value: '', text: 'No music' }, ...options('music')],
       loading ? '' : mix.musicId ?? '');
+    const free = options('ambience').filter(({ value }) => !mix.ambienceIds.includes(value));
+    if (!loading && (isFull || !free.some(({ value }) => value === toAdd))) toAdd = '';
     fill(addSelect, [
       { value: '', text: loading ? 'Loading sounds…' : mix.ambienceIds.length === 0 ? 'No ambience. Choose to add' : 'Choose to add' },
-      ...options('ambience').filter(({ value }) => !mix.ambienceIds.includes(value)),
-    ], '');
+      ...free,
+    ], toAdd);
     musicSelect.disabled = loading;
     addSelect.disabled = loading || isFull;
+    setOff(addButton, addSelect.disabled || toAdd === '');
     setText(addHint, isFull ? `${LIMITS.sceneAmbience} is the most.` : '');
     ambienceRows.update(loading ? [] : mix.ambienceIds.map((id) => ({ id, name: soundOf(id)?.name ?? '' })));
     ambienceList.hidden = mix.ambienceIds.length === 0;

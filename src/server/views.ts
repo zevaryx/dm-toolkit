@@ -324,6 +324,6 @@ export function dmView(p: DmParts): DmView {
     handouts: { list: p.handouts.list, up: up && { id: up.id, name: up.name, state: up.state } },
     phones: p.phones, tables: p.tables,
     characters: p.characters.map(character), scenes: scenes(p.scenes),
-    importing: p.importing && { percent: p.importing.percent }, campaignKey: p.campaignKey,
+    importing: p.importing && { importId: p.importing.importId, percent: p.importing.percent, cancelled: p.importing.cancelled }, campaignKey: p.campaignKey,
   };
 }

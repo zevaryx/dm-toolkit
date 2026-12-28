@@ -16,7 +16,7 @@
 #maps .sc-locked { border-color: var(--warn); }
 #maps :is(.sc-started, .sc-locked)[hidden] { display: none; }
 #maps :is(.sc-started, .sc-locked) > p { flex: 1 1 9rem; min-width: 0; font-size: .9375rem; line-height: 1.4; overflow-wrap: anywhere; }
-#maps .sc-locked > .pn-error { flex-basis: 100%; margin: 0; }
+#maps .sc-locked > .pn-error, #maps .sc-started > .sc-warnings { flex-basis: 100%; margin: 0; }
 
 #maps .sc-about + .pn-button { margin-top: 10px; }
 #maps .sc-about .pn-hint { margin-top: 4px; }
@@ -38,5 +38,16 @@
 #maps .snd-volume .pn-button { width: 48px; padding: 0; }
 #maps .snd-volume .pn-button .pn-icon { margin: 0; }
 #maps .snd-level { min-width: 3.4em; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Save is always in view, as Add is in Tokens. */
+#maps .sc-footer {
+  position: sticky; z-index: 1; bottom: -16px; margin: 0 -16px -16px; padding: 12px 16px;
+  background: var(--surface); border-top: 1px solid var(--line);
+}
+#maps:has(.sc > :not([hidden]) > .sc-form) { scroll-padding-bottom: 92px; }
+#maps:has(.sc > :not([hidden]) > .sc-form .sc-footer > :not(:empty, .pn-actions)) { scroll-padding-bottom: 150px; }
+#maps .sc-footer .pn-warning { margin: 0 0 8px; }
 #maps .sc-footer .pn-actions { justify-content: space-between; }
+#maps .sc-add { display: flex; flex-wrap: wrap; gap: 8px; }
+#maps .sc-add select { flex: 1 1 7rem; width: auto; min-width: 0; }
+#maps .sc-add .pn-button { flex: none; }
 #maps .sc-footer .pn-error { margin: 0 0 8px; }

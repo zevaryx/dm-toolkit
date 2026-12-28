@@ -3,8 +3,11 @@ import { newId } from './campaign.ts';
 import type { Images } from './images.ts';
 
 export interface Portraits {
-  /** Reads what is new, forgets what no player has. Call after the start, a change of portrait and a restore. */
-  sync(pictureIds: readonly string[]): Promise<void>;
+  /**
+   * Reads what is new, forgets what no player has. Call after the start, a change of portrait and a restore.
+   * True if it read a portrait that has an address now, which no view had yet.
+   */
+  sync(pictureIds: readonly string[]): Promise<boolean>;
   /** 'portrait/<22 characters>', or null when missing or not read yet. */
   artFor(pictureId: string): string | null;
   state(pictureId: string): 'ok' | 'missing';
@@ -51,26 +54,33 @@ export function createPortraits(o: { images: Pick<Images, 'read'>; log(line: str
     }
   }
 
-  function keep(pictureId: string, jpeg: Buffer | null): void {
+  /** True if it has an address now. */
+  function keep(pictureId: string, jpeg: Buffer | null): boolean {
     const bytes = [...byAddress.values()].reduce((sum, { length }) => sum + length, 0);
     const hasRoom = byAddress.size < MAX_PORTRAITS && bytes + (jpeg?.length ?? 0) <= MAX_BYTES;
     if (jpeg?.length && !hasRoom) noRoom.add(pictureId);
-    if (!jpeg?.length || !hasRoom) return void known.set(pictureId, null);
+    if (!jpeg?.length || !hasRoom) {
+      known.set(pictureId, null);
+      return false;
+    }
     const address = newId();
     known.set(pictureId, { address, jpeg });
     byAddress.set(address, jpeg);
+    return true;
   }
 
   return {
     async sync(pictureIds) {
       wanted = new Set(pictureIds);
+      let isNew = false;
       for (const id of [...known.keys()]) if (!wanted.has(id)) drop(id);
       for (const id of wanted) {
         if (known.has(id)) continue;
         const jpeg = await read(id);
         // Another call may have been faster, or no player has it any more.
-        if (jpeg !== undefined && wanted.has(id) && !known.has(id)) keep(id, jpeg);
+        if (jpeg !== undefined && wanted.has(id) && !known.has(id) && keep(id, jpeg)) isNew = true;
       }
+      return isNew;
     },
     artFor(pictureId) {
       const kept = known.get(pictureId);

@@ -34,7 +34,7 @@ type Prep = Pick<SessionOptions, 'rules' | 'portraits' | 'newPortraits' | 'impor
 export const testPrep = (parts: Partial<Prep> = {}): Prep => ({
   rules: { index: async () => null, entry: async () => null },
   portraits: {
-    sync: async () => undefined, artFor: () => null, state: () => 'missing', get: () => null, forgetAll: () => undefined,
+    sync: async () => false, artFor: () => null, state: () => 'missing', get: () => null, forgetAll: () => undefined,
   },
   newPortraits: createNewPortraits(),
   imports: { has: () => false, forget: async () => undefined, replace: async () => ({ ok: false, error: 'unknown-import' }) },

@@ -218,6 +218,7 @@ test('screenshots of the rules, characters, scenes and the campaign file', { ski
     await (await chooser).setFiles({ name: 'face.jpg', mimeType: 'image/jpeg', buffer: await face(browser, BARD) });
     await until(() => button(which.sheet, 'Use this').isEnabled(), 'the picture');
   };
+  await press(phone.tokens, 'Change picture');
   await choosePhoto(phone.tokens, phone);
   await press(phone.sheet, 'Zoom in');
   await shot(phone.page, '16-phone-place-portrait');
@@ -276,6 +277,10 @@ test('screenshots of the rules, characters, scenes and the campaign file', { ski
   await press(phone.maps, 'Start: On the road');
   await phone.message.getByText(/^"On the road" started\./).waitFor();
   await shot(phone.page, '27-phone-scene-started');
+  await phone.page.setViewportSize({ width: 844, height: 390 });
+  await calm(phone);
+  await shot(phone.page, '32-phone-on-its-side');
+  await phone.page.setViewportSize(PHONE.viewport);
 
   // ---- A phone of a player
   const player = await openPage(browser, `${server.url}/play#${PHONE_KEY}`, PHONE);
@@ -308,6 +313,32 @@ test('screenshots of the rules, characters, scenes and the campaign file', { ski
   await calm(laptop);
   await shot(laptop.page, '31-laptop-import-question');
   await press(laptop.dialog, 'Keep current');
+
+  // ---- What stays in the list after a start with a warning, and the scene form with large text on a narrow phone
+  await dm.must({ name: 'scene.add', text: 'The dark crypt', mapId: await dm.starterMap('temple', false), handoutId: null, sound });
+  await dm.must({ name: 'table.lock', locked: false });
+  await openScenes(laptop);
+  await press(laptop.maps, 'Start: The dark crypt');
+  await laptop.message.getByText(/^"The dark crypt" started\./).waitFor();
+  await calm(laptop);
+  await laptop.maps.evaluate((e) => e.scrollTo(0, 0));
+  await shot(laptop.page, '33-laptop-scene-warnings');
+  const narrow = await openDm(browser, server.url, { ...PHONE, viewport: { width: 320, height: 640 } });
+  const cdp = await narrow.page.context().newCDPSession(narrow.page);
+  await cdp.send('Page.setFontSizes', { fontSizes: { standard: 32, fixed: 26 } });
+  problems.push(narrow.problems);
+  await openScenes(narrow);
+  await narrow.maps.evaluate((e) => e.scrollTo(0, 0));
+  await shot(narrow.page, '34-large-text-scenes');
+  await press(narrow.maps, 'Add scene');
+  await narrow.maps.getByRole('radio', { name: 'Change it' }).check();
+  await narrow.maps.getByRole('combobox', { name: 'Ambience' }).scrollIntoViewIfNeeded();
+  await shot(narrow.page, '35-large-text-scene-form');
+  await press(narrow.maps, 'Cancel');
+  await narrow.tab('Tokens');
+  await press(narrow.tokens, /^Tom,/);
+  await press(narrow.tokens, /^Hit points/);
+  await shot(narrow.page, '36-large-text-hit-points');
 
   assert.deepEqual(problems.flat(), []);
 });

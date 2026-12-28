@@ -566,7 +566,7 @@ function convert(edition: Edition): RulesEntry[] {
     if (/^Ability: /.test(text)) {
       for (const part of text.split(/\.? (?=(?:Utilize|Craft): )/)) {
         const [label = '', ...rest] = part.split(': ');
-        facts.push([label, [rest.join(': ').replace(/\.$/, '')]]);
+        facts.push([label, inline(where, rest.join(': ').replace(/\.$/, ''))]);
       }
       text = '';
     }

@@ -171,19 +171,23 @@
 :root:root :is(#sheet, #sheet-dialog) .hp-entry { display: flex; gap: 8px; }
 :root:root :is(#sheet, #sheet-dialog) .hp-box { position: relative; display: grid; flex: 1; min-width: 0; align-items: center; }
 :root:root :is(#sheet, #sheet-dialog) .hp .hp-number { min-height: 48px; padding: 2px 12px; font-size: 1.625rem; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; background: var(--bg); }
-:root:root :is(#sheet, #sheet-dialog) .hp-hint { position: absolute; inset-inline: 4px; color: var(--muted); font-size: .9375rem; text-align: center; pointer-events: none; }
+:root:root :is(#sheet, #sheet-dialog) .hp-hint { padding-inline: 4px; color: var(--muted); font-size: .9375rem; text-align: center; pointer-events: none; }
+/* The hint lies in the empty field, which grows with it. Its room stays, so that the digits do not move while typing. */
+:root:root :is(#sheet, #sheet-dialog) .hp-box > * { grid-area: 1 / 1; }
+:root:root :is(#sheet, #sheet-dialog) .hp .hp-number { align-self: stretch; }
+:root:root :is(#sheet, #sheet-dialog) .hp-hint[hidden] { display: block !important; visibility: hidden; }
 :root:root :is(#sheet, #sheet-dialog) .hp .pn-error { margin: 0; }
 :root:root :is(#sheet, #sheet-dialog) .hp-pad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
 :root:root :is(#sheet, #sheet-dialog) .hp-pad .pn-button { min-height: 48px; padding: 0; font-size: 1.375rem; font-weight: 600; user-select: none; -webkit-user-select: none; }
 :root:root :is(#sheet, #sheet-dialog) .hp-pad .pn-button:nth-child(10) { grid-column: span 2; }
 :root:root :is(#sheet, #sheet-dialog) .hp-pad .pn-icon { width: 26px; height: 26px; margin: 0; }
 :root:root :is(#sheet, #sheet-dialog) .hp-pad .pn-button > span:empty { display: none; }
-:root:root :is(#sheet, #sheet-dialog) .hp-main, :root:root :is(#sheet, #sheet-dialog) .hp-other { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+:root:root :is(#sheet, #sheet-dialog) .hp-main, :root:root :is(#sheet, #sheet-dialog) .hp-other { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.75rem), 1fr)); gap: 10px; }
 :root:root :is(#sheet, #sheet-dialog) .hp-main { position: sticky; z-index: 1; bottom: -12px; padding: 1px 0; background: var(--surface); }
 :root:root :is(#sheet, #sheet-dialog) .hp-main .pn-button { min-height: 56px; padding-inline: 6px; font-size: 1.125rem; font-weight: 600; }
 :root:root :is(#sheet, #sheet-dialog) .hp-other .pn-button { padding-inline: 6px; font-size: .9375rem; }
 :root:root :is(#sheet, #sheet-dialog) .hp-last { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 44px; font-size: .9375rem; }
-:root:root :is(#sheet, #sheet-dialog) .hp-more { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+:root:root :is(#sheet, #sheet-dialog) .hp-more { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.75rem), 1fr)); gap: 10px; }
 :root:root :is(#sheet, #sheet-dialog) .hp-more .pn-button { padding: 4px 8px; font-size: .875rem; line-height: 1.2; white-space: nowrap; }
 
 @media (max-width: 899px) {

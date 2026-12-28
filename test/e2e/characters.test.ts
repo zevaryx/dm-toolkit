@@ -11,7 +11,7 @@ import {
   button, field, hp, isFocused, isOff, LAPTOP, NARROW, openDm, PHONE, press, room, seen, token,
 } from './info-rig.ts';
 import type { Dm } from './info-rig.ts';
-import { openPage, PHONE_KEY, startBrowser, startDmClient, startServer, until } from './real-helpers.ts';
+import { openPage, PHONE_KEY, sleep, startBrowser, startDmClient, startServer, until } from './real-helpers.ts';
 
 /** Before the app starts, which lets sharp read JPEG only. Red above, blue below. */
 const PHOTO = await paint(400, 800, (_x, y) => (y < 400 ? [220, 30, 30] : [30, 30, 220])).jpeg().toBuffer();
@@ -79,7 +79,8 @@ test('a character from a PDF with a portrait, seen at the table and on a phone, 
   assert.ok(await isFocused(tokens.getByText('Check this, then press Add.')));
   assert.equal(await value(tokens, 'Name'), 'Mirabel');
   await seen(tokens, 'Shortened from "Mirabel Thornwick Ashgrove". Players see this name.');
-  assert.ok(await tokens.getByRole('radio', { name: 'Bard', exact: true }).isChecked());
+  await seen(tokens, 'Picture: Bard');
+  assert.equal(await tokens.getByRole('radio', { name: 'Bard', exact: true }).count(), 0, 'the set stays closed');
   for (const [name, wanted] of [
     ['Maximum hit points', '38'], ['Armor class', ''], ['Speed', '30 ft.'], ['Initiative', '+3'], ['Passive Perception', '13'],
     ['Class and level', 'Bard 3, Fighter 2'], ['Strength', '8'], ['Charisma', '18'],
@@ -88,6 +89,9 @@ test('a character from a PDF with a portrait, seen at the table and on a phone, 
   assert.ok(await dm.page.evaluate(() => document.documentElement.scrollTop) <= 1, 'the page itself stays');
 
   // ---- A portrait, placed with the keys
+  await press(tokens, 'Change picture');
+  const bard = tokens.getByRole('radio', { name: 'Bard', exact: true });
+  assert.deepEqual([await bard.isChecked(), await isFocused(bard)], [true, true]);
   await choosePhoto(tokens);
   const box = sheet.getByRole('application', { name: 'Portrait, drag or use the arrows' });
   await until(async () => !(await isOff(button(sheet, 'Use this'))), 'the picture');
@@ -131,6 +135,28 @@ test('a character from a PDF with a portrait, seen at the table and on a phone, 
   // ---- Another portrait, dragged. The old one stays until Use this
   await openToken(dm, 'Mirabel');
   await press(tokens, 'Change picture');
+  // Cancel and Close lead back to the choice, with what was picked there, and Close there to the token.
+  await sheet.getByRole('radio', { name: 'Rogue', exact: true }).check();
+  for (const how of ['Cancel', 'Close']) {
+    await choosePhoto(sheet);
+    await until(async () => !(await isOff(button(sheet, 'Use this'))), 'the picture');
+    await sleep(550);
+    await press(sheet, how);
+    await sheet.getByRole('heading', { name: 'Picture: Mirabel' }).waitFor();
+    assert.ok(await sheet.getByRole('radio', { name: 'Rogue', exact: true }).isChecked(), how);
+    assert.ok(await isFocused(button(sheet, 'Choose a portrait')), how);
+  }
+  await sleep(550);
+  await press(sheet, 'Close');
+  await sheet.waitFor({ state: 'hidden' });
+  assert.ok(await isFocused(button(tokens, 'Change picture')));
+  // Another screen instead of it is not a way back.
+  await press(tokens, 'Change picture');
+  await choosePhoto(sheet);
+  await box.waitFor();
+  await dm.page.evaluate(() => document.querySelector<HTMLElement>('#tab-tokens')?.click());
+  await sheet.waitFor({ state: 'hidden' });
+  await press(tokens, 'Change picture');
   await choosePhoto(sheet);
   await until(async () => !(await isOff(button(sheet, 'Use this'))), 'the picture');
   const at = await box.boundingBox();
@@ -155,7 +181,9 @@ test('a character from a PDF with a portrait, seen at the table and on a phone, 
   await seen(sheet, 'Only you see these details.');
   await choosePdf(sheet, sheetPdf({ CharacterName: 'Bryn Ashdown', MaxHP: '46', AC: '18', 'CLASS  LEVEL': 'Bard 4 / Fighter 2' }));
   await seen(sheet, 'Check this, then press Update.');
-  await seen(sheet, 'This PDF is for "Bryn Ashdown". You are updating Mirabel.');
+  const stranger = 'This PDF is for "Bryn Ashdown". You are updating Mirabel.';
+  await seen(sheet, stranger);
+  assert.equal(await button(sheet, 'Update').evaluate((e) => document.getElementById(e.getAttribute('aria-describedby') ?? '')?.textContent), stranger);
   const lines = sheet.getByRole('checkbox');
   assert.deepEqual(await sheet.locator('.pn-check').allInnerTexts(),
     ['Class and level: Bard 3, Fighter 2, now Bard 4, Fighter 2', 'Hit points: 32 of 38, now 40 of 46', 'Armor class: 14, now 18']);
@@ -172,6 +200,7 @@ test('a character from a PDF with a portrait, seen at the table and on a phone, 
 
   await choosePdf(sheet, sheetPdf({ MaxHP: '46', AC: '14', 'CLASS  LEVEL': 'Bard 4 / Fighter 2' }));
   await seen(sheet, 'Nothing to update. The app already has these details.');
+  assert.equal(await sheet.locator('.pn-warning').isVisible(), false);
   await press(sheet, 'Back');
   await button(sheet, 'Update from a PDF').waitFor();
   assert.deepEqual([dm.problems, table.problems, phone.problems], [[], [], []]);
@@ -263,8 +292,25 @@ test('every error of a PDF or a portrait is told, and the form stays', { timeout
   answer();
   await seen(tokens, 'The PDF was not read. Try again.');
   await page.unroute('**/api/characters/read');
+  // What is typed while a PDF is read stays, and so does the focus.
+  await page.route('**/api/characters/read', async (route) => {
+    await new Promise<void>((resolve) => (answer = resolve));
+    await route.continue();
+  });
+  await choosePdf(tokens, good);
+  await seen(tokens, 'Reading the PDF…');
+  await press(tokens, 'More details');
+  await field(tokens, 'Armor class').fill('17');
+  await field(tokens, 'Name').fill('Kept!');
+  answer();
+  await seen(tokens, 'Check this, then press Add.');
+  assert.deepEqual([await value(tokens, 'Name'), await value(tokens, 'Armor class'), await value(tokens, 'Maximum hit points')], ['Kept!', '17', '38']);
+  assert.ok(await isFocused(field(tokens, 'Name')));
+  await field(tokens, 'Name').fill('Kept');
+  await page.unroute('**/api/characters/read');
 
   // ---- Portraits
+  await press(tokens, 'Change picture');
   await choosePhoto(tokens, Buffer.from('GIF89a'));
   await seen(tokens, 'This file is not a PNG, JPEG or WebP picture.');
   await choosePhoto(tokens, PHOTO.subarray(0, 20));

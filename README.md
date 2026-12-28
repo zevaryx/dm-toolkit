@@ -112,7 +112,7 @@ A scene is a map, and if you like a sound mix and a handout, ready to start with
 1. Make the map ready: tokens, hidden areas and, for the table view, show it at the table before the players come.
 2. Open **Maps**, choose **Scenes** at the top and press **Add scene**.
 3. Choose the **Map**. Type a **Name**, or keep the map's name.
-4. Under **Sound**, keep **Leave as it is**, or choose **Change it** and pick **Music**, **Ambience** and their volumes. **Use what is playing now** fills these in.
+4. Under **Sound**, keep **Leave as it is**, or choose **Change it** and pick **Music**, **Ambience** and their volumes. For each ambience sound, choose it and press **Add**. **Use what is playing now** fills these in.
 5. Choose a **Handout** if you want one, and press **Save**.
 
 A scene does not copy its map. Tokens, notes, hidden areas and the table view belong to the map, so two scenes on one map share them.
@@ -123,7 +123,7 @@ Press **Start** next to it. The map goes to the table and opens on your device, 
 
 - **Players come along.** Those on the map at the table join the new map. If no player is there, all players come. A player who already has a place on the scene's map stays there, so you can set where they begin.
 - **Monsters are not reset.** Starting a scene again leaves them where they are, with their hit points.
-- **Undo** brings back the map, sound and handout from before. It is in the message after the start, and at the top of the **Scenes** list until another map goes to the table or the app restarts. Players may already have seen the new map.
+- **Undo** brings back the map, sound and handout from before. It is in the message after the start, and at the top of the **Scenes** list until another map goes to the table or the app restarts. If the same scene was started twice, it goes back to before the first start. Players may already have seen the new map.
 - **A fight is running** on the map that would leave the table: the app asks first. Press **Start** to go on. The fight is kept.
 - **Start is off** while the table view is locked, unless the scene's map is already at the table. Press **Unlock table view** at the top of the list. It is also off when the map has no grid or was deleted, and during **Table fit** and the load test.
 
@@ -295,7 +295,7 @@ In **Tokens**, press the player, then **Character**. From the **Hit points** scr
 
 A portrait is your own picture in place of a starter picture. Players see it at the table and on their phones.
 
-- **For a new player,** press **Choose a portrait** in **Add token**.
+- **For a new player,** press **Choose a portrait** in **Add token**. After a PDF, press **Change picture** first.
 - **For a player you have,** press the player in **Tokens**, then **Change picture**, then **Choose a portrait**.
 
 Drag the picture under the round window, zoom with **Zoom in**, **Zoom out** or two fingers, and press **Use this**. Only the part in the window is kept.
@@ -591,7 +591,7 @@ One file takes your campaign to another computer. It is under **Campaign file** 
 
 1. Unlock the table view. In **Setup**, press **Import campaign** and choose the file. On a phone, keep it unlocked until the upload ends.
 2. Read the question and press **Replace**. This replaces your whole campaign, stops sound, and may change the map at the table. **Keep current** changes nothing.
-3. Wait for `Campaign imported.` Changes are off meanwhile.
+3. Wait for `Campaign imported.` Changes are off meanwhile. **Cancel** stops it, also on another DM device. Unless it was too late, nothing is changed then.
 
 - **To go back,** press **Restore** next to the backup marked `Before import`.
 - **Your sounds stay.** Sounds in the file are added to them. If the library is full, the page says how many were left out.

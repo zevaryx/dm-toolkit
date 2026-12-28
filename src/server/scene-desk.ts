@@ -35,14 +35,14 @@ interface Started {
   id: string; sceneId: string; at: string;
   /** The scene's, at the table since. */
   mapId: string;
-  /** Who came along, and to where. */
+  /** Who came along, and to where. Also with a later start of the same scene. */
   came: { tokenId: string; at: Square }[];
   before: {
     tableMapId: string; handout: ReadyHandout | null;
     /** Null if the scene did not change the sound. */
     sound: Mix | null;
-    /** The device that started the scene, and the map it had open. */
-    device: { clientId: string; openMapId: string | null };
+    /** The devices that started the scene, and the map each had open. */
+    openMaps: ReadonlyMap<string, string | null>;
   };
 }
 
@@ -95,6 +95,15 @@ export function createSceneDesk(o: SceneDeskOptions): SceneDesk {
     }
   }
 
+  /**
+   * This scene is on already, started by two devices at once or once more later. Then the way back
+   * still leads to what was there before the first start.
+   */
+  function goingOn(sceneId: string, mapId: string): Started | null {
+    const isOn = last?.sceneId === sceneId && last.mapId === mapId && o.state().campaign.tableMapId === mapId;
+    return isOn && last && hasMap(last.before.tableMapId) ? last : null;
+  }
+
   function startNow(
     actor: Actor, { scene, mapId }: { scene: SceneRow; mapId: string }, handout: ReadyHandout | null,
   ): Result {
@@ -102,6 +111,7 @@ export function createSceneDesk(o: SceneDeskOptions): SceneDesk {
     const { tableMapId } = state.campaign;
     const openMapId = presence.openMapOf(actor.connId);
     const soundBefore = sound.snapshot();
+    const first = goingOn(scene.id, mapId);
     const brought = store.change((sql) => {
       if (tableMapId !== mapId) showMap(sql, mapId);
       return bringPlayers(sql, state, mapId, whoComesAlong(state));
@@ -112,13 +122,17 @@ export function createSceneDesk(o: SceneDeskOptions): SceneDesk {
     presence.open(actor.connId, mapId);
     const placed = new Set(brought.placed);
     const mixed = scene.sound && sound.mix(actor, scene.sound);
-    last = {
-      id: newId(), sceneId: scene.id, at: new Date().toISOString(), mapId,
-      came: (o.state().tokens.get(mapId) ?? []).filter(({ id }) => placed.has(id)).map(({ id, at }) => ({ tokenId: id, at })),
+    const came = (o.state().tokens.get(mapId) ?? []).filter(({ id }) => placed.has(id)).map(({ id, at }) => ({ tokenId: id, at }));
+    const soundNow = mixed?.sound === 'changed' ? soundBefore : null;
+    last = first ? {
+      ...first, came: [...first.came.filter(({ tokenId }) => !placed.has(tokenId)), ...came],
       before: {
-        tableMapId, handout: handoutBefore, sound: mixed?.sound === 'changed' ? soundBefore : null,
-        device: { clientId: actor.clientId, openMapId },
+        ...first.before, sound: first.before.sound ?? soundNow,
+        openMaps: new Map([[actor.clientId, openMapId], ...first.before.openMaps]), // what a device had first counts
       },
+    } : {
+      id: newId(), sceneId: scene.id, at: new Date().toISOString(), mapId, came,
+      before: { tableMapId, handout: handoutBefore, sound: soundNow, openMaps: new Map([[actor.clientId, openMapId]]) },
     };
     o.changed();
     const namesOf = (ids: readonly string[]): string[] =>
@@ -138,11 +152,11 @@ export function createSceneDesk(o: SceneDeskOptions): SceneDesk {
     if (last?.id !== startId || !hasMap(last.before.tableMapId)) return no('stale');
     if (o.isBusy() || isStarting) return no('busy');
     const { mapId, came, before } = last;
-    const { tableMapId, device } = before;
+    const { tableMapId } = before;
     if (tableMapId !== mapId && o.state().campaign.tableLocked) return no('table-locked');
     const openNow = presence.openMapOf(actor.connId);
-    const openMapId = device.clientId === actor.clientId && device.openMapId !== null && hasMap(device.openMapId)
-      ? device.openMapId : openNow;
+    const openBefore = before.openMaps.get(actor.clientId) ?? null;
+    const openMapId = openBefore !== null && hasMap(openBefore) ? openBefore : openNow;
     // Before the change, which reads the tokens of the maps that are open.
     if (openMapId !== null) presence.open(actor.connId, openMapId);
     const handout = handouts.renewed(before.handout);

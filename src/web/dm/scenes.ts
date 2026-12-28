@@ -9,7 +9,7 @@ import {
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
 import { createSceneForm, TOO_MANY_SCENES } from './scene-form.ts';
-import { startWords, undoWords } from './scene-words.ts';
+import { startWarnings, startWords, undoWords } from './scene-words.ts';
 import { isOff, setOff, stopOffPresses } from './sound-parts.ts';
 
 const NO_GRID = 'Grid not set';
@@ -90,7 +90,10 @@ export function createScenes(ctx: DmContext, onList: (isList: boolean) => void):
       ctx.showTab('map');
       focusNewMap();
     }
-    const say = (): void => ctx.message(startWords(view, scene.name, report, form.missingNames(scene)), [{
+    const missing = form.missingNames(scene);
+    warnings = { startId, words: startWarnings(view, report, missing) };
+    update();
+    const say = (): void => ctx.message(startWords(view, scene.name, report, missing), [{
       text: 'Undo', label: `Undo the start of ${scene.name}`, icon: 'undo',
       // The message is gone after any press on it, so one that does not count brings it back.
       run: () => (isSettling() ? say() : void undo(startId, scene.name)),
@@ -127,12 +130,15 @@ export function createScenes(ctx: DmContext, onList: (isList: boolean) => void):
     form.open(null);
   });
   const startedWords = h('p', { id: uid() });
+  /** What was wrong with the last start from this device. The message with it goes after a while. */
+  let warnings = { startId: '', words: '' };
+  const startedWarnings = h('p', { class: 'pn-hint sc-warnings' });
   const undoButton = pressButton('Undo', { icon: 'undo' }, () => {
     const started = ctx.view()?.scenes.started;
     if (started) void undo(started.id, started.name);
   });
   ignoreHeldEnter(undoButton);
-  const startedBox = h('div', { class: 'sc-started' }, startedWords, undoButton);
+  const startedBox = h('div', { class: 'sc-started' }, startedWords, undoButton, startedWarnings);
   const unlockError = errorLine();
   const unlock = pressButton('Unlock table view', {}, oneAtATime(async () => {
     setText(unlockError, '');
@@ -295,11 +301,12 @@ export function createScenes(ctx: DmContext, onList: (isList: boolean) => void):
     const isUndoFocused = document.activeElement === undoButton;
     startedBox.hidden = !started;
     if (started) setText(startedWords, `Started "${started.name}" at ${timeOf(started.at)}.`);
+    setText(startedWarnings, started?.id === warnings.startId ? warnings.words : '');
     undoButton.hidden = started?.canUndo !== true;
     const isMoveLocked = view.tableView.locked && started?.undoMovesTable === true;
     setOff(undoButton, !ctx.live() || undoBlocked() !== '');
     undoButton.setAttribute('aria-describedby', [startedWords, ...(showBlocked(view) ? [blocked] : isMoveLocked ? [lockedWords] : [])].map(({ id }) => id).join(' '));
-    setText(lockedWords, `${isMoveLocked && started.canUndo ? 'Start and Undo are' : 'Start is'} off. ${LOCKED}`);
+    setText(lockedWords, `Start is off for scenes on other maps${isMoveLocked && started.canUndo ? ', and so is Undo' : ''}. ${LOCKED}`);
     if (isUndoFocused && (startedBox.hidden || undoButton.hidden) && isOnScreen(heading)) heading.focus();
     setText(blocked, showBlocked(view));
     lockedBox.hidden = !view.tableView.locked || view.scenes.list.length === 0;

@@ -271,7 +271,6 @@ function render(): void {
   el('table-locked').hidden = !view.tableView.locked;
   el('notice-storage').hidden = !view.storageFailed;
   setText(el('notice-storage'), view.storageFailed ? STORAGE_FAILED : '');
-  el('notice-import').hidden = view.importing === null;
   renderOther(view);
   renderMapNote(view);
   renderSoundOff(view);

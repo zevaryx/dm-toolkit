@@ -36,13 +36,17 @@ export function setHint(field: Field, text: string): void {
 }
 
 export interface DetailValues { details: Omit<CharacterDetails, 'fullName'>; modifier: number; maxHp: number | null }
+/** What stands in each field. */
+export type Written = ReadonlyMap<HTMLInputElement, string>;
+export const isTyped = ({ input }: Field, before?: Written): boolean => (before?.get(input) ?? input.value) !== input.value;
 export interface DetailFields {
   /** Maximum hit points, which stay in view. */
   hp: Field;
   /** All others. */
   element: HTMLElement;
-  /** With `isPdf`, an empty field says that the PDF did not have it. */
-  fill(from: CharacterDraft, isPdf: boolean): void;
+  /** With `isPdf`, an empty field says that the PDF did not have it. What was typed since `before` stays. */
+  fill(from: CharacterDraft, isPdf: boolean, before?: Written): void;
+  written(): Written;
   clear(): void;
   /** The saved values changed: only what the DM left as it was before follows them. */
   follow(before: CharacterDraft, now: CharacterDraft): void;
@@ -89,17 +93,20 @@ export function createDetailFields(): DetailFields {
       h('div', { class: 'ch-two' }, ...scores.map(({ score }) => score.field.box))));
 
   const numberText = (n: number | null, isSigned = false): string => (n === null ? '' : isSigned ? signed(n) : String(n));
-  function put(field: Field, value: string, hint: string, isPdf: boolean): void {
-    field.input.value = value;
-    field.fail('');
-    setHint(field, isPdf && value === '' ? NOT_FOUND : hint);
-  }
-  function fill(from: CharacterDraft, isPdf: boolean): void {
+  function fill(from: CharacterDraft, isPdf: boolean, before?: Written): void {
+    const put = (field: Field, value: string, hint: string): void => {
+      const isKept = isTyped(field, before);
+      if (!isKept) {
+        field.input.value = value;
+        field.fail('');
+      }
+      setHint(field, isPdf && value === '' && !isKept ? NOT_FOUND : hint);
+    };
     for (const { field, hint, pick, isSigned } of numbers) {
-      put(field, numberText(pick(from), isSigned), hint, isPdf);
+      put(field, numberText(pick(from), isSigned), hint);
     }
-    put(speed, from.speed ?? '', '', isPdf);
-    put(classLevel, from.classLevel ?? '', 'For example Fighter 3, Wizard 2.', isPdf);
+    put(speed, from.speed ?? '', '');
+    put(classLevel, from.classLevel ?? '', 'For example Fighter 3, Wizard 2.');
     for (const { show } of scores) show();
   }
   function follow(before: CharacterDraft, now: CharacterDraft): void {
@@ -126,6 +133,7 @@ export function createDetailFields(): DetailFields {
 
   return {
     hp: maxHp.field, element, fill, follow,
+    written: () => new Map([...numbers.map(({ field }) => field), speed, classLevel].map(({ input }) => [input, input.value])),
     clear: () => fill({ ...NO_DETAILS, maxHp: null, initiative: null }, false),
     read(show) {
       const hp = readNumber(maxHp, show);

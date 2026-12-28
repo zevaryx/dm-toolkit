@@ -7,7 +7,7 @@ import type { DmContext } from './context.ts';
 import { el, setText } from './dom.ts';
 import { creature, hpWords } from './hp-change.ts';
 import {
-  conditionName, errorLine, errorText, h, icon, ignoreSecondPress, nameList, oneAtATime, pressButton, TOKEN_DELETED, uid,
+  conditionName, errorLine, errorText, h, icon, ignoreSecondPress, isWide, nameList, oneAtATime, pressButton, TOKEN_DELETED, uid,
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
 import { knownIndex, lastOpened, loadEntry, loadIndex, rememberOpened } from './rules-data.ts';
@@ -27,6 +27,8 @@ const PAGE_ROWS = 50;
 /** After the last key, before a screen reader hears how many were found. */
 const PAUSE_MS = 700;
 const RETRY_MS = 2000;
+/** After a new screen, before its result is said. */
+const SAY_AFTER_MS = 100;
 const OFFLINE = 'Not connected. Trying again.';
 const KINDS: readonly { kind: RulesKind | null; text: string }[] = [
   { kind: null, text: 'Everything' }, { kind: 'monster', text: 'Monsters' }, { kind: 'spell', text: 'Spells' },
@@ -254,6 +256,10 @@ export function createRules(ctx: DmContext): RulesSheet {
       pause = window.setTimeout(() => setText(found, words), PAUSE_MS);
     }
     field.addEventListener('input', typed);
+    // The list is there already. On a phone this closes the keyboard, which covers it.
+    field.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing && !isWide()) field.blur();
+    });
     show.addEventListener('change', typed);
 
     function start(): void {
@@ -304,6 +310,7 @@ export function createRules(ctx: DmContext): RulesSheet {
       ctx.addMonster(ref);
       left = { ref, stack: kept };
     });
+    add.addEventListener('click', ignoreSecondPress); // the tabs are under the finger then
     add.setAttribute('aria-describedby', hint.id);
     return {
       element: h('div', { class: 'rules-bar' }, hint, add),
@@ -385,10 +392,13 @@ export function createRules(ctx: DmContext): RulesSheet {
     const other = h('p', { class: 'pn-hint' });
     const change = pressButton('Change stat block', { icon: 'edit' }, () => push(listScreen('monster', tokenId, screen.name)));
     let drawn = '';
+    // Screen readers read what comes into it, not what is in it from the start.
+    const said = h('div', { role: 'status' });
+    if (result !== '') window.setTimeout(() => said.replaceChildren(h('p', { class: 'pn-note' }, result)), SAY_AFTER_MS);
     const screen: Screen = {
       name: 'Stat block', scroll: 0, focus: null,
       element: h('div', { class: 'rules-entry' }, backButton(from?.name),
-        result === '' ? null : h('p', { class: 'pn-note', role: 'status' }, result),
+        said,
         // From Hit points the way back does this, and keeps the number typed there.
         h('div', { class: 'rules-token' }, points,
           from ? null : pressButton('Hit points', {}, () => ctx.openHitPoints([tokenId]))),

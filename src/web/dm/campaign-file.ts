@@ -3,10 +3,11 @@ import { LIMITS } from '../../shared/protocol.ts';
 import type { CampaignFileInfo, DmView, ErrorCode, ImportInfo } from '../../shared/protocol.ts';
 import { backupTime, CONNECTION_LOST } from './campaign-panel.ts';
 import type { DmContext } from './context.ts';
-import { announce, ask, byId, setText } from './dom.ts';
+import { announce, ask, button, byId, el, setText } from './dom.ts';
 import {
   BUSY, createNote, errorLine, errorText, h, isOnScreen, isWide, LOCKED, oneAtATime, pressButton, uid,
 } from './panel-ui.ts';
+import { isOff, setOff } from './sound-parts.ts';
 import { sendFile, SIGNED_OUT } from './upload.ts';
 import type { Sending } from './upload.ts';
 
@@ -20,6 +21,9 @@ const NOT_OURS = 'This is not a campaign file from this app.';
 const NO_SPACE = 'Not enough free disk space on the computer running the app.';
 const LOAD_TEST = 'Finish the load test first.';
 const NO_ANSWER = 'The size could not be read. Try again.';
+const CANCELLED = `Import cancelled. ${NOTHING_CHANGED}`;
+const TOO_LATE = 'It was too late to cancel. ';
+const IMPORTED = 'Campaign imported. To go back, restore the backup "Before import".';
 
 /** As in "240 MB" or "2.3 GB". Rounded up, so that what is over a limit never reads as the limit. */
 function sizeText(bytes: number): string {
@@ -124,6 +128,9 @@ async function askInTurn(question: string, safe: string, act: string): Promise<b
   return ask(question, safe, act);
 }
 
+/** After these the server still has the file, so it need not be sent again. */
+const STILL_THERE: ReadonlySet<string> = new Set(['no-space', 'backup-failed', 'busy', 'table-locked'] satisfies ErrorCode[]);
+
 type Stage = 'idle' | 'uploading' | 'checking' | 'asking' | 'importing';
 
 export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
@@ -143,28 +150,39 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
 
   let info: CampaignFileInfo | null = null;
   let loadedFor = '';
-  let isLoading = false;
-  async function load(): Promise<boolean> {
+  let loading: Promise<void> | null = null;
+  const isLoaded = (view: DmView): boolean => loadedFor === contentKey(view);
+  async function read(): Promise<void> {
     const view = ctx.view();
-    if (isLoading || !view) return false;
-    isLoading = true;
+    if (!view) return;
     const key = contentKey(view);
     const answer = await fetchInfo();
-    isLoading = false;
     loadedFor = key;
     info = answer.info;
     setText(size, answer.info ? aboutExport(answer.info) : answer.words);
     setText(missing, answer.info ? aboutMissing(answer.info) : '');
-    update();
-    return true;
+  }
+  /** One at a time: whoever asks meanwhile waits for the same answer. */
+  function load(): Promise<void> {
+    loading ??= read().finally(() => {
+      loading = null;
+      update();
+    });
+    return loading;
   }
   const isTooMuch = (): boolean => info !== null && whyNoExport(info) !== null;
   const startExport = oneAtATime(async () => {
     if (!ctx.live()) return;
     exportNote.clear();
     setText(exportError, '');
+    const wasLoading = loading !== null;
+    if (wasLoading) exportNote.say('Reading the size first…');
     // A refusal of the form would take the place of this page.
     await load();
+    const view = ctx.view();
+    // Something was added while the size was read.
+    if (wasLoading && view && !isLoaded(view)) await load();
+    exportNote.clear();
     if (info === null || isTooMuch()) {
       setText(exportError, size.textContent ?? '');
       return;
@@ -186,7 +204,7 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
   let isInSight = false;
   /** The import that runs, and whether Cancel was pressed. */
   let running: { importId: string; isCancelled: boolean } | null = null;
-  /** The file that still waits on the computer after a lack of space. */
+  /** The file that still waits on the computer after an import that could not begin, such as for a lack of space. */
   let kept: ImportInfo | null = null;
   const picker = h('input', { type: 'file', class: 'pn-file', tabindex: -1, 'aria-hidden': 'true' });
   const pickHint = h('p', { class: 'pn-hint', id: uid() }, 'This replaces your campaign. A backup is made first.');
@@ -297,16 +315,16 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     if (result.ok) {
       to('idle');
       const left = result.count ?? 0;
-      importNote.say(`${mine.isCancelled ? 'It was too late to cancel. ' : ''}Campaign imported. To go back, restore the backup "Before import".${left === 0 ? ''
+      importNote.say(`${mine.isCancelled ? TOO_LATE : ''}${IMPORTED}${left === 0 ? ''
         : ` Your sound library is full. ${count(left, 'sound')} ${left === 1 ? 'was' : 'were'} left out.`}`);
       return;
     }
     if (mine.isCancelled && (result.error === 'import-failed' || result.error === 'unknown-import')) {
       to('idle');
-      importNote.say(`Import cancelled. ${NOTHING_CHANGED}`);
+      importNote.say(CANCELLED);
       return;
     }
-    if (!mine.isCancelled && (result.error === 'no-space' || result.error === 'backup-failed')) kept = found;
+    if (!mine.isCancelled && STILL_THERE.has(result.error)) kept = found;
     const special: Partial<Record<ErrorCode, string>> = { busy: 'Finish the table fit, load test or upload first.' };
     if (result.error === 'lost') { // it may have been done
       to('idle');
@@ -325,6 +343,35 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     if (found) await replace(found);
   });
 
+  // ---- An import that another device started, or this one before it was loaded again
+
+  const noticeCancel = button('import-cancel');
+  /** Cancelled here, until it is over. */
+  let stopped: { importId: string; campaignKey: string } | null = null;
+  noticeCancel.addEventListener('click', () => {
+    const view = ctx.view();
+    if (!view?.importing || isOff(noticeCancel)) return;
+    const { importing: { importId }, campaignKey } = view;
+    stopped = { importId, campaignKey };
+    void ctx.send({ name: 'campaign.import-forget', importId });
+    announce('Cancelling…');
+    updateNotice(view);
+  });
+  function updateNotice({ importing, campaignKey }: DmView): void {
+    const hadFocus = document.activeElement === noticeCancel;
+    const isStopped = importing !== null && (importing.cancelled || stopped?.importId === importing.importId);
+    el('notice-import').hidden = importing === null;
+    setText(el('import-text'), isStopped ? 'Cancelling the import…' : 'A campaign is being imported.');
+    // Where it was started, Setup has a Cancel for it.
+    noticeCancel.hidden = running !== null;
+    setOff(noticeCancel, !ctx.live() || isStopped);
+    if (hadFocus && !isOnScreen(noticeCancel)) document.querySelector<HTMLElement>('#tabs [aria-current]')?.focus({ preventScroll: true });
+    if (!stopped || importing?.importId === stopped.importId) return;
+    const isSame = stopped.campaignKey === campaignKey;
+    stopped = null;
+    ctx.message(isSame ? CANCELLED : TOO_LATE + IMPORTED);
+  }
+
   host.append(h('h3', {}, 'Campaign file'),
     h('p', {}, 'One file with your maps, tokens, characters, notes, handouts and scenes, to take to another computer.'),
     form, exportNote.element, exportError,
@@ -336,6 +383,8 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     if (!view) return;
     const live = ctx.live();
     const { importing } = view;
+    if (importing?.cancelled && running?.importId === importing.importId) running.isCancelled = true; // on another device
+    updateNotice(view);
     exportButton.disabled = !live || importing !== null || stage === 'importing' || isTooMuch();
 
     const reason = view.tableView.locked ? LOCKED : view.activity.kind === 'test' ? LOAD_TEST : '';
@@ -353,11 +402,12 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     }
     const hasPercent = stage === 'uploading' || stage === 'importing';
     setText(words, stage === 'uploading' ? `Uploading… ${percent}%` : running?.isCancelled ? 'Cancelling…' : stage === 'importing' ? `Importing… ${percent}%` : 'Checking the file…');
+    bar.setAttribute('aria-label', stage === 'importing' ? 'Import' : 'Upload');
     if (hasPercent) bar.value = percent;
     else bar.removeAttribute('value');
     keepOpen.hidden = stage !== 'uploading' || isWide();
 
-    if (live && importing === null && isIdle && isOnScreen(host) && loadedFor !== contentKey(view)) void load();
+    if (live && importing === null && isIdle && isOnScreen(host) && !isLoaded(view)) void load();
   }
   update();
   ctx.onChange(update);

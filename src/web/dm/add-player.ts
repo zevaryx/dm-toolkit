@@ -4,10 +4,13 @@ import type { CharacterDraft } from '../../shared/character.ts';
 import { cleanName } from '../../shared/parse.ts';
 import { LIMITS } from '../../shared/protocol.ts';
 import type { NewPlayer } from '../../shared/protocol.ts';
-import { createDetailFields, hasDetails, setHint } from './character-fields.ts';
+import { STARTER_TOKENS } from '../../shared/starters.ts';
+import { createDetailFields, hasDetails, isTyped, setHint } from './character-fields.ts';
+import type { Written } from './character-fields.ts';
 import { createPdfPicker } from './character-pdf.ts';
 import type { DmContext } from './context.ts';
-import { h, icon, oneAtATime, tidy, tokenArt, uid } from './panel-ui.ts';
+import { announce, setText } from './dom.ts';
+import { h, icon, isOnScreen, oneAtATime, pressButton, tidy, tokenArt, uid } from './panel-ui.ts';
 import { createPortraitPicker, placePortrait } from './portrait.ts';
 import type { Placed } from './portrait.ts';
 import {
@@ -16,6 +19,7 @@ import {
 import type { AddForm, Typed } from './token-fields.ts';
 
 const NAME_HINT = 'Players see this name.';
+const CHECK = 'Check this, then press Add.';
 
 export function createAddPlayer(ctx: DmContext): AddForm<Typed> & {
   /** Something here would be lost if the page were closed. */
@@ -27,15 +31,18 @@ export function createAddPlayer(ctx: DmContext): AddForm<Typed> & {
   let portrait: Placed | null = null;
   /** The whole name in the PDF. The server keeps it, so that an update can be compared with it. */
   let fullName: string | null = null;
+  /** What was in the fields when the PDF was chosen. What is typed while it is read stays. */
+  let before: Written = new Map();
 
   // ---- From D&D Beyond
 
-  const pdf = createPdfPicker(ctx, 'Choose a PDF', { icon: 'upload' }, (draft) => fillFrom(draft));
+  const pdf = createPdfPicker(ctx, 'Choose a PDF', { icon: 'upload' }, (draft) => fillFrom(draft),
+    () => (before = new Map([...fields.written(), [name.input, name.input.value]])));
   const card = h('section', { class: 'pn-card ch-from' }, h('h3', {}, 'From D&D Beyond'),
     h('p', {}, 'On D&D Beyond, open the character and choose Manage, then Export to PDF. Then choose that file here.'),
     pdf.element);
   const orType = h('p', { class: 'ch-or' }, 'Or type it yourself');
-  const check = h('p', { class: 'ch-check', tabindex: -1 }, 'Check this, then press Add.');
+  const check = h('p', { class: 'ch-check', tabindex: -1 }, CHECK);
 
   // ---- The form
 
@@ -45,7 +52,13 @@ export function createAddPlayer(ctx: DmContext): AddForm<Typed> & {
     setPortrait(null);
   });
   const chosen = tokenArt();
-  const chosenBox = h('div', { class: 'ch-chosen' }, chosen.element, h('p', {}, 'Your portrait'));
+  const chosenWords = h('p');
+  // After a PDF this stands for the whole set, so that the numbers to check are not far below.
+  const change = pressButton('Change picture', {}, () => {
+    showSet(true);
+    (art.inputs.find((input) => input.checked) ?? picker.button).focus();
+  });
+  const chosenBox = h('div', { class: 'ch-chosen' }, chosen.element, chosenWords, change);
   const picker = createPortraitPicker((file) => placePortrait(ctx, file, async (placed) => {
     setPortrait(placed);
     return null;
@@ -69,13 +82,23 @@ export function createAddPlayer(ctx: DmContext): AddForm<Typed> & {
   function setPortrait(next: Placed | null): void {
     if (portrait?.preview) URL.revokeObjectURL(portrait.preview);
     portrait = next;
-    chosenBox.hidden = next === null;
+    showSet(true);
     picker.setLabel(next ? 'Choose another portrait' : 'Choose a portrait');
     if (!next) return;
     art.set(null); // the starter picture stays for when the portrait is missing
+    showChosen();
+  }
+  function showChosen(): void {
+    setText(chosenWords, portrait ? 'Your portrait' : `Picture: ${STARTER_TOKENS.find(({ id }) => id === art.value())?.name ?? ''}`);
     const image = chosen.element.querySelector('img');
-    if (next.preview !== null && image) image.src = next.preview;
+    if (portrait?.preview && image) image.src = portrait.preview;
     else chosen.set(art.value(), 'player', false);
+  }
+  /** The starter set and Choose a portrait, or only the picture that is chosen. */
+  function showSet(all: boolean): void {
+    art.element.hidden = picker.element.hidden = !all;
+    change.hidden = all;
+    chosenBox.hidden = all && !portrait;
   }
 
   function fill(typed: Typed): void {
@@ -83,21 +106,34 @@ export function createAddPlayer(ctx: DmContext): AddForm<Typed> & {
     art.set(typed.art ?? FIRST_ART.player);
     size.select.value = typed.size;
     fields.hp.input.value = typed.hp;
+    showChosen();
     footer.fail('');
   }
   /** What the PDF does not say stays as it is: the size, and a picture that the DM chose. */
   function fillFrom(draft: CharacterDraft): void {
     fullName = draft.fullName;
     const short = fullName === null ? '' : shortName(fullName);
-    name.input.value = short;
-    name.fail('');
-    setHint(name, fullName === null ? `Not found in the PDF. Type it. ${NAME_HINT}`
+    const isNameTyped = isTyped(name, before);
+    if (!isNameTyped) {
+      name.input.value = short;
+      name.fail('');
+    }
+    setHint(name, isNameTyped ? NAME_HINT : fullName === null ? `Not found in the PDF. Type it. ${NAME_HINT}`
       : short === fullName ? NAME_HINT : `Shortened from "${fullName}". ${NAME_HINT}`);
     if (!pickedArt && !portrait) art.set(artForClass(draft.classLevel));
-    fields.fill(draft, true);
+    showChosen();
+    showSet(false);
+    fields.fill(draft, true, before);
     footer.fail('');
     openMore(true);
+    const active = document.activeElement;
+    const isTyping = active instanceof HTMLInputElement && form.contains(active) && isOnScreen(active);
     showCheck(true);
+    if (isTyping) {
+      announce(CHECK);
+      active.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     check.focus();
     check.scrollIntoView({ block: 'start' });
   }

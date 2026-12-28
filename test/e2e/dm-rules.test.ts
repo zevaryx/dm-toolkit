@@ -225,7 +225,7 @@ test('Use this gives the same monsters a stat block, and their hit points stay',
   await press(sheet, 'Goblin Warrior, monster, challenge 1/4');
   assert.equal(await sheet.getByRole('button', { name: 'Add to map' }).count(), 0);
   await press(sheet, 'Use this');
-  await sheet.getByText('Goblin 1, 2 and 3 have this stat block now. Hit points did not change.').waitFor();
+  await sheet.getByRole('status').getByText('Goblin 1, 2 and 3 have this stat block now. Hit points did not change.').waitFor();
   await heading(sheet, 'Goblin Warrior');
   assert.deepEqual(client.view().open.tokens.map((x) => [x.name, x.rules?.id ?? null, x.hp?.max]), [
     ['Goblin 1', 'm-goblin-warrior', 7], ['Goblin 2', 'm-goblin-warrior', 7], ['Goblin 3', 'm-goblin-warrior', 7], ['Goblin Boss 1', null, 7],
@@ -341,6 +341,27 @@ test('the book fits beside a phone that asks, and is gone during table fit; with
   assert.equal(await page.locator('#status-text').textContent(), 'Connected');
   const { x = 0, width = 0 } = (await book.boundingBox()) ?? {};
   assert.ok(width >= 44 && x + width <= 320, `${x} ${width}`);
+  // On its side the tools share the header's row.
+  const upright = page.viewportSize() ?? { width: 320, height: 568 };
+  await tab(page, 'Map');
+  for (const [w, h] of [[640, 320], [667, 375], [740, 360], [844, 390]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    const parts = page.locator('#status, #table-locked, #phones-asking button, #tools button, #rules-open').filter({ visible: true });
+    const boxes = (await parts.evaluateAll((all) => all.map((e) => {
+      const { left, right } = e.getBoundingClientRect();
+      return { name: e.textContent?.trim() || e.id, left, right };
+    }))).sort((a, b) => a.left - b.left);
+    assert.equal(boxes.length, 8);
+    boxes.forEach((one, i) => assert.ok(one.right <= (boxes[i + 1]?.left ?? w) + 0.5, `${w} px: ${JSON.stringify(boxes)}`));
+  }
+  await page.setViewportSize(upright);
+  // Enter closes the keyboard, which lies over the list.
+  await book.click();
+  await find.fill('wolf');
+  await find.press('Enter');
+  assert.equal(await find.evaluate((e) => e === document.activeElement), false);
+  assert.equal(await find.inputValue(), 'wolf');
+  await press(sheet, 'Close');
   await client.must({ name: 'table.lock', locked: false });
 
   const table = await openTable(await startBrowser(t), server.url);

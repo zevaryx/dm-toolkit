@@ -58,13 +58,11 @@ const aboutSound = (view: DmView, { sound, missingSounds }: UndoReport, missingN
 export const undoWords = (view: DmView, name: string, undo: UndoReport): string =>
   [`The start of "${name}" was undone.`, ...aboutSound(view, undo, [])].filter(Boolean).join(' ');
 
-/** `view`: after the start. `missingNames`: of the scene's sounds whose files are gone. */
-export function startWords(view: DmView, name: string, start: StartReport, missingNames: readonly string[]): string {
-  const { cameAlong, hidden, tooBig, noRoom, handoutMissing } = start;
+/** What the DM may want to put right after a start, or ''. `view` and `missingNames` as below. */
+export function startWarnings(view: DmView, start: StartReport, missingNames: readonly string[]): string {
+  const { hidden, tooBig, noRoom, handoutMissing } = start;
   const atTable = view.maps.find(({ id }) => id === view.tableView.mapId);
   return [
-    `"${name}" started.`,
-    cameAlong.length > 0 ? `${nameList(cameAlong)} came along.` : '',
     atTable?.revealedCount === 0 ? ALL_HIDDEN
       : hidden.length > 0 ? `${areWords(hidden)} in a hidden area.` : '',
     tooBig.length > 0 ? `Too big for this map: ${tooBig.join(', ')}.` : '',
@@ -73,3 +71,9 @@ export function startWords(view: DmView, name: string, start: StartReport, missi
     handoutMissing ? 'The handout is missing and was not shown.' : '',
   ].filter(Boolean).join(' ');
 }
+
+/** `view`: after the start. `missingNames`: of the scene's sounds whose files are gone. */
+export const startWords = (view: DmView, name: string, start: StartReport, missingNames: readonly string[]): string => [
+  `"${name}" started.`, start.cameAlong.length > 0 ? `${nameList(start.cameAlong)} came along.` : '',
+  startWarnings(view, start, missingNames),
+].filter(Boolean).join(' ');

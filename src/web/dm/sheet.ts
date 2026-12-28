@@ -3,12 +3,17 @@
  * laptop they take the place of the panel's content, so the map stays usable. One at a time.
  */
 import { byId, el, setText } from './dom.ts';
-import { h, isOnScreen, isWide, onWidth, pressButton } from './panel-ui.ts';
+import { h, ignoreSecondPress, isOnScreen, isWide, onWidth, pressButton } from './panel-ui.ts';
 
 export interface SheetOptions {
   title: string; content: HTMLElement;
-  /** Called once, however it is closed. The content is out of the page by then. */
-  onClose(): void;
+  /**
+   * Called once, however it is closed. The content is out of the page by then. `isLeft`: Close, Esc or its own
+   * button did it, and nothing else has been opened instead.
+   */
+  onClose(isLeft: boolean): void;
+  /** Close leads to another sheet, whose own Close must not get the second press of a double tap. */
+  leadsBack?: boolean;
   /** For a sheet that is opened from this one and has a way back. Remembers what is typed now. */
   back?(): WayBack;
 }
@@ -22,8 +27,12 @@ const section = el('sheet');
 const dialog = byId('sheet-dialog', HTMLDialogElement);
 const heading = h('h2', { id: 'sheet-title', tabindex: -1 });
 const body = h('div', { class: 'sheet-body' });
-const frame = h('div', { class: 'sheet' },
-  h('div', { class: 'sheet-head' }, heading, pressButton('Close', {}, () => close(true))), body);
+const closeButton = pressButton('Close', {});
+closeButton.addEventListener('click', (e) => {
+  if (current?.options.leadsBack) ignoreSecondPress(e);
+  close(true);
+});
+const frame = h('div', { class: 'sheet' }, h('div', { class: 'sheet-head' }, heading, closeButton), body);
 let current: Open | null = null;
 
 /** Puts the frame where this width wants it. In the dialog, the browser keeps the focus inside. */
@@ -49,7 +58,7 @@ function close(returnFocus: boolean): void {
   section.hidden = true;
   if (dialog.open) dialog.close();
   body.replaceChildren();
-  options.onClose();
+  options.onClose(returnFocus);
   if (!returnFocus || !hadFocus || !opener || current) return;
   // What opened it may be gone, as the row of a token that was deleted meanwhile.
   const target = isOnScreen(opener) ? opener : document.querySelector<HTMLElement>('#tabs [aria-current]');
