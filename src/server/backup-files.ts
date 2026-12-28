@@ -122,7 +122,7 @@ export async function putInPlace(
   try {
     await flushFolder(paths.dataDir);
   } catch (error) {
-    log('The backup was restored, but a power cut in the next moments could undo that: ' +
+    log('The campaign was replaced, but a power cut in the next moments could undo that: ' +
       (error instanceof Error ? error.message : String(error)));
   }
 }

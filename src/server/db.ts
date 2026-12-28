@@ -20,10 +20,12 @@ export type { BackupReason } from './backup-files.ts';
 
 /** The disk did not take the change, and nothing was changed. */
 export class SaveFailed extends Error {}
+/** The one that was to be made before something takes the place of the campaign. Nothing was changed. */
+export class BackupFailed extends SaveFailed {}
 /** The restore ended with no database that can be used. The app cannot go on. */
 export class StorageLost extends Error {}
 
-/** For tests: called after each step of a restore. */
+/** For tests: called after each step of a restore or an import. */
 export type RestoreStep = 'copied' | 'checked' | 'backed-up' | 'closed' | 'replaced';
 type OnStep = (step: RestoreStep) => void;
 
@@ -41,10 +43,19 @@ export interface Db {
   backup(reason: BackupReason): Promise<BackupInfo>;
   /** `id` must be in backups(). Even when it rejects, `sql` may be a new one. */
   restore(id: string): Promise<void>;
+  /**
+   * Puts a new database, which `build` fills from nothing, in place of the live one, in the way of a
+   * restore: checked first, and with a backup. `build` makes the tables too and must leave `live` as
+   * it is. `mayCommit` is called right before the swap and may throw. As for `restore` if it rejects.
+   */
+  replaceWith(reason: 'before-import', build: Build, mayCommit?: () => void): Promise<void>;
   /** Files named by the live data or any backup. Null if one of them cannot be read. */
   filesInUse(): FilesInUse | null;
   close(): void;
 }
+
+/** Fills the database that will be the live one. */
+type Build = (next: DatabaseSync, live: DatabaseSync) => void;
 
 const BUSY = 5;
 const CORRUPT = 11;
@@ -204,13 +215,18 @@ function createDb(
     }
   }
 
-  async function restore(id: string): Promise<void> {
-    if (!listBackups(paths).some((b) => b.id === id)) throw new Error('There is no such backup.');
+  /** The way of a restore and of an import. `base` is the file that the new database starts as. */
+  async function swap(
+    reason: BackupReason, base: string | null, build: Build, mayCommit: () => void = () => undefined,
+  ): Promise<void> {
     try {
-      await prepareNext(paths, id, sql, migrations, onStep);
-      await backup('before-restore');
+      await prepareNext(paths, base, (next) => build(next, sql), migrations, onStep);
+      await backup(reason).catch((error: unknown) => {
+        throw new BackupFailed('The backup could not be made.', { cause: error });
+      });
       onStep('backed-up');
       if (!checkpoint(sql)) throw new SaveFailed('The current data could not be written.');
+      mayCommit();
     } catch (error) {
       await removeDatabase(paths.next).catch(() => undefined); // removed at the next start if not now
       throw error;
@@ -227,11 +243,19 @@ function createDb(
     try {
       sql = openLive(paths.live);
     } catch (error) {
-      throw new StorageLost('The saved campaign could not be opened again after a restore. ' +
+      throw new StorageLost('The saved campaign could not be opened again after it was replaced. ' +
         'Nothing was deleted. Start the app again.', { cause: error });
     }
-    if (failure !== null) throw failure;
+    if (failure !== null) {
+      await removeDatabase(paths.next).catch(() => undefined); // as above
+      throw failure;
+    }
     storageFailed = false;
+  }
+
+  async function restore(id: string): Promise<void> {
+    if (!listBackups(paths).some((b) => b.id === id)) throw new Error('There is no such backup.');
+    await swap('before-restore', join(paths.backups, id), (next, live) => updateBackup(next, live, migrations));
   }
 
   return {
@@ -242,6 +266,7 @@ function createDb(
       return storageFailed;
     },
     change, backup, restore,
+    replaceWith: (reason, build, mayCommit) => swap(reason, null, build, mayCommit),
     backups: () => listBackups(paths),
     filesInUse: () => filesInUse(sql, paths),
     close: () => sql.close(),
@@ -312,24 +337,32 @@ function hasGoodSounds(sql: DatabaseSync): boolean {
 }
 
 /**
- * Step 1: a checked, updated and flushed copy of the backup, all in one file. The sounds belong to
- * the app, not to the campaign, so those in `live` replace the backup's if they can be read.
+ * Brings the copy of a backup up to date. The sounds belong to the app, not to the campaign, so
+ * those in `live` replace the backup's if they can be read.
  */
+function updateBackup(next: DatabaseSync, live: DatabaseSync | null, migrations: readonly Migration[]): void {
+  if (versionOf(next) > migrations.length) throw new Error(NEWER);
+  migrate(next, migrations);
+  if (live && hasGoodSounds(live)) copySounds(live, next);
+}
+
+/** Step 1: `campaign.db.new`, built, checked and flushed, all in one file. It starts as `base`, or empty. */
 async function prepareNext(
-  paths: Paths, id: string, live: DatabaseSync | null, migrations: readonly Migration[], onStep: OnStep,
+  paths: Paths, base: string | null, build: (next: DatabaseSync) => void, migrations: readonly Migration[],
+  onStep: OnStep,
 ): Promise<void> {
   await removeDatabase(paths.next);
-  await copyFile(join(paths.backups, id), paths.next);
+  if (base === null) await (await open(paths.next, 'wx', 0o600)).close();
+  else await copyFile(base, paths.next);
   await chmod(paths.next, 0o600);
   onStep('copied');
   const sql = new DatabaseSync(paths.next);
   try {
     sql.exec('PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF');
-    if (versionOf(sql) > migrations.length) throw new Error(NEWER);
-    migrate(sql, migrations);
-    if (live && hasGoodSounds(live)) copySounds(live, sql);
+    build(sql);
+    if (versionOf(sql) !== migrations.length) throw new Error('The new database has the wrong version.');
     await checkCampaign(sql, paths.dataDir);
-    if (!checkpoint(sql)) throw new Error('The copy of the backup could not be written.');
+    if (!checkpoint(sql)) throw new Error('The new database could not be written.');
     sql.exec('PRAGMA journal_mode = DELETE');
   } finally {
     sql.close();
@@ -381,7 +414,8 @@ export async function restoreOffline(
   }
   let sql = openForRestore(paths);
   try {
-    await prepareNext(paths, chosen.id, sql, MIGRATIONS, onStep);
+    const live = sql;
+    await prepareNext(paths, join(paths.backups, chosen.id), (next) => updateBackup(next, live, MIGRATIONS), MIGRATIONS, onStep);
     const isSafe = sql !== null && (await backUpCurrent(sql, paths));
     sql?.close();
     sql = null;

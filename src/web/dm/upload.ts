@@ -110,11 +110,11 @@ function refusal(body: Record<string, unknown>, file: File, full: string): strin
   }
 }
 
-interface Reply { status: number; body: Record<string, unknown> }
-interface Sending { end: Promise<Reply | 'cancelled' | 'lost'>; cancel(): void }
+export interface Reply { status: number; body: Record<string, unknown> }
+export interface Sending { end: Promise<Reply | 'cancelled' | 'lost'>; cancel(): void }
 
 /** `onProgress` gets a whole percentage, and `onSent` is called when only the server is still busy. */
-function sendFile(
+export function sendFile(
   address: string, file: File, onProgress: (percent: number) => void, onSent: () => void,
 ): Sending {
   const request = new XMLHttpRequest();

@@ -734,8 +734,9 @@ export function createSession(o: SessionOptions): Session {
 
   async function handle(actor: Actor, cmd: Command): Promise<Result> {
     if (!COMMAND_ROLES[cmd.name].includes(actor.role)) return no('not-allowed');
-    // The table says this once, and a restore does not touch it.
-    if (restoring && cmd.name !== 'table.status' && cmd.name !== 'sound.status') return no('busy');
+    // The table says this once, and a restore does not touch it. The last one can stop an import.
+    if (restoring && cmd.name !== 'table.status' && cmd.name !== 'sound.status'
+      && cmd.name !== 'campaign.import-forget') return no('busy');
     try {
       if (isSoundCommand(cmd)) return await runSound(actor, cmd);
       if (isHandoutCommand(cmd)) return await handouts.run(cmd);
