@@ -10,6 +10,8 @@ export interface StateFile {
   /** From phase 1. Kept as it was; tokens now live in the database. */
   tokens: { id: string; col: number; row: number }[];
   fit: Fit | null; lastTest: TestResult | null;
+  /** The table shows its words for both long sides. A file from before has no such field: true. */
+  textBothSides: boolean;
 }
 export interface DevicesFile {
   version: 1; devices: { id: string; tokenHash: string; secure: boolean; expiresAt: string }[];
@@ -156,6 +158,7 @@ function readState(v: unknown): StateFile {
     }),
     fit: f.fit === null ? null : readFit(f.fit),
     lastTest: f.lastTest === null ? null : readTest(f.lastTest),
+    textBothSides: f.textBothSides === undefined ? true : flag(f.textBothSides),
   };
 }
 
@@ -336,4 +339,11 @@ export async function openStore(dataDir: string, log: (line: string) => void): P
       await writeUnsavedDevices();
     },
   };
+}
+
+/** For the --restore flag: with another campaign, what players have seen starts again. */
+export async function forgetSeenOffline(dataDir: string, log: (line: string) => void): Promise<void> {
+  const store = await openStore(dataDir, log);
+  const file = await store.loadPhones();
+  if (file?.seen) await store.savePhonesNow(() => ({ ...file, seen: false }), () => undefined);
 }

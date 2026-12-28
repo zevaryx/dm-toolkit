@@ -1,4 +1,4 @@
-/** The DM's measurement: a line, both end squares and the distance facing both sides. */
+/** The DM's measurement: a line, both end squares and the distance, for one or both long sides. */
 import type { Measure, Point } from '../../shared/protocol.ts';
 import { distanceFt } from '../../shared/squares.ts';
 import { shape } from '../common/dom.ts';
@@ -7,7 +7,7 @@ const FONT_PX = 30;
 
 /** `isLit` tells whether a square point is in the light, so that the text is put where it can be read. */
 export function drawMeasure(
-  svg: SVGSVGElement, measure: Measure | null, unit: number, isLit: (p: Point) => boolean,
+  svg: SVGSVGElement, measure: Measure | null, unit: number, bothSides: boolean, isLit: (p: Point) => boolean,
 ): void {
   svg.toggleAttribute('hidden', measure === null);
   if (!measure) return svg.replaceChildren();
@@ -48,5 +48,6 @@ export function drawMeasure(
     ]);
   };
   svg.replaceChildren(
-    ...squares('#000', 8 * thin), line('#000', 13 * thin), ...squares('#fff', 4 * thin), line('#fff', 7 * thin), words(1), words(-1));
+    ...squares('#000', 8 * thin), line('#000', 13 * thin), ...squares('#fff', 4 * thin), line('#fff', 7 * thin), words(1),
+    ...(bothSides ? [words(-1)] : []));
 }

@@ -30,6 +30,8 @@ p { margin: 0; }
 .message span:not(:empty) { background: #000; padding: 0 16px; }
 .top { top: 0; }
 .bottom { bottom: 0; transform: rotate(180deg); }
+/* For a screen that stands or hangs: of all that is there twice, only the upright one. */
+body[data-text="once"] :is(#message-bottom, #lost-bottom, #turn-top) { display: none; }
 
 #top-edge {
   position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 3; pointer-events: none;

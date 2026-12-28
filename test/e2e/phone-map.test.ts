@@ -251,19 +251,25 @@ test('someone else moves the token: the choice ends, and the view follows only o
 test('the turn: words, the own one, and arrowheads', async (t) => {
   const { rig, phone, page } = await playing(t);
   assert.equal(await page.locator('#turn').isVisible(), false);
-  rig.toGame({ turn: { tokenId: 't-gob' } });
+  rig.toGame({ turn: { tokenId: 't-gob', mine: false } });
   await phone.sees('Goblin 2\'s turn');
   await phone.waitSaid('Goblin 2\'s turn.');
   const [mark, goblin] = [await middleOf(page, '#turn-mark'), await middleOf(page, '.token[data-label="Goblin 2"]')];
   assert.ok(near(mark.x, goblin.x) && near(mark.y, goblin.y));
   // A phone is held upright: the number is there once.
   assert.equal(await page.locator('.token[data-label="Goblin 2"] .number').count(), 1);
-  rig.toGame({ turn: { tokenId: 't-kira' } });
+  rig.toGame({ turn: { tokenId: 't-kira', mine: true } });
   await phone.sees('Your turn');
   await phone.waitSaid('Your turn.');
   assert.equal(await page.locator('#turn-arrow').isVisible(), true);
-  rig.toGame({ turn: { name: 'Mira' } });
+  rig.toGame({ turn: { name: 'Mira', mine: false } });
   await phone.sees('Mira\'s turn');
+  // Out of sight, the turn carries a name, which another character may have too.
+  rig.toGame({ turn: { name: 'Kira', mine: false } });
+  await phone.sees('Kira\'s turn');
+  rig.toGame({ turn: { name: 'Kira', mine: true }, me: { ...rig.game.me, tokenId: null } });
+  await phone.sees('Your turn');
+  assert.equal(await page.locator('#turn-arrow').isVisible(), true);
   rig.toGame({ turn: null });
   await page.locator('#turn').waitFor({ state: 'hidden' });
 });
@@ -485,7 +491,7 @@ for (const [name, options, isLarge] of [
       await cdp.send('Page.enable');
       await cdp.send('Page.setFontSizes', { fontSizes: { standard: 32, fixed: 26 } });
     }
-    rig.toGame({ turn: { tokenId: 't-kira' } });
+    rig.toGame({ turn: { tokenId: 't-kira', mine: true } });
     await phone.press('Move');
     await phone.press('Up');
     await sleep(100);

@@ -204,7 +204,7 @@ The app runs one fight at a time, on the map you have open when you start it. Th
 3. **Take turns.** Press **Next turn**. It is on the **Initiative** tab and above the map. **Previous turn** goes back, but does not undo damage.
 4. **Change the fight.** Under **More**, **Add to fight** adds tokens that arrive late, and **End fight** clears the order. In **Change order**, **Take out** passes over a creature's turns. **Bring back** returns it.
 
-At the table, four arrowheads point at the token whose turn it is. Words such as `Kira's turn` show at both long edges. A monster shows its label, or `A monster's turn` if it has none.
+At the table, four arrowheads point at the token whose turn it is. Words such as `Kira's turn` show at both long edges, or only at the bottom [on a TV](#use-a-tv-on-a-wall-or-stand). A monster shows its label, or `A monster's turn` if it has none.
 
 **On a hidden creature's turn, the table keeps showing the last turn.** The same goes for a line with no token. Your list says, for example, `The table still shows Kira's turn.`
 
@@ -239,7 +239,7 @@ A handout is a picture or a short text that covers the map at the table, such as
    **For a text,** choose **Text**, type the name and up to 600 characters, and press **Add**.
 3. Check the preview, then press **Show at table**. To remove it, press **Take down**, which is at the top of every tab while a handout is up.
 
-- A text shows twice, once for each long side of the table. A picture shows once. Press **Turn** to face it toward someone.
+- A text shows twice, once for each long side of the table, or once [on a TV](#use-a-tv-on-a-wall-or-stand), where longer texts fit. A picture shows once. Press **Turn** to face it toward someone.
 - While a handout is up, players see no map or turn words and cannot move tokens, at the table or on their phones. A video at the table stays in view.
 - Phones do not show the handout. They say `The DM is showing something. Look at the table.`
 - **A handout covers the map but is no lock.** Squares you have revealed are still sent to the table page behind it, where someone with the skill could read them. Hide what players must not see.
@@ -300,6 +300,10 @@ Any computer with a current Chromium-based browser (for example Chrome or Edge) 
 4. Stop the computer from going to sleep.
 
 Do the table fit after the browser is full screen.
+
+### Use a TV on a wall or stand
+
+Text at the table shows twice, once for each long side. If everyone looks from the same side, open **Setup** on the DM page and switch off **Table text faces both sides**. All text then shows once, upright. You can switch it at any time, and the app remembers it.
 
 ### Start by itself on a Linux PC or laptop
 
@@ -460,7 +464,7 @@ The app saves each change as you make it, in the `data` folder inside `dm-toolki
 | `pictures` | Map and handout pictures |
 | `sounds` | Sound files you uploaded |
 | `backups` | Backups |
-| `state.json` | Table fit, last load test result |
+| `state.json` | Table fit, the direction of the table's text, last load test result |
 | `devices.json` | Remembered DM devices |
 | `phones.json` | Approved player phones, and the table screen that may move tokens |
 
@@ -474,7 +478,7 @@ Sound files are not copied into backups. Restoring a backup stops all sound and 
 
 Backups use the map and handout pictures in `data/pictures` and are on the same laptop. Restoring takes down any handout. To protect against a lost or broken laptop, stop the app and copy the whole `data` folder somewhere else.
 
-To go back, press **Restore** next to a backup in **Setup** (unlock the table view first). Table fit, signed-in devices and approved phones do not change. A phone whose character is not in the backup picks again.
+To go back, press **Restore** next to a backup in **Setup** (unlock the table view first). Table fit, the direction of the table's text, signed-in devices and approved phones do not change. A phone whose character is not in the backup picks again.
 
 You can also restore from the terminal, for example if the app does not start. Stop the app first, then run one of these:
 

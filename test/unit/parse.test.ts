@@ -58,6 +58,7 @@ const valid: { [K in CommandName]: Extract<Command, { name: K }> } = {
     name: 'measure.show', mapId: 'm1', from: { col: 2, row: 3 }, to: { col: 9, row: 5 },
   },
   'measure.clear': { name: 'measure.clear' },
+  'table.text': { name: 'table.text', bothSides: false },
   'sound.play': { name: 'sound.play', soundId: 's1', at: 1234.5 },
   'sound.stop': { name: 'sound.stop', playId: 'p1' },
   'sound.stopEffects': { name: 'sound.stopEffects' },
@@ -535,6 +536,7 @@ test('turns, numbers and places in a fight', () => {
   assert.ok(send({ ...valid['fight.move'], beforeId: null }));
   assert.equal(send({ ...valid['fight.out'], out: 1 }), null);
   assert.equal(send({ ...valid['campaign.bloodied'], shown: 'yes' }), null);
+  for (const bothSides of [undefined, null, 1, 'false']) assert.equal(send({ ...valid['table.text'], bothSides }), null);
 });
 
 test('a change of hit points: amounts, targets, and half for damage only', () => {

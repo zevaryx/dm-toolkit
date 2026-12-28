@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { minLetterPx, pictureBox, textBoxes } from '../../src/shared/handout-box.ts';
+import { minLetterPx, pictureBox, textBoxes, textPlaces } from '../../src/shared/handout-box.ts';
 import type { Box } from '../../src/shared/handout-box.ts';
 import type { ScreenCorner } from '../../src/shared/protocol.ts';
 
@@ -56,6 +56,17 @@ test('everything stays 40 px clear of the edges and of the video in each corner'
           || b.top + b.h <= top - slack || b.top >= top + 200 + slack, words);
       }
     }
+  }
+});
+
+test('for both long sides a text lies there twice; once, it has the whole free area', () => {
+  for (const corner of [null, ...CORNERS]) {
+    const { upper, lower } = textBoxes(HD, corner);
+    assert.deepEqual(textPlaces(HD, corner, true), [{ box: upper, isTurned: true }, { box: lower, isTurned: false }]);
+    const [only, ...others] = textPlaces(HD, corner, false);
+    assert.deepEqual([others, only.isTurned], [[], false]);
+    // As wide as beside the video, and all the way down.
+    assert.deepEqual(only.box, { ...upper, h: 1000 });
   }
 });
 

@@ -261,6 +261,8 @@ export interface TableMap {
 export interface TableView {
   role: 'table'; rev: number; map: TableMap; tokens: TableToken[]; measure: Measure | null;
   playersMayMove: boolean; fit: Fit | null; activity: TableActivity; sound: SoundOut;
+  /** Words lie there twice, for both long sides. False for a TV that stands or hangs: once, upright. */
+  textBothSides: boolean;
   turn: TableTurn | null; handout: TableHandout | null;
 }
 export const TILE_SQUARES = 8;
@@ -273,6 +275,8 @@ export const PHONE_LIMITS = { pages: 24, approved: 24, waiting: 8, askAgainMs: 3
 export type DeviceWord = 'iPhone' | 'iPad' | 'Android' | 'Mac or iPad' | 'Computer' | null;
 
 export type PlayerToken = Omit<TableToken, 'movable'>;
+/** `mine`: of the phone's own character, also while its token is out of sight. Two of them can share a name. */
+export type PlayerTurn = TableTurn & { mine: boolean };
 export type PlayerMap = Omit<TableMap, 'centre' | 'scale'>;
 /** `id` is random, for this run of the app. */
 export interface PickRow { id: string; name: string; art: string; taken: boolean }
@@ -296,7 +300,7 @@ export interface GameView {
   me: { name: string; art: string; tokenId: string | null };
   /** Not null: `map` is null, and there are no tokens, no turn and no `me.tokenId`. */
   cover: 'handout' | 'setup' | null;
-  map: PlayerMap | null; tokens: PlayerToken[]; turn: TableTurn | null; playersMayMove: boolean;
+  map: PlayerMap | null; tokens: PlayerToken[]; turn: PlayerTurn | null; playersMayMove: boolean;
 }
 export type PlayerView = GuestView | GameView;
 
@@ -344,6 +348,8 @@ export interface DmView {
   /** Only when tableCount is 1. */
   table: TableStatus | null;
   fitState: 'none' | 'done' | 'screen-changed';
+  /** As in TableView. */
+  textBothSides: boolean;
   activity: DmActivity; lastTest: TestResult | null; sound: DmSound;
   fight: DmFight | null; handouts: DmHandouts;
   phones: DmPhones; tables: TableScreen[];
@@ -392,6 +398,7 @@ export type Command =
   | { name: 'table.scale'; mapId: string; scale: Scale }
   | { name: 'table.follow'; on: boolean; centre: Point | null }
   | { name: 'table.lock'; locked: boolean }
+  | { name: 'table.text'; bothSides: boolean }                  // kept with the table fit, not in the campaign
   | { name: 'measure.show'; mapId: string; from: Square; to: Square }
   | { name: 'measure.clear' }
   | { name: 'campaign.edition'; edition: Edition }
@@ -468,7 +475,7 @@ export const COMMAND_ROLES: Record<CommandName, readonly Role[]> = {
   'token.place': ['dm'], 'token.takeOff': ['dm'], 'token.delete': ['dm'],
   'areas.set': ['dm'], 'areas.undo': ['dm'],
   'table.show': ['dm'], 'table.move': ['dm'], 'table.scale': ['dm'], 'table.follow': ['dm'],
-  'table.lock': ['dm'],
+  'table.lock': ['dm'], 'table.text': ['dm'],
   'measure.show': ['dm'], 'measure.clear': ['dm'],
   'campaign.edition': ['dm'], 'campaign.moves': ['dm'], 'campaign.bloodied': ['dm'],
   'fight.make': ['dm'], 'fight.add': ['dm'], 'fight.start': ['dm'], 'fight.next': ['dm'],

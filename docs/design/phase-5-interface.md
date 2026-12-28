@@ -79,7 +79,7 @@ From the top:
 1. **Header, 56 px:** picture, `Kira`, and a small **Change character** button.
 2. **Turn line**, only when the table has turn words: `Goblin 1's turn`, `A monster's turn`, or a filled bar with an arrow and `Your turn`. A hidden creature's turn leaves the last words, as at the table.
 3. **Map**, filling the rest. On its right edge: **Zoom in**, **Zoom out**, **Whole map**, **My character**, 44 px each.
-4. **Action bar**, fixed height as on the DM page: words and buttons on the left, the eight-arrow pad on the right.
+4. **Action bar**: words and buttons on the left, the eight-arrow pad on the right. Its height stays the same as the words change, and grows only when they do not fit, as with text at 200%.
 
 In landscape the bar is beside the map. On a tablet the layout is the same, with more map.
 
@@ -91,7 +91,7 @@ In landscape the bar is beside the map. On a tablet the layout is the same, with
 - It starts centred on your token with squares 44 px wide (about 8 across on a 360 px phone).
 - Drag with one finger to pan. Pinch to zoom, from the whole map to 96 px squares.
 - **My character** centres on your token at 44 px.
-- If someone else moves your token out of view, the view follows it. Otherwise the view stays where you put it.
+- If someone else moves your token out of view, the view follows it, also when that happened behind a handout or while your token was hidden. Otherwise the view stays where you put it.
 - A new map at the table, or a changed grid, centres on your token again. If you have none there, the whole map shows.
 - The DM's table position, scale and lock do not change the phone's view.
 
@@ -153,7 +153,7 @@ From the top:
    - Two ask for one: `Phone 31 also asks for Kira.` Approving one answers the other with `Kira was given to someone else.`
    - Device words: `iPhone`, `iPad`, `Android`, `Computer`, or nothing.
 2. **Playing**: rows `Kira · Phone 47` with `Connected` or `Asleep or away`, and **Remove**. Empty: `No phones yet. Show the code and ask the players to scan it.`
-3. **Players can move their tokens**: the same switch as in Tokens. Below it `Phones can pick: Kira, Tom.`, and when some are left out `A new character is offered once players can see it on the map.`
+3. **Players can move their tokens**: the same switch as in Tokens. Below it `Phones can pick: Kira, Tom.`, and when some are left out `A new character is offered once players can see it on the map.` When nobody is offered and some are left out: `No character can be picked yet. Open the table page and reveal a character once.`
 4. **Code for phones**:
    - The code, black on white with its quiet zone, at least 220 px.
    - `Scan with the phone's camera. The phone must be on the same Wi-Fi.`
@@ -201,6 +201,13 @@ The handout bar, with the same place and behaviour:
   - `Hold your phone to one side, so it does not shade the code.` (40 px)
 - No address in text, no names.
 - It lies flat to the screen, outside the table fit. Use pure black and white, error correction level Q, and at least 6 screen pixels per module.
+
+### Words for a TV
+A TV on a wall or stand is seen from one side, so turned copies are wrong there.
+- **Setup**, below Table fit: the switch `Table text faces both sides`, on to begin with. Hint: `Turn this off for a TV on a wall or stand. Text then shows once, upright.`
+- It works at any time, and the table changes at once. It belongs to the table, not the campaign, so a restore keeps it.
+- **Off:** token labels, numbers, the measured distance and all messages show once, upright. The turn words stay at the bottom edge. A text handout uses the whole screen, clear of a video. The code's words show once, halfway up between the two codes, without the line about shading the code.
+- The handout preview and `Too long to read` follow the switch.
 
 ### With other features
 | Feature | What happens |

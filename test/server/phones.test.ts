@@ -182,6 +182,16 @@ test('everyone who is not hidden is offered until players know somebody', () => 
   // A new name in the dark is not known. That must not bring back the names of all others.
   kira.known = false;
   assert.deepEqual(names(), []);
+  // The last one is deleted: a new party starts again.
+  const party = r.characters.splice(0);
+  assert.deepEqual(names(), []);
+  assert.equal(r.phones.hasSeen(), false);
+  r.characters.push(...party);
+  assert.deepEqual(names(), ['Kira', 'Tom', 'Ada']);
+  kira.known = true;
+  assert.deepEqual(names(), ['Kira']);
+  kira.known = false;
+  assert.deepEqual(names(), []);
   r.phones.forgetSeen();
   assert.deepEqual(names(), ['Kira', 'Tom', 'Ada']);
   const ids = r.phones.guest(phone).characters.map((c) => c.id);

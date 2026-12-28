@@ -220,13 +220,13 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   const addresses = host === ANY_ADDRESS ? lanAddresses() : [host];
   const tableHost = addresses[0] ?? 'localhost';
 
-  const state: SetupState = { fit: saved?.fit ?? null, lastTest: saved?.lastTest ?? null };
-  const toFile = (fit = state.fit): StateFile =>
-    ({ version: 1, tokens: saved?.tokens ?? [], fit, lastTest: state.lastTest });
+  const state: SetupState = { fit: saved?.fit ?? null, lastTest: saved?.lastTest ?? null, textBothSides: saved?.textBothSides ?? true };
+  const toFile = (change: Partial<SetupState> = {}): StateFile =>
+    ({ version: 1, tokens: saved?.tokens ?? [], ...state, ...change });
   const setup = createSetup({
     state,
     saveSoon: () => store.saveStateSoon(() => toFile()),
-    saveNow: (fit, commit) => store.saveStateNow(() => toFile(fit), commit),
+    saveNow: (change, commit) => store.saveStateNow(() => toFile(change), commit),
   });
   const tiles = createTiles(images);
   const videos = createVideoChecker();

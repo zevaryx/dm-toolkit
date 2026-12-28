@@ -8,7 +8,7 @@ import { buildPad } from '../common/pad.ts';
 import { turnWords } from '../common/turn.ts';
 import { createMapView } from './map-view.ts';
 import {
-  chosenWords, distanceWords, followView, isSameSquare, LOCKED, OFF, onMap, ownToken, refusalWords, wasMovedWords,
+  chosenWords, distanceWords, followView, isSameSquare, LOCKED, OFF, onMap, ownToken, placeFor, refusalWords, wasMovedWords,
 } from './move.ts';
 import type { Moving } from './move.ts';
 import { announce, ask, button, closeQuestion, LOST_WORDS, say } from './page.ts';
@@ -54,6 +54,8 @@ export function createGame(o: { art: Art; request(cmd: Command): Promise<Answer>
   let landed: Square | null = null;
   /** A move with no answer, which may have been made. */
   let unsure: Square | null = null;
+  /** Where the own token was in the last view that showed it, which may be long before a cover or a hide. */
+  let lastSeen: { key: string; at: Square } | null = null;
   let message = '';
   let messageTimer = 0;
   /** The token that was pressed. */
@@ -119,8 +121,7 @@ export function createGame(o: { art: Art; request(cmd: Command): Promise<Answer>
   }
 
   function renderTurn(): void {
-    const isMine = view?.turn !== null && view?.turn !== undefined && 'tokenId' in view.turn
-      && view.turn.tokenId === view.me.tokenId;
+    const isMine = view?.turn?.mine === true;
     const words = isMine ? 'Your turn' : view?.turn ? turnWords(view.turn, view.tokens) : '';
     el('turn').hidden = words === '';
     el('turn').classList.toggle('mine', isMine);
@@ -221,7 +222,7 @@ export function createGame(o: { art: Art; request(cmd: Command): Promise<Answer>
     const token = own();
     if (moving.state !== 'choosing' || !token || !view?.map) return;
     const to = onMap(at, token.size, view.map);
-    moving = { ...moving, to: isSameSquare(to, moving.from) ? null : to };
+    moving = { ...moving, to: placeFor(at, moving.from, token.size, view.map) };
     input = by;
     unsure = infoId = null;
     setMessage('');
@@ -321,7 +322,10 @@ export function createGame(o: { art: Art; request(cmd: Command): Promise<Answer>
         move: (p) => choose(under(p), 'drag', false),
         drop: (p) => choose(under(p), 'drag'),
         cancel() {
-          if (moving.state === 'choosing') moving = { ...moving, to: before };
+          const token = own();
+          // It may have grown during the drag.
+          const to = before && token && view?.map ? onMap(before, token.size, view.map) : before;
+          if (moving.state === 'choosing') moving = { ...moving, to };
           drawOutline();
           render();
         },
@@ -381,13 +385,13 @@ export function createGame(o: { art: Art; request(cmd: Command): Promise<Answer>
   return {
     show(next, isApproved) {
       const before = view;
-      const was = before && ownToken(before);
       view = next;
       el('game').hidden = false;
       if (before?.map?.key !== next.map?.key) {
         setMessage('');
         infoId = null;
       }
+      if (next.playersMayMove && message === LOCKED) setMessage('');
       const token = own();
       const sentTo = moving.state === 'sending' ? moving.to : unsure ?? landed;
       const isMine = token !== null && sentTo !== null && isSameSquare(token, sentTo);
@@ -408,7 +412,9 @@ export function createGame(o: { art: Art; request(cmd: Command): Promise<Answer>
         setMessage(wasMovedWords(next.me.name));
         announce(message, 'move');
       }
-      const isMoved = was !== null && token !== null && !isSameSquare(was, token) && !isMine;
+      const key = next.map?.key;
+      const isMoved = lastSeen !== null && lastSeen.key === key && token !== null && !isSameSquare(lastSeen.at, token) && !isMine;
+      if (token && key !== undefined) lastSeen = { key, at: { col: token.col, row: token.row } };
       drawMap(isMoved);
       if (isApproved) {
         setMessage(`You are playing ${next.me.name}.`);
@@ -425,7 +431,7 @@ export function createGame(o: { art: Art; request(cmd: Command): Promise<Answer>
       if (!view) return;
       view = null;
       moving = OFF;
-      landed = unsure = infoId = null;
+      landed = unsure = infoId = lastSeen = null;
       setMessage('');
       saidTurn = saidState = '';
       map.setOutline(null, 'medium');

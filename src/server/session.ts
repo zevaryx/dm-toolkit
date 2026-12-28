@@ -189,7 +189,7 @@ export function createSession(o: SessionOptions): Session {
   function updateTable(): void {
     feed.update({
       state, measure: presence.measureOn(state.campaign.tableMapId),
-      fit: setup.fit, activity: setup.tableActivity(), sounding: desk.tableOut(),
+      fit: setup.fit, activity: setup.tableActivity(), textBothSides: setup.textBothSides, sounding: desk.tableOut(),
       handout: handouts.up()?.view ?? null,
     });
   }

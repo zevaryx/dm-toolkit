@@ -41,6 +41,8 @@ const TEST_MAP_COLS = 40;
 /** The longest wait for the cookie before connecting without it. */
 const PASS_MS = 3000;
 const PASS_RETRY_MS = 5000;
+/** What the last view said of the words, for the messages before the first one. */
+const TEXT_KEY = 'dmtk-table-text';
 
 const board = el('board');
 const mapLayer = el('map-layer');
@@ -73,6 +75,9 @@ let screenNumber: number | null = null;
 let mayMove: boolean | null = null;
 /** The screen size the resize timer is waiting to report. */
 let settling = '';
+let bothSides = savedBothSides();
+/** The cookie came after the connection, which must be made again for it. */
+let needsReconnect = false;
 
 const screenSize = (): Screen => {
   const dpr = window.devicePixelRatio;
@@ -81,6 +86,29 @@ const screenSize = (): Screen => {
 
 const draftOf = (v: TableView | null): FitDraft | null =>
   v?.activity.kind === 'fit' ? v.activity.draft : null;
+
+function savedBothSides(): boolean {
+  try {
+    return window.localStorage.getItem(TEXT_KEY) !== 'once';
+  } catch {
+    return true; // storage is blocked
+  }
+}
+
+/** Whether words are there twice, for both long sides of the table, or once and upright. */
+function drawSides(): void {
+  document.body.dataset['text'] = bothSides ? 'both' : 'once';
+}
+function setSides(next: boolean): void {
+  if (next === bothSides) return;
+  bothSides = next;
+  drawSides();
+  try {
+    window.localStorage.setItem(TEXT_KEY, next ? 'both' : 'once');
+  } catch {
+    // Storage is blocked: the next view after a reload says it again.
+  }
+}
 
 interface Geometry { corners: Corners; widthIn: number; heightIn: number; h: Mat3 }
 
@@ -171,7 +199,7 @@ function drawMap(): void {
   }
 
   const screen = screenSize();
-  drawMeasure(measureLayer, view.measure, unit, (p) => {
+  drawMeasure(measureLayer, view.measure, unit, bothSides, (p) => {
     const { x, y } = project(h, squareToTable(origin, scale, p));
     return x > 0 && y > 0 && x < screen.w && y < screen.h;
   });
@@ -222,7 +250,7 @@ function isLoadingSlowly(): boolean {
   return slowKey === key;
 }
 
-/** The same words at the top and, turned round, at the bottom. */
+/** The same words at the top and, turned round, at the bottom, which the page's styles hide for a TV. */
 function drawMessages(): void {
   let first = '';
   let second = '';
@@ -321,7 +349,7 @@ function isOverVideo(x: number, y: number): boolean {
 function render(): void {
   drawVideo();
   // A video that is fading out still counts.
-  handout.update(view?.handout ?? null, videoHost.hidden ? null : videoCorner, view?.activity.kind === 'play');
+  handout.update(view?.handout ?? null, videoHost.hidden ? null : videoCorner, view?.activity.kind === 'play', bothSides);
   if (handout.isUp()) hold.end();
   drawBoard();
   drawMessages();
@@ -336,7 +364,7 @@ function render(): void {
 const art = loadArt(() => render());
 const handout = createHandoutLayer(el('handout'), () => render());
 const picture = createBoard(pictureLayer, () => render());
-const tokens = createTokenLayer<TableToken>(el('tokens'), art, null);
+const tokens = createTokenLayer<TableToken>(el('tokens'), art, null, () => bothSides);
 const cornerControl = createCornerControl({
   draft() {
     const draft = draftOf(view);
@@ -392,6 +420,7 @@ function drawScreenNote(): void {
   if (isOff) setText(el('screen-note'), `Screen ${screenNumber}: the mouse is off until the DM allows it.`);
 }
 
+drawSides();
 // Said before the wait, which is long if the computer cannot be reached.
 drawMessages();
 const hasPass = await askForPass();
@@ -409,6 +438,7 @@ const connection = connect({
   onView(next, lateMs) {
     hold.update(next);
     view = next;
+    setSides(next.textBothSides);
     window.clearTimeout(lostTimer);
     lostTimer = 0;
     lost = false;
@@ -418,10 +448,14 @@ const connection = connect({
     output.update(next.sound, lateMs);
     render();
     loadTest.update(next.activity);
+    reconnectForPass();
   },
   onStatus(next) {
     status = next.state;
-    if (next.state === 'connected') sentStatus = null;
+    if (next.state === 'connected') {
+      sentStatus = null;
+      needsReconnect = false; // this connection was made with the cookie
+    }
     if (next.state === 'lost') {
       output.lost(Date.now() - next.since);
       cornerControl.letGo();
@@ -446,6 +480,14 @@ const connection = connect({
 /** Without the cookie the DM could never allow this screen. */
 async function askAgain(): Promise<void> {
   if (!await askForPass()) return void window.setTimeout(() => void askAgain(), PASS_RETRY_MS);
+  needsReconnect = true;
+  reconnectForPass();
+}
+/** Not while a load test measures, which would end with the connection. */
+function reconnectForPass(): void {
+  const isMeasuring = view?.activity.kind === 'test' && view.activity.phase !== 'asking';
+  if (!needsReconnect || isMeasuring) return;
+  needsReconnect = false;
   // One that is allowed had its cookie all along.
   if (mayMove !== true) connection.reconnect();
 }

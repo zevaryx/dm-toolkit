@@ -83,7 +83,7 @@ export interface TableParts {
   tokens: readonly { publicId: string; token: TokenRow }[];
   /** On the map at the table, or null. */
   measure: Measure | null;
-  playersMayMove: boolean; fit: Fit | null; activity: TableActivity;
+  playersMayMove: boolean; fit: Fit | null; activity: TableActivity; textBothSides: boolean;
   /** From the sound desk, which builds it from named fields. */
   sound: SoundOut;
   showBloodied: boolean;
@@ -134,6 +134,7 @@ export function tableView(p: TableParts): TableView {
     fit: p.fit && fit(p.fit),
     activity: tableActivity(p.activity),
     sound: p.sound,
+    textBothSides: p.textBothSides,
     turn: p.turn && turn(p.turn), handout: p.handout && handout(p.handout),
   };
 }
@@ -152,7 +153,7 @@ export function coverOf(activity: TableActivity, up: TableHandout | null): GameV
 }
 
 export function gameView(
-  p: Omit<TableParts, 'rev' | 'sound'>, own: { publicId: string | null; name: string; art: string },
+  p: Omit<TableParts, 'rev' | 'sound'>, own: { publicId: string | null; name: string; art: string; hasTurn: boolean },
 ): Omit<GameView, 'rev'> {
   const { play } = p.map;
   if (!play) throw new Error('The map at the table has no grid.');
@@ -172,7 +173,7 @@ export function gameView(
     },
     tokens: p.tokens.map(({ publicId, token }) => playerToken(publicId, token, p.showBloodied))
       .sort((a, b) => (a.id < b.id ? -1 : 1)),
-    turn: p.turn && turn(p.turn), playersMayMove: p.playersMayMove,
+    turn: p.turn && { ...turn(p.turn), mine: own.hasTurn }, playersMayMove: p.playersMayMove,
   };
 }
 
@@ -231,7 +232,7 @@ export interface DmParts {
   following: DmView['tableView']['following']; lit: Corners | null;
   measure: Measure | null; backups: readonly BackupInfo[]; storageFailed: boolean;
   joinCode: string; tableUrl: string; otherDmCount: number; tableCount: number;
-  table: TableStatus | null; fitState: DmView['fitState'];
+  table: TableStatus | null; fitState: DmView['fitState']; textBothSides: boolean;
   activity: DmActivity; lastTest: TestResult | null;
   /** From the sound desk, which builds it from named fields. */
   sound: DmSound;
@@ -277,6 +278,7 @@ export function dmView(p: DmParts): DmView {
     tableCount: p.tableCount,
     table: p.table && status(p.table),
     fitState: p.fitState,
+    textBothSides: p.textBothSides,
     activity: dmActivity(p.activity),
     lastTest: p.lastTest && testResult(p.lastTest),
     sound: p.sound,

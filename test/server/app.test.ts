@@ -437,6 +437,44 @@ test('the campaign survives a restart, and unused pictures are removed', async (
   assert.equal((await readdir(pictures)).length, 1);
 });
 
+test('which way the words of the table face: both at first, kept with the fit, untouched by a restore', async (t) => {
+  const first = await startApp(t);
+  const cookie = await join6(first.port);
+  const dm = await openDm(first.port, cookie);
+  const table = await openTable(first.port);
+  assert.deepEqual([dm.dm.textBothSides, table.table.textBothSides], [true, true]);
+  assert.deepEqual(await dm.send({ name: 'backup.make' }), { ok: true, id: dm.dm.backups[0]?.id });
+  assert.deepEqual(await table.send({ name: 'table.text', bothSides: false }), { ok: false, error: 'not-allowed' });
+  // Also while the table view is locked, and with something up.
+  assert.ok((await dm.send({ name: 'handout.code' })).ok);
+  assert.ok((await dm.send({ name: 'table.lock', locked: true })).ok);
+  assert.deepEqual(await dm.send({ name: 'table.text', bothSides: false }), { ok: true });
+  assert.equal(dm.dm.textBothSides, false);
+  await until(() => !table.table.textBothSides, 'the table');
+  assert.equal(table.table.handout?.kind, 'code');
+  const onDisk = async (): Promise<unknown> => JSON.parse(await readFile(join(first.dataDir, 'state.json'), 'utf8')).textBothSides;
+  assert.equal(await onDisk(), false, 'saved before the answer');
+  await dm.send({ name: 'table.lock', locked: false });
+  await first.close();
+
+  const second = await startApp(t, {}, first.dir);
+  const back = await openDm(second.port, cookie);
+  const other = await openTable(second.port);
+  assert.deepEqual([back.dm.textBothSides, other.table.textBothSides], [false, false]);
+  assert.deepEqual(await back.send({ name: 'backup.restore', backupId: back.dm.backups[0]?.id ?? '' }), { ok: true });
+  assert.deepEqual([back.dm.textBothSides, other.table.textBothSides, await onDisk()], [false, false, false]);
+  // The last of two quick presses counts.
+  await Promise.all([true, false, true].map((bothSides) => back.send({ name: 'table.text', bothSides })));
+  assert.deepEqual([back.dm.textBothSides, await onDisk()], [true, true]);
+
+  const phone = await openPhone(second.port);
+  await mkdir(join(first.dataDir, 'state.json.tmp', 'in-the-way'), { recursive: true });
+  assert.deepEqual(await back.send({ name: 'table.text', bothSides: false }), { ok: false, error: 'save-failed' });
+  assert.equal(back.dm.textBothSides, true);
+  await rm(join(first.dataDir, 'state.json.tmp'), { recursive: true });
+  assert.ok(!phone.raw.join().includes('textBothSides'));
+});
+
 test('when the fit cannot be saved, the draft stays and saving can be tried again', async (t) => {
   const { port, dataDir, lines, close } = await appWithToken(t);
   const dm = await openDm(port, await join6(port));

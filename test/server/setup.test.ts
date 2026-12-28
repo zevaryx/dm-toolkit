@@ -22,7 +22,7 @@ interface Rig {
 }
 
 function rig(fit: Fit | null = null): Rig {
-  const state: SetupState = { fit, lastTest: null };
+  const state: SetupState = { fit, lastTest: null, textBothSides: true };
   const r: Rig = {
     state, saves: 0, changes: 0, files: [], diskFails: false, holdDisk: null,
     setup: createSetup({
@@ -31,7 +31,7 @@ function rig(fit: Fit | null = null): Rig {
       saveNow: async (next, commit) => {
         await r.holdDisk;
         if (r.diskFails) throw new Error('disk full');
-        r.files.push(next);
+        if (next.fit) r.files.push(next.fit);
         commit();
       },
     }),
@@ -71,6 +71,27 @@ async function fails(result: Result | Promise<Result>, error: ErrorCode): Promis
 beforeEach(() => {
   mock.timers.reset();
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-06-01T12:00:00Z') });
+});
+
+test('the way the words face is changed at any time, once it is on disk', async () => {
+  const r = rig();
+  const both = (): boolean => r.dmView().textBothSides;
+  assert.equal(both(), true);
+  await ok(r.dm({ name: 'table.text', bothSides: false }));
+  assert.deepEqual([both(), r.setup.textBothSides, r.changes], [false, false, 1], 'without a table');
+  r.diskFails = true;
+  await fails(r.dm({ name: 'table.text', bothSides: true }), 'save-failed');
+  assert.deepEqual([both(), r.changes], [false, 1]);
+  r.diskFails = false;
+  await ok(r.dm({ name: 'table.text', bothSides: true }));
+  assert.equal(both(), true);
+
+  // With a fit open, and a fit saved: neither touches the other.
+  const fitting = await atStep3();
+  await ok(fitting.dm({ name: 'table.text', bothSides: false }));
+  assert.equal(fitting.draft().step, 3);
+  await ok(fitting.dm({ name: 'fit.save' }));
+  assert.deepEqual([fitting.dmView().textBothSides, fitting.state.fit?.widthIn], [false, 44]);
 });
 
 // ---- Table fit
@@ -445,6 +466,6 @@ test('the state of a handout: failed at any table, then loading, then shown; and
 
 test('only fit, test and status commands belong here', () => {
   assert.ok(isSetupCommand({ name: 'fit.open' }) && isSetupCommand({ name: 'test.stop' }));
-  assert.ok(isSetupCommand({ name: 'table.status', status: FULL_HD }));
+  assert.ok(isSetupCommand({ name: 'table.status', status: FULL_HD }) && isSetupCommand({ name: 'table.text', bothSides: true }));
   assert.ok(!isSetupCommand({ name: 'table.lock', locked: true }));
 });

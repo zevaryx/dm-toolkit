@@ -328,3 +328,46 @@ test('a text that is too long to read cannot be added or saved, on a narrow phon
   await d.page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%'));
   await checkLayout(d.page, d.maps);
 });
+
+test('the preview and "Too long" go by how the words lie at the table', async (t) => {
+  const d = await openDmWithFake(t, LAPTOP);
+  let bothSides = true;
+  const { patch } = d.fake;
+  d.fake.patch = (view) => {
+    view.textBothSides = bothSides;
+    patch?.(view);
+  };
+  const turnTo = (next: boolean): void => {
+    bothSides = next;
+    d.fake.push();
+  };
+  // Twenty lines: too many for half the screen, but not for all of it.
+  const body = Array.from({ length: 20 }, (_, i) => `Line ${i + 1}`).join('\n');
+  await openHandouts(d);
+  await press(d.maps, 'Add handout');
+  await d.maps.getByRole('radio', { name: 'Text' }).check();
+  await field(d.maps, 'Name').fill('List');
+  await field(d.maps, 'Text').fill(body);
+  await seen(d, LONG);
+  turnTo(false);
+  await d.maps.getByText(LONG).waitFor({ state: 'hidden' });
+  await press(d.maps, 'Add');
+  await seen(d, 'Added. Players have not seen it.');
+
+  const words = d.maps.locator('.ho-words');
+  await until(async () => (await words.count()) === 1, 'the words once');
+  assert.equal(await d.maps.locator('.ho-turned').count(), 0);
+  assert.deepEqual(await words.allTextContents(), [body]);
+  const heightOnce = (await words.boundingBox())!.height;
+  await checkLayout(d.page, d.maps);
+  // Live, with the page open: twice, and now it cannot be saved.
+  turnTo(true);
+  await until(async () => (await words.count()) === 2, 'the words twice');
+  assert.equal(await d.maps.locator('.ho-turned').count(), 1);
+  assert.ok((await words.first().boundingBox())!.height < heightOnce * 0.6);
+  await seen(d, LONG);
+  assert.equal(await d.maps.getByRole('button', { name: 'Save' }).isDisabled(), true);
+  turnTo(false);
+  await d.maps.getByText(LONG).waitFor({ state: 'hidden' });
+  assert.deepEqual(d.problems, []);
+});

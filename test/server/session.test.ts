@@ -56,6 +56,7 @@ function everyCommand(r: CampaignRig): { [K in Command['name']]: Extract<Command
     'table.lock': { name: 'table.lock', locked: true },
     'measure.show': { name: 'measure.show', mapId, from: at, to: at },
     'measure.clear': { name: 'measure.clear' },
+    'table.text': { name: 'table.text', bothSides: false },
     'campaign.edition': { name: 'campaign.edition', edition: '2014' },
     'campaign.moves': { name: 'campaign.moves', allowed: false },
     'campaign.bloodied': { name: 'campaign.bloodied', shown: true },

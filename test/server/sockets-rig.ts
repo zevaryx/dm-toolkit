@@ -41,7 +41,7 @@ export async function rig(t: TestContext, { tlsOn = false } = {}): Promise<Rig> 
     tiles: createTiles(images), joinCode: CODE, tableUrl: () => '', starterFile: (id) => id,
     log: () => undefined, onStorageLost: () => undefined,
     setup: createSetup({
-      state: { fit: null, lastTest: null }, saveSoon: () => undefined, saveNow: () => Promise.resolve(),
+      state: { fit: null, lastTest: null, textBothSides: true }, saveSoon: () => undefined, saveNow: () => Promise.resolve(),
     }),
   });
   const sockets = createSockets({ session, auth, build: 'b', tlsOn, log: () => undefined });

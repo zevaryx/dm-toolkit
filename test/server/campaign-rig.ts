@@ -90,9 +90,9 @@ export async function campaignRig(
   const heard: Urgency[] = [];
   const lost: Error[] = [];
   const setup = createSetup({
-    state: { fit: null, lastTest: null },
+    state: { fit: null, lastTest: null, textBothSides: true },
     saveSoon: () => undefined,
-    saveNow: (_fit, commit) => Promise.resolve(commit()),
+    saveNow: (_change, commit) => Promise.resolve(commit()),
   });
   const soundFiles = createSoundFiles(dataDir, join(dataDir, '..', 'assets'));
   await soundFiles.look();

@@ -75,8 +75,8 @@ function outlinePath(token: PlayerToken, c: number, r: number): string {
     + `H${from + cut}L${from} ${to - cut}V${from + cut}Z`;
 }
 
-/** For both long sides of the table, or once on a phone. */
-function numberTag(text: string, side: number, isPhone: boolean): SVGElement[] {
+/** `isTwice`: for both long sides of the table. */
+function numberTag(text: string, side: number, isTwice: boolean): SVGElement[] {
   const size = Math.max(14, Math.min(side * 0.2, 28));
   const height = size * 1.05;
   const width = Math.max(height, size * (0.62 * text.length + 0.35));
@@ -96,13 +96,13 @@ function numberTag(text: string, side: number, isPhone: boolean): SVGElement[] {
     }
     return parts;
   };
-  if (isPhone) return mark();
+  if (!isTwice) return mark();
   const turned = shape('g', { transform: `rotate(180 ${side / 2} ${side / 2})` }, mark());
   return [shape('g', {}, mark()), turned];
 }
 
 function drawBody(
-  token: PlayerToken, unit: number, held: boolean, isOwn: boolean, art: string | null, isPhone: boolean,
+  token: PlayerToken, unit: number, held: boolean, isOwn: boolean, art: string | null, isTwice: boolean,
 ): SVGElement[] {
   const side = sizeInSquares(token.size) * unit;
   const c = side / 2;
@@ -139,11 +139,11 @@ function drawBody(
     parts.push(path(at, { stroke: '#ffd400', 'stroke-width': wide, 'stroke-dasharray': `${dash} ${dash * 0.7}` }));
   }
   const number = /\d+$/.exec(token.label)?.[0];
-  if (number !== undefined && side >= MIN_NUMBERED_PX) parts.push(...numberTag(number, side, isPhone));
+  if (number !== undefined && side >= MIN_NUMBERED_PX) parts.push(...numberTag(number, side, isTwice));
   return parts;
 }
 
-/** The label facing both long sides of the table, or once on a phone. `isOwn`: with the word "You". */
+/** The label, once for each class name in `sides`. `isOwn`: with the word "You". */
 function fillLabels(
   host: HTMLElement, token: PlayerToken, name: string, isFront: boolean, hasRoom: boolean, isOwn: boolean, sides: readonly string[],
 ): void {
@@ -178,10 +178,11 @@ function letPress(body: SVGSVGElement, press: () => void): void {
   });
 }
 
-/** `phone`: null at the table, with labels for both long sides. */
+/** `phone`: null at the table. `bothSides`: whether the table's labels and numbers are there twice, for both long sides. */
 export function createTokenLayer<T extends PlayerToken = PlayerToken>(
-  host: HTMLElement, art: Art, phone: PhoneTokens | null,
+  host: HTMLElement, art: Art, phone: PhoneTokens | null, bothSides: () => boolean = () => true,
 ): TokenLayer<T> {
+  const isTwice = (): boolean => phone === null && bothSides();
   const drawn = new Map<string, Drawn>();
   let latest: Parameters<TokenLayer<T>['draw']> | null = null;
   let frontId: string | null = null;
@@ -223,18 +224,18 @@ export function createTokenLayer<T extends PlayerToken = PlayerToken>(
     labels.hidden = phone !== null && unit < MIN_LABELLED_PX && !isOwn && !hasTurn;
     if (hasTurn) labels.style.setProperty('--clear', `${markReach(side, phone ? PHONE_MIN_HEAD_PX : undefined)}px`);
 
-    const look = JSON.stringify([token.kind, token.size, token.label, token.conditions.length > 0, unit, held, isOwn, picture]);
+    const look = JSON.stringify([token.kind, token.size, token.label, token.conditions.length > 0, unit, held, isOwn, picture, isTwice()]);
     if (look !== element.look) {
       element.look = look;
-      body.replaceChildren(...drawBody(token, unit, held, isOwn, picture, phone !== null));
+      body.replaceChildren(...drawBody(token, unit, held, isOwn, picture, isTwice()));
     }
     const hasRoom = unit >= MIN_WORDS_PX;
     // Between small tokens there is room for one line. The page has the name at its top.
     const label = isOwn && unit < MIN_LABELLED_PX ? '' : token.label;
-    const words = JSON.stringify([label, token.bloodied, token.conditions, isFront, hasRoom, isOwn]);
+    const words = JSON.stringify([label, token.bloodied, token.conditions, isFront, hasRoom, isOwn, isTwice()]);
     if (words !== element.words) {
       element.words = words;
-      fillLabels(labels, token, label, isFront, hasRoom, isOwn, phone ? ['label'] : ['label', 'label turned']);
+      fillLabels(labels, token, label, isFront, hasRoom, isOwn, isTwice() ? ['label', 'label turned'] : ['label']);
     }
     const name = phone ? phone.name(token) : accessibleName(token);
     if (body.getAttribute('aria-label') !== name) body.setAttribute('aria-label', name);

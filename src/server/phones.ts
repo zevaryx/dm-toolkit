@@ -128,7 +128,7 @@ export function createPhones(o: PhonesOptions): Phones {
   const asks = new Map<string, readonly number[]>();
   let key = o.key;
   let places = 0;
-  /** Players have seen one of the characters. It stays true when that one is renamed or deleted. */
+  /** Players have seen one of the characters. It stays true when that one is renamed or deleted, while there is another. */
   let hasSeen = o.seen;
 
   const all = (): Phone[] => [...phones.values()];
@@ -392,7 +392,7 @@ export function createPhones(o: PhonesOptions): Phones {
       const characters = new Map(o.characters().map((c) => [c.id, c]));
       const now = o.now();
       let changed = false;
-      hasSeen ||= [...characters.values()].some((c) => c.known);
+      hasSeen = characters.size > 0 && (hasSeen || [...characters.values()].some((c) => c.known));
       for (const id of pickIds.keys()) if (!characters.has(id)) pickIds.delete(id);
       for (const [address, until] of waits) if (until <= now) waits.delete(address);
       for (const [address, times] of asks) if (recent(times).length === 0) asks.delete(address);

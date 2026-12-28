@@ -27,6 +27,18 @@ test('another place of the token ends the choice, and says so', () => {
   assert.deepEqual(followView(OFF, view({ tokens: [kira(3, 3)] })), { next: OFF, wasMoved: false });
 });
 
+test('a token that has grown keeps its chosen square wholly on the map', () => {
+  const grown = { ...kira(2, 3), size: 'huge' } as const;
+  const at = (square: Square): Moving => ({ ...choosing, to: square });
+  assert.deepEqual(followView(at({ col: 9, row: 7 }), view({ tokens: [grown] })), { next: at({ col: 7, row: 5 }), wasMoved: false });
+  assert.deepEqual(followView({ ...choosing, to: null }, view({ tokens: [grown] })), { next: { ...choosing, to: null }, wasMoved: false });
+  // The nearest place that is left is where it stands: nothing is chosen.
+  const corner = { ...kira(7, 5), size: 'huge' } as const;
+  const chosen: Moving = { state: 'choosing', key: 'm', from: { col: 7, row: 5 }, to: { col: 9, row: 7 } };
+  assert.deepEqual(followView(chosen, view({ tokens: [corner] })), { next: { ...chosen, to: null }, wasMoved: false });
+  assert.deepEqual(followView({ ...sending, to: { col: 9, row: 7 } }, view({ tokens: [grown] })).next, { ...sending, to: { col: 9, row: 7 } });
+});
+
 test('while a move is sent, the answer decides', () => {
   for (const at of [kira(5, 3), kira(7, 7)]) {
     assert.deepEqual(followView(sending, view({ tokens: [at] })), { next: sending, wasMoved: false });

@@ -169,6 +169,7 @@ test('two phones for one character: the second DM gets stale and sees the first'
 test('the character is deleted as the approval is written: the file is written again', async (t) => {
   const r = await phoneRig(t);
   const kira = await r.add({ name: 'Kira' });
+  await r.add({ name: 'Tom' }); // without anyone left, `seen` changes too, and is written before the approval ends
   const phone = r.phone();
   const request = await r.ask(phone, 'Kira');
   let release = (): void => undefined;
@@ -383,9 +384,38 @@ test('who became known by an approval counts at once, also after a restart, but 
   await r.add({ name: 'Zed' });
   assert.deepEqual(r.view().phones.offered, ['Zed']);
 
+  // The last character is gone: whoever comes next is a new party.
   const again = await phoneRig(t, { noTable: true, seen: true });
+  assert.equal(again.file()?.seen, false);
   await again.add({ name: 'Ally' });
-  assert.deepEqual(again.view().phones.offered, []);
+  assert.deepEqual(again.view().phones.offered, ['Ally']);
+});
+
+test('the turn says whether it is the phone\'s own, also out of sight and with two of one name', async (t) => {
+  const r = await phoneRig(t);
+  const [one, two] = [await r.add({ name: 'Kira', near: { col: 3, row: 3 } }), await r.add({ name: 'Kira', near: { col: 6, row: 3 } })];
+  const phones = [r.phone(), r.phone()] as const;
+  const list = r.guest(phones[0]).characters;
+  for (const [i, phone] of phones.entries()) {
+    await ok(r.send(phone, { name: 'player.ask', characterId: list[i]?.id ?? '' }));
+    await ok(r.dm({ name: 'phone.approve', requestId: r.view().phones.waiting[0]?.id ?? '', replaces: null }));
+  }
+  await ok(r.dm({
+    name: 'fight.make', mapId: r.mapId(), lines: [],
+    groups: [{ tokenIds: [one.id], score: 9, modifier: null }, { tokenIds: [two.id], score: 5, modifier: null }],
+  }));
+  await ok(r.dm({ name: 'fight.start', fightId: r.view().fight?.id ?? '' }));
+  const mine = (): (boolean | undefined)[] => phones.map((p) => r.game(p).turn?.mine);
+  assert.deepEqual(mine(), [true, false]);
+  await ok(r.areas('hide', { col: 0, row: 0 }, { col: 20, row: 8 }));
+  assert.deepEqual(phones.map((p) => r.game(p).turn), [{ name: 'Kira', mine: true }, { name: 'Kira', mine: false }]);
+  assert.deepEqual(r.tableView().turn, { name: 'Kira' }, 'the table is not told whose phone it is');
+  const { fight } = r.view();
+  await ok(r.dm({ name: 'fight.next', seen: { round: 1, entryId: fight?.turnId ?? '' } }));
+  assert.deepEqual(mine(), [false, true]);
+  // Hidden from players: no turn at all, on its own phone too.
+  await ok(r.dm({ name: 'token.shown', tokenId: two.id, shown: false }));
+  assert.deepEqual(phones.map((p) => r.game(p).turn), [null, null]);
 });
 
 test('only a phone, no table: what it sees is known, but not what happens behind a handout', async (t) => {
@@ -418,7 +448,7 @@ test('only a phone, no table: what it sees is known, but not what happens behind
   assert.deepEqual(offered(), ['Kira', 'Ally']);
   assert.ok(r.game(phone).turn);
   await ok(r.areas('hide', ...dark));
-  assert.deepEqual(r.game(phone).turn, { name: 'Ally' });
+  assert.deepEqual(r.game(phone).turn, { name: 'Ally', mine: false });
 
   // Nobody is connected any more.
   r.leave(phone);

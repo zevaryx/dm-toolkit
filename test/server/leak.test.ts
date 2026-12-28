@@ -925,6 +925,18 @@ async function run(
   await table.settle('locked');
   await dm.must({ name: 'table.lock', locked: false });
 
+  // ---- Words for a TV, and back: the tables are told, phones are not
+  const heard = (): number => kira.raw.filter((text) => !text.startsWith('{"t":"beat"')).length;
+  const heardBefore = heard();
+  for (const bothSides of [false, true]) {
+    await dm.must({ name: 'table.text', bothSides });
+    await inPrivate(dm, hidden, bothSides ? 8 : 9);
+    await table.settle(`words on both sides: ${bothSides}`);
+    assert.equal(table.view().textBothSides, bothSides);
+  }
+  assert.equal(heard(), heardBefore);
+  assert.doesNotMatch(kira.raw.join(), /textBothSides/);
+
   await fightSteps(table, players, dm, hidden, road, app.port);
 
   // ---- Table fit
@@ -1079,7 +1091,7 @@ test('a table client receives the same bytes whatever is hidden, in play, fit an
   a.phones.forEach((phone, i) => assert.equal(firstDifference(phone.record, b.phones[i]?.record ?? []), '', `phone ${i}`));
   const [playing, waiting] = a.phones;
   assert.ok(playing && waiting);
-  for (const part of ['"cover":"handout"', '"cover":"setup"', '"turn":{"name":"Kira"}', '"turn":{"tokenId"', '"kind":"removed"', '"tokenId":null', '"name":"Mira"']) {
+  for (const part of ['"cover":"handout"', '"cover":"setup"', '"turn":{"name":"Kira","mine":true}', '"turn":{"tokenId"', '"kind":"removed"', '"tokenId":null', '"name":"Mira"']) {
     assert.ok(playing.record.some((entry) => entry.includes(part)), part);
   }
   const lists = waiting.record.filter((entry) => entry.startsWith('message {"t":"view"'));

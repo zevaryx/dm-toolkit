@@ -185,6 +185,28 @@ test('screenshots of the players\' phones', { skip: dir ? false : 'set SHOTS to 
   await shot(kira, '10-player-not-on-map');
   await dm.must({ name: 'token.shown', tokenId: dm.tokenId('Kira'), shown: true });
 
+  // ---- A TV on a wall: every text once
+  await dm.must({ name: 'token.condition', tokenId: dm.tokenId('Kira'), condition: 'blinded', on: true });
+  await laptop.tab('Setup');
+  await press(laptop.setup, 'Table text faces both sides');
+  await screen.locator('body[data-text="once"]').waitFor();
+  await laptop.page.mouse.move(0, 0);
+  await calm(laptop);
+  await shot(laptop.page, '27-laptop-table-text');
+  await shot(screen, '24-table-tv-fight');
+  const poem = 'To whoever finds this,\n\nThe old mill is not empty. Three of us went in before moonrise and only I came out. '
+    + 'Do not trust the ferryman. Bring silver, and do not answer when it calls you by your name.\n\nMira';
+  await dm.must({ name: 'handout.text', text: 'Warning', body: poem });
+  const warning = (await dm.handouts()).find((x) => x.name === 'Warning')?.id ?? assert.fail('No warning');
+  await dm.must({ name: 'handout.show', handoutId: warning });
+  await screen.locator('#handout p').waitFor();
+  await shot(screen, '25-table-tv-handout');
+  await dm.must({ name: 'handout.code' });
+  await screen.locator('#handout svg').nth(1).waitFor();
+  await shot(screen, '26-table-tv-code');
+  await dm.must({ name: 'handout.hide', handoutId: 'code' });
+  await dm.must({ name: 'token.condition', tokenId: dm.tokenId('Kira'), condition: 'blinded', on: false });
+
   // ---- Removed; and another phone is refused
   const phoneOf = (name: string): string => dm.view().phones.playing.find((p) => p.name === name)?.id ?? assert.fail(`No phone of ${name}`);
   await dm.must({ name: 'phone.remove', phoneId: phoneOf('Kira') });

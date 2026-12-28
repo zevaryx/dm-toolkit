@@ -26,6 +26,9 @@ A phone opens `/play`, trades the key in the code for a cookie, asks for a chara
 9. **A waiting request whose phone is away gives way** to a new one from the same network address. Otherwise closing a private tab would shut a player out for 10 minutes.
 10. **New code**, a button under the code: `Make a new code? The old one stops working. Phones you approved keep playing.` **Keep** (default) / **New code**. It drops all waiting phones, for when someone who should not have the code keeps asking.
 11. **The 30 seconds count for the network address too**, except on the laptop itself, or a private tab would get round them.
+12. **The action bar grows** when its words need more room, as with text at 200%. The map keeps at least 200 px.
+13. **When no name is offered and some are left out**, Phones says `No character can be picked yet. Open the table page and reveal a character once.`
+14. **Words at the table can show once, upright, for a TV** (section 11).
 
 ## 3. Components
 
@@ -62,7 +65,7 @@ export interface PhonesFile {
   version: 1;
   /** Hash of the allowed table's cookie. */
   table: string | null;
-  /** The players have seen a character at least once. Missing in an older file: false. */
+  /** The players have seen a character at least once. Missing in an older file: false. False again when no player token is left. */
   seen: boolean;
   phones: PhoneRecord[];
 }
@@ -78,8 +81,10 @@ savePhonesSoon(file: () => PhonesFile): void;          // as saveStateSoon; a fa
 
 - **Only hashes are saved**, as for DM devices. Requests, refusals, phones that are not approved and the key are in memory only.
 - **What gives a right is on disk first:** approve and allow use `savePhonesNow`, and on failure nothing happened (`save-failed`). **What takes one away counts at once** and is saved soon: remove, release, a deleted character.
-- **Restore** does not touch the file. Afterwards, and at every start, a phone whose token is not in the campaign loses its approval and picks again.
+- **Restore** changes only `seen`, to false, also with `--restore` on the command line. Afterwards, and at every start, a phone whose token is not in the campaign loses its approval and picks again.
 - **Deleting the file** forgets all phones and the table.
+
+`state.json` gains `textBothSides: boolean`, beside `fit` because it too belongs to the table's hardware. Missing: true. A restore does not touch it.
 
 ## 5. Protocol
 
@@ -114,8 +119,10 @@ export interface GameView {
   me: { name: string; art: string; tokenId: string | null };
   /** Not null: map null, no tokens, no turn, no tokenId. */
   cover: 'handout' | 'setup' | null;
-  map: PlayerMap | null; tokens: PlayerToken[]; turn: TableTurn | null; playersMayMove: boolean;
+  map: PlayerMap | null; tokens: PlayerToken[]; turn: PlayerTurn | null; playersMayMove: boolean;
 }
+/** `mine`: the shown turn is this phone's character's, also while its token is out of sight. Names can be shared, so the server decides. */
+export type PlayerTurn = TableTurn & { mine: boolean };
 export type PlayerView = GuestView | GameView;
 export type View = DmView | TableView | PlayerView;
 
@@ -141,7 +148,8 @@ export interface TableScreen { id: string; number: number; mayMove: boolean }
 
 | Type | Gains |
 |---|---|
-| `DmView` | `phones: DmPhones; tables: TableScreen[]` |
+| `DmView` | `phones: DmPhones; tables: TableScreen[]; textBothSides: boolean` |
+| `TableView` | `textBothSides: boolean`. Phones do not get it |
 | `TableHandout` | `{ id: string; kind: 'code'; code: QrCode }` |
 | `DmHandouts.up` | For the code: `id` is `CODE_ID`, `name` is empty |
 | `CLOSE` | `full: 4429` |
@@ -161,6 +169,7 @@ export interface TableScreen { id: string; number: number; mayMove: boolean }
 | `{ name: 'phone.address'; index: number }` | dm | The final value, not a step. Out of range: `stale`. Changes the code at the table too |
 | `{ name: 'phone.newCode' }` | dm | A new key, at once. All guests and requests are dropped (closed with 4401); approved phones stay |
 | `{ name: 'table.allow'; tableId: string }` | dm | Gone: `stale`. That browser has no cookie: `not-allowed`. The DM page says `Screen 47 has no cookie. Reload that page, and allow cookies there.` |
+| `{ name: 'table.text'; bothSides: boolean }` | dm | At any time, also with a fight, a handout or the code up. On disk before it counts, else `save-failed` |
 | `{ name: 'handout.code' }` | dm | Shows the code. `busy` during fit or the load test, `no-network` without an address |
 | `handout.hide` with `CODE_ID` | dm | Takes it down, as any handout |
 
@@ -236,7 +245,7 @@ export interface Phones {
   guest(phoneId: string): Omit<GuestView, 'rev'>;
   dmPart(): Pick<DmPhones, 'waiting' | 'playing' | 'offered' | 'leftOut'>;
   records(): PhoneRecord[];
-  /** The players have seen a character at least once. Saved in the file. */
+  /** The players have seen a character at least once, and there still is a player token. Saved in the file. */
   hasSeen(): boolean;
 }
 
@@ -403,6 +412,16 @@ export function createPhones(ctx: DmContext): { open(): void };
 - **Banner with Allow:** when no connected table may move, for each of the first two. Otherwise only the rows in Setup.
 - **Messages:** `answered`, `cancelled`, `stale` and `limit` have words of their own. For `limit`: `24 phones are approved. Remove one first.`
 - **README** (A): joining, removing, a new laptop address, `phones.json`, the table's permission, plain HTTP, that a handout covers the map on the screens but is no lock (revealed squares behind it still reach the table page), and that names on the list are told to anyone with the code.
+
+### Words at the table once, for a TV
+
+The switch in Setup sends `table.text`. When it is off, every text at the table shows once and upright.
+- **Drawn once:** token labels and numbers (`common/tokens.ts`), the measured distance (`table/measure.ts`), text handouts and the words of the code (`table/handout.ts`).
+- **Hidden by the page's styles:** the turned copies `#turn-top`, `#message-bottom` and `#lost-bottom`, by `body[data-text="once"]`.
+- **Text handouts:** `textPlaces` in `shared/handout-box.ts` gives the boxes to the table page and to the preview on the DM page, so `Too long to read` always matches. Once: one box on the whole area that is clear of the video. Letters still end at 96 px.
+- **Before the first view** the table page uses what the last view said, from its `localStorage`, for `Waiting for the DM's computer…`.
+
+**A late table cookie:** the page connects again for it, but waits while a load test measures.
 
 ## 12. Work packages
 

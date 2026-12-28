@@ -21,7 +21,11 @@ export function followView(now: Moving, view: GameView): { next: Moving; wasMove
   const own = ownToken(view);
   if (!own || view.map?.key !== now.key) return { next: OFF, wasMoved: false };
   // While it is sent the answer decides: this may be the view with the move itself.
-  if (now.state === 'sending' || isSameSquare(own, now.from)) return { next: now, wasMoved: false };
+  if (now.state === 'sending') return { next: now, wasMoved: false };
+  if (isSameSquare(own, now.from)) {
+    // It may have grown meanwhile.
+    return { next: { ...now, to: now.to && placeFor(now.to, now.from, own.size, view.map) }, wasMoved: false };
+  }
   return { next: OFF, wasMoved: true };
 }
 
@@ -30,6 +34,12 @@ export function onMap(at: Square, size: TokenSize, { cols, rows }: { cols: numbe
   const side = sizeInSquares(size);
   const keep = (n: number, count: number): number => Math.max(0, Math.min(n, count - side));
   return { col: keep(at.col, cols), row: keep(at.row, rows) };
+}
+
+/** Where a chosen square puts the token. Null: where it is now. */
+export function placeFor(at: Square, from: Square, size: TokenSize, map: { cols: number; rows: number }): Square | null {
+  const to = onMap(at, size, map);
+  return isSameSquare(to, from) ? null : to;
 }
 
 const squares = (from: Square, to: Square): { count: number; words: string } => {

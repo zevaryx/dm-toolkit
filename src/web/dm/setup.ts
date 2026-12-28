@@ -1,8 +1,9 @@
-/** The Setup panel: screens, join code, table fit entry, load test. */
+/** The Setup panel: screens, join code, table fit entry, which way the table's words face, load test. */
 import type { DmView, TestReason, TestResult } from '../../shared/protocol.ts';
 import { parseYouTubeId } from '../../shared/youtube.ts';
 import { announce, button, byId, el, input, setText } from './dom.ts';
 import type { Ask } from './fit.ts';
+import { errorLine, errorText, h, toggle, uid } from './panel-ui.ts';
 import { UNLOCK_FIRST } from './tools.ts';
 
 const TWO_TABLES = 'Two table displays are open. Close one.';
@@ -103,6 +104,17 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
   button('test-yes').addEventListener('click', () => void answer(true));
   button('test-no').addEventListener('click', () => void answer(false));
 
+  const textError = errorLine();
+  const textHint = h('p', { class: 'pn-hint', id: uid() },
+    'Turn this off for a TV on a wall or stand. Text then shows once, upright.');
+  const bothSides = toggle('Table text faces both sides', async (on) => {
+    setText(textError, '');
+    const result = await send({ name: 'table.text', bothSides: on });
+    if (!result.ok) setText(textError, errorText(result.error));
+  });
+  bothSides.element.setAttribute('aria-describedby', textHint.id);
+  el('table-words').append(bothSides.element, textHint, textError);
+
   const tick = (): void => {
     setText(el('test-time'), phase === 'running' ? `Load test ${clock(endsAt - Date.now())} left` : 'Starting the test…');
   };
@@ -144,6 +156,8 @@ export function createSetup(send: Ask, onTestShown: () => void): SetupPanel {
         .filter(Boolean).join(' and ');
       setText(el('fit-why'), tableProblem || (fitTakes ? `Table fit ${fitTakes}.` : ''));
       button('fit-open').disabled = !live || testing || tableProblem !== '';
+      bothSides.set(view.textBothSides);
+      bothSides.element.disabled = !live;
 
       const soundProblem = tableProblem || (view.table?.audioReady ? '' : 'Press Start session on the table first.');
       setText(el('test-why'), soundProblem || (up && !testing ? 'The load test takes the handout down.' : ''));

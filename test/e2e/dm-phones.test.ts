@@ -531,6 +531,10 @@ test('some players are not offered yet, and the switch locks moves', async (t) =
   d.fake.phones.leftOut = true;
   d.fake.push();
   await leftOut.waitFor();
+  d.fake.phones.offered = [];
+  d.fake.push();
+  await seen(d.sheet, 'No character can be picked yet. Open the table page and reveal a character once.');
+  assert.equal(await leftOut.isVisible(), false);
   const moves = d.sheet.getByRole('button', { name: 'Players can move their tokens' });
   assert.equal(await moves.getAttribute('aria-pressed'), 'true');
   await moves.click();

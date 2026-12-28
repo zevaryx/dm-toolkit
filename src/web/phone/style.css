@@ -120,10 +120,10 @@ dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap
   background: var(--surface); border: 1px solid var(--warn); border-radius: var(--r2); cursor: default;
 }
 
-/* The height is that of the pad, so the map never jumps. With large text the pad goes under the words. */
+/* The height is that of the pad, so the map does not jump, unless the words need more. With large text the pad goes under them. */
 #bar { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 12px; padding: 6px 12px 8px; background: var(--surface); }
 #bar-main { flex: 1 1 8em; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; }
-#bar-words { flex: 1 1 0; min-height: 2.6em; overflow-y: auto; font-size: .9375rem; line-height: 1.3; }
+#bar-words { flex: 1 0 auto; min-height: 2.6em; font-size: .9375rem; line-height: 1.3; }
 #bar-text.distance { font-size: 1.125rem; font-weight: 700; }
 #bar-more { color: var(--muted); font-size: var(--small); }
 #bar-buttons { flex: none; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -146,5 +146,4 @@ dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap
   #viewport { grid-area: map; border-bottom: 0; }
   #bar { grid-area: bar; flex-flow: column; align-items: stretch; justify-content: flex-end; padding: 8px; border-left: 1px solid var(--line); }
   #bar-main { flex: 1 0 auto; }
-  #bar-words { flex: 1 0 auto; }
 }

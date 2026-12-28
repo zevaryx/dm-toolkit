@@ -8,7 +8,7 @@ import { createApp } from './app.ts';
 import type { AppOptions } from './app.ts';
 import { restoreOffline } from './db.ts';
 import { lanAddresses } from './network.ts';
-import { messageOf } from './store.ts';
+import { forgetSeenOffline, messageOf } from './store.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const DEFAULT_PORT = 3000;
@@ -144,7 +144,10 @@ async function main(): Promise<void> {
 
   const dataDir = join(ROOT, 'data');
   if (flags.show === 'restore') {
-    await restoreOffline(dataDir, flags.which, { log: (line) => console.log(line) });
+    const log = (line: string): void => console.log(line);
+    await restoreOffline(dataDir, flags.which, { log });
+    // The backup is in place whatever comes of this.
+    await forgetSeenOffline(dataDir, log).catch((error: unknown) => log(messageOf(error)));
     return console.log('Backup restored. Start the app with: npm start');
   }
 

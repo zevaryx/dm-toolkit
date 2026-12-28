@@ -1,6 +1,6 @@
 # Table test
 
-Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase 2, steps 13 to 20 try phase 3 (sound), steps 21 to 27 try phase 4 (fights, handouts and notes), and steps 28 to 37 try phase 5 (player phones). Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
+Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase 2, steps 13 to 20 try phase 3 (sound), steps 21 to 27 try phase 4 (fights, handouts and notes), and steps 28 to 38 try phase 5 (player phones, and text for a TV). Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
 
 **Before you start**
 
@@ -12,7 +12,7 @@ Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase
 - For steps 8 to 12, also have a mouse on the table computer, and a large map picture on the laptop and on a phone.
 - For steps 13 to 20, also have internet access, a YouTube link added on the **Sound** tab (**Add sound**), and the speakers you play with, if you use any.
 - For steps 21 to 27, also have a revealed map at the table with two players and two monsters on it, and a YouTube link added on the **Sound** tab.
-- For steps 28 to 37, also have a revealed map at the table with a player token for each player, at least two players with their own phones, an iPhone on iOS 16 if someone has one, and a mouse on the table computer.
+- For steps 28 to 38, also have a revealed map at the table with a player token for each player, at least two players with their own phones, an iPhone on iOS 16 if someone has one, and a mouse on the table computer.
 
 ## 1. Laptop and phones open the app
 
@@ -335,6 +335,14 @@ Nobody has yet judged by ear whether these are good enough.
 
 **If it fails, write down:** the phone, the map's size in squares, what was slow and for how long, and what the table and the DM page showed after the power cut.
 
+## 38. Text for a TV
+
+**Do:** Use a TV on a wall or stand if you have one; the projector will do to see the change. Start a fight. In **Setup**, switch off **Table text faces both sides**. Show a text handout, then the code for phones, and scan it. Restart the app, look at the table, and switch it on again.
+
+**Expect:** The table changes at once. While it is off, no text is upside down or doubled, everyone can read it from where they sit, and the code scans. It is still off after the restart.
+
+**If it fails, write down:** which text was wrong and what else was on screen.
+
 ## Results
 
 Copy this and fill it in.
@@ -392,6 +400,7 @@ iPhone and browser:
     Chrome, secure connections:      pass / fail -
 37. Large map on a slow phone:       pass / fail - seconds
     Pi after a power cut:            pass / fail -
+38. Text once, upright, for a TV:    pass / fail - TV or projector
 
 Notes:
 ```

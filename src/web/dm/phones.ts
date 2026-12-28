@@ -13,6 +13,8 @@ import { openSheet } from './sheet.ts';
 import { setOff, stopOffPresses } from './sound-parts.ts';
 
 export const NO_NETWORK = 'No Wi-Fi or network found. Phones cannot join. Connect to Wi-Fi, then start the app again.';
+const LEFT_OUT = 'A new character is offered once players can see it on the map.';
+const NOBODY_OFFERED = 'No character can be picked yet. Open the table page and reveal a character once.';
 const NEW_CODE = 'Make a new code? The old one stops working. Phones you approved keep playing.';
 /** A row that has just come under the finger must not take a press that was meant for another one. */
 const GUARD_MS = 600;
@@ -69,7 +71,7 @@ export function createPhones(ctx: DmContext): { open(): void } {
     if (!result.ok) say(errorText(result.error));
   });
   const offered = h('p', { class: 'pn-hint' });
-  const leftOut = h('p', { class: 'pn-hint' }, 'A new character is offered once players can see it on the map.');
+  const leftOut = h('p', { class: 'pn-hint' });
   const who = h('section', { class: 'ph-section' }, moves.element, offered, leftOut);
 
   const picture = h('div', { class: 'ph-code' });
@@ -258,6 +260,7 @@ export function createPhones(ctx: DmContext): { open(): void } {
     offered.hidden = phones.offered.length === 0;
     setText(offered, `Phones can pick: ${phones.offered.join(', ')}.`);
     leftOut.hidden = !phones.leftOut;
+    setText(leftOut, phones.offered.length === 0 ? NOBODY_OFFERED : LEFT_OUT);
 
     const { code } = phones;
     noNetwork.hidden = code !== null;

@@ -1,4 +1,4 @@
-/** Table fit and the load test. They belong to the projector, not to the campaign. */
+/** Table fit, the load test, and which way the table's words face. They belong to the projector, not to the campaign. */
 import {
   checkFit, DEFAULT_HEIGHT_IN, DEFAULT_WIDTH_IN, defaultCorners, rescale, sameScreen, withCorner,
 } from '../shared/fit.ts';
@@ -23,17 +23,18 @@ const LAST_SAMPLE_GRACE_MS = 3_000;
  */
 export type Urgency = 'now' | 'soon';
 
-type SetupName = Extract<Command['name'], `fit.${string}` | `test.${string}` | 'table.status'>;
+type SetupName = Extract<Command['name'], `fit.${string}` | `test.${string}` | 'table.status' | 'table.text'>;
 export type SetupCommand = Extract<Command, { name: SetupName }>;
 
 export function isSetupCommand(cmd: Command): cmd is SetupCommand {
-  return cmd.name.startsWith('fit.') || cmd.name.startsWith('test.') || cmd.name === 'table.status';
+  return cmd.name.startsWith('fit.') || cmd.name.startsWith('test.') || cmd.name === 'table.status' || cmd.name === 'table.text';
 }
 
-export interface SetupState { fit: Fit | null; lastTest: TestResult | null }
+export interface SetupState { fit: Fit | null; lastTest: TestResult | null; textBothSides: boolean }
 
 export interface Setup {
   readonly fit: Fit | null;
+  readonly textBothSides: boolean;
   /** True while fit or the load test is open. */
   readonly isOpen: boolean;
   run(connId: string, cmd: SetupCommand): Result | Promise<Result>;
@@ -41,7 +42,7 @@ export interface Setup {
   tableLeft(connId: string): void;
   tableActivity(): TableActivity;
   /** The parts of the DM's view that come from here. `lit` is in inches from the table centre. */
-  dmPart(): Pick<DmView, 'tableCount' | 'table' | 'fitState' | 'activity' | 'lastTest'> & { lit: Corners | null };
+  dmPart(): Pick<DmView, 'tableCount' | 'table' | 'fitState' | 'textBothSides' | 'activity' | 'lastTest'> & { lit: Corners | null };
   /** Where the video lies at the table. Null unless one table has told its screen. */
   videoArea(corner: ScreenCorner): Corners | null;
   /**
@@ -62,10 +63,10 @@ export interface SetupOptions {
   /** Schedules a save of the current state. */
   saveSoon(): void;
   /**
-   * Writes the state with this fit now. Runs `commit` once it is on disk, before any later write
+   * Writes the state with this change now. Runs `commit` once it is on disk, before any later write
    * starts. Rejects, without `commit`, if the write fails.
    */
-  saveNow(fit: Fit, commit: () => void): Promise<void>;
+  saveNow(change: Partial<SetupState>, commit: () => void): Promise<void>;
 }
 
 interface Table { status: TableStatus | null }
@@ -212,7 +213,7 @@ export function createSetup(o: SetupOptions): Setup {
     };
     open.saving = true;
     try {
-      await o.saveNow(fit, () => {
+      await o.saveNow({ fit }, () => {
         state.fit = fit;
         activity = { kind: 'play' };
         changed();
@@ -246,6 +247,21 @@ export function createSetup(o: SetupOptions): Setup {
     draft.corners = defaultCorners(draft.screen, draft.widthIn, draft.heightIn);
     if (draft.step === 3) draft.step = 2;
     return true;
+  }
+
+  // ---- Which way the words face
+
+  /** At any time, and also if it is so already: another change may still be on its way to the disk. */
+  async function setText(textBothSides: boolean): Promise<Result> {
+    try {
+      await o.saveNow({ textBothSides }, () => {
+        state.textBothSides = textBothSides;
+        changed();
+      });
+      return OK;
+    } catch {
+      return no('save-failed'); // the store has already reported the cause in the terminal
+    }
   }
 
   // ---- Load test
@@ -421,6 +437,7 @@ export function createSetup(o: SetupOptions): Setup {
       case 'test.start': return startTest(cmd.url);
       case 'test.stop': return stopTest();
       case 'test.answer': return answerTest(cmd.smooth);
+      case 'table.text': return setText(cmd.bothSides);
       case 'table.status': return setStatus(connId, cmd.status);
       case 'test.running': return testRunning();
       case 'test.sample': return addSample(cmd.sample);
@@ -431,6 +448,9 @@ export function createSetup(o: SetupOptions): Setup {
   return {
     get fit() {
       return state.fit;
+    },
+    get textBothSides() {
+      return state.textBothSides;
     },
     get isOpen() {
       return activity.kind !== 'play';
@@ -467,7 +487,7 @@ export function createSetup(o: SetupOptions): Setup {
       return {
         tableCount: tables.size, table, activity: dmActivity(), lastTest,
         fitState: fit === null ? 'none' : usable ? 'done' : 'screen-changed',
-        lit: drawn && litArea(drawn),
+        textBothSides: state.textBothSides, lit: drawn && litArea(drawn),
       };
     },
     handoutState(address) {

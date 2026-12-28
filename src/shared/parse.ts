@@ -388,6 +388,7 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
     return { name: 'table.follow', on, centre };
   },
   'table.lock': ({ locked }) => (isBool(locked) ? { name: 'table.lock', locked } : null),
+  'table.text': ({ bothSides }) => (isBool(bothSides) ? { name: 'table.text', bothSides } : null),
   'measure.show': (c) => {
     const { mapId } = c;
     const from = parseSquare(c.from);

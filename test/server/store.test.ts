@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { openStore } from '../../src/server/store.ts';
+import { forgetSeenOffline, openStore } from '../../src/server/store.ts';
 import type { PhonesFile, StateFile, Store } from '../../src/server/store.ts';
 import { tempDir } from './helpers.ts';
 
@@ -20,6 +20,7 @@ const state = (col = 1): StateFile => ({
     verdict: 'fail', reasons: ['slow-picture'], withVideo: false,
     averageFps: 20.5, lowestFps: 3, videoStalls: 0, finishedAt: '2026-01-02T03:04:05.000Z',
   },
+  textBothSides: false,
 });
 
 async function open(t: TestContext): Promise<{ store: Store; dir: string; lines: string[] }> {
@@ -44,6 +45,29 @@ test('state and devices survive a round trip; no files means null', async (t) =>
   if (process.platform !== 'win32') {
     assert.equal((await stat(join(dir, 'devices.json'))).mode & 0o777, 0o600);
   }
+  assert.deepEqual(lines, []);
+});
+
+test('a state file without the text setting reads as both sides', async (t) => {
+  const { store, dir, lines } = await open(t);
+  const { textBothSides: _, ...old } = state();
+  await writeFile(join(dir, 'state.json'), JSON.stringify(old));
+  assert.deepEqual(await store.loadState(), { ...old, textBothSides: true });
+  assert.deepEqual(lines, []);
+});
+
+test('forgetSeenOffline: only what players have seen starts again, and nothing is written without need', async (t) => {
+  const { store, dir, lines } = await open(t);
+  const log = (line: string): void => void lines.push(line);
+  await forgetSeenOffline(dir, log);
+  assert.deepEqual(await readdir(dir), []);
+  const file: PhonesFile = {
+    version: 1, table: 'hash of a table', seen: true,
+    phones: [{ id: 'p', tokenHash: 'h', secure: false, number: 47, device: 'iPhone', tokenId: 'k', expiresAt: '2026-07-02T03:04:05.000Z' }],
+  };
+  await store.savePhonesNow(() => file, () => undefined);
+  await forgetSeenOffline(dir, log);
+  assert.deepEqual(await store.loadPhones(), { ...file, seen: false });
   assert.deepEqual(lines, []);
 });
 
@@ -72,6 +96,7 @@ test('unusable files are put aside and reported', async (t) => {
     '', '{', 'null', '[]', '{"version":2}', '{"version":1,"tokens":5}',
     JSON.stringify({ ...state(), tokens: [{ id: 'a', col: '1', row: 1 }] }),
     JSON.stringify({ ...state(), lastTest: { verdict: 'great' } }),
+    JSON.stringify({ ...state(), textBothSides: 'yes' }),
     JSON.stringify(crossed),
   ];
   for (const content of contents) {
