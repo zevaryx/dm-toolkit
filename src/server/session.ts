@@ -207,7 +207,7 @@ export function createSession(o: SessionOptions): Session {
   });
   const sceneDesk = createSceneDesk({
     store, handouts, sound: desk, presence, state: () => state, scenes: () => extras.scenes,
-    isBusy: () => setup.isOpen, changed: () => changed(),
+    isBusy: () => restoring || setup.isOpen, changed: () => changed(),
   });
 
   /** What players get. The DM's view names the picture itself. */

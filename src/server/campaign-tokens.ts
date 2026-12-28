@@ -3,12 +3,15 @@ import type { DatabaseSync } from 'node:sqlite';
 import { cleanName } from '../shared/parse.ts';
 import { CONDITIONS, LIMITS, TOKEN_SIZES } from '../shared/protocol.ts';
 import type { Command, Condition, Grid, Square, TokenKind, TokenSize } from '../shared/protocol.ts';
-import { footprint, sizeInSquares } from '../shared/squares.ts';
+import { footprint, hasSquare, sizeInSquares } from '../shared/squares.ts';
+import type { SquareSet } from '../shared/squares.ts';
 import { STARTER_TOKENS } from '../shared/starters.ts';
 import { changeFight } from './campaign-fight.ts';
 import { isRoomFor, knownMap, playOf, shiftOnto } from './campaign-maps.ts';
-import { newId, readCampaign, readFight, readPlayers, readToken, readTokens, Refused } from './campaign.ts';
-import type { TokenRow } from './campaign.ts';
+import {
+  inHiddenArea, isVisible, newId, readCampaign, readFight, readPlayers, readToken, readTokens, Refused,
+} from './campaign.ts';
+import type { CampaignState, TokenRow } from './campaign.ts';
 import { removeToken } from './fight.ts';
 import { int, oneOf, text } from './rows.ts';
 
@@ -29,8 +32,13 @@ function checkNames(kind: TokenKind, name: string, label: string): { name: strin
   return { name: cleanedName, label: cleanedLabel };
 }
 
-/** Hands out the free places nearest to one square. When none is free, tokens share. */
-function placesNear(grid: Grid, near: Square, tokens: readonly TokenRow[]): (size: TokenSize) => Square {
+/**
+ * Hands out the free places nearest to one square. When none is free, tokens share. With `revealed`, a
+ * place where players see all of the token comes before any other.
+ */
+function placesNear(
+  grid: Grid, near: Square, tokens: readonly TokenRow[], revealed: SquareSet | null = null,
+): (size: TokenSize) => Square {
   const key = ({ col, row }: Square): number => row * grid.cols + col;
   const taken = new Set(tokens.flatMap((t) => footprint(t.at, t.size)).map(key));
   return (size) => {
@@ -38,16 +46,26 @@ function placesNear(grid: Grid, near: Square, tokens: readonly TokenRow[]): (siz
     const wanted = shiftOnto(grid, near, size, 'off-map');
     let best: Square | null = null;
     let bestDistance = Infinity;
+    let bestInSight: Square | null = null;
+    let sightDistance = Infinity;
+    const inSight = (square: Square): boolean => revealed !== null && hasSquare(revealed, grid.cols, square);
     for (let row = 0; row + side <= grid.rows; row += 1) {
       for (let col = 0; col + side <= grid.cols; col += 1) {
         const distance = (col - wanted.col) ** 2 + (row - wanted.row) ** 2;
-        if (distance >= bestDistance) continue;
-        if (footprint({ col, row }, size).some((square) => taken.has(key(square)))) continue;
-        best = { col, row };
-        bestDistance = distance;
+        const mayBeInSight = distance < sightDistance && inSight({ col, row });
+        if (distance >= bestDistance && !mayBeInSight) continue;
+        const squares = footprint({ col, row }, size);
+        if (squares.some((square) => taken.has(key(square)))) continue;
+        if (distance < bestDistance) {
+          best = { col, row };
+          bestDistance = distance;
+        }
+        if (!mayBeInSight || !squares.every(inSight)) continue;
+        bestInSight = { col, row };
+        sightDistance = distance;
       }
     }
-    const at = best ?? wanted;
+    const at = bestInSight ?? best ?? wanted;
     for (const square of footprint(at, size)) taken.add(key(square));
     return at;
   };
@@ -132,6 +150,57 @@ export function placePlayers(sql: DatabaseSync, mapId: string, near: Square): vo
   if (tokens.length + fitting.length > LIMITS.tokensOnMap) throw new Refused('limit');
   const nextPlace = placesNear(grid, near, tokens);
   for (const { id, size } of fitting) place(sql, id, mapId, nextPlace(size));
+}
+
+/** Ids of players who came along to a map, and of those who could not. `hidden` are among `placed`. */
+export interface Brought { placed: string[]; hidden: string[]; tooBig: string[]; noRoom: string[] }
+
+/** The players who go to this map when a scene starts there. `state`: before the start. */
+export function whoComesAlong({ campaign, tokens, players }: CampaignState): string[] {
+  const here = (tokens.get(campaign.tableMapId) ?? []).filter(({ kind }) => kind === 'player');
+  return (here.length > 0 ? here : players).map(({ id }) => id);
+}
+
+/**
+ * Places these players on the map, but for those who have a place there: as many as fit, those shown to
+ * players first, then in the order of the Tokens tab. Beside a player who is there, else in the middle of
+ * the map's table view.
+ */
+export function bringPlayers(
+  sql: DatabaseSync, state: Pick<CampaignState, 'players'>, mapId: string, tokenIds: readonly string[],
+): Brought {
+  const map = knownMap(sql, mapId);
+  const { grid, centre, revealed } = playOf(map);
+  const there = readTokens(sql, mapId);
+  const placedBefore = new Set(there.map(({ id }) => id));
+  const coming = state.players.filter(({ id }) => tokenIds.includes(id) && !placedBefore.has(id));
+  const result: Brought = { placed: [], hidden: [], tooBig: [], noRoom: [] };
+  if (coming.length === 0) return result;
+  const others = there.filter(({ kind }) => kind === 'player');
+  const beside = others.find((token) => isVisible(token, map)) ?? others[0];
+  const nextPlace = placesNear(grid, beside?.at ?? { col: Math.floor(centre.x), row: Math.floor(centre.y) }, there, revealed);
+  const readSize = sql.prepare('SELECT size FROM token WHERE id = ?');
+  let count = there.length;
+  for (const { id } of [...coming.filter((p) => p.shown), ...coming.filter((p) => !p.shown)]) {
+    const size = oneOf(TOKEN_SIZES, readSize.get(id)?.size, 'size');
+    if (!isRoomFor(grid, size)) {
+      result.tooBig.push(id);
+    } else if (count >= LIMITS.tokensOnMap) {
+      result.noRoom.push(id);
+    } else {
+      place(sql, id, mapId, nextPlace(size));
+      result.placed.push(id);
+      count += 1;
+    }
+  }
+  const placed = new Set(result.placed);
+  result.hidden = readTokens(sql, mapId).filter((token) => placed.has(token.id) && inHiddenArea(token, map)).map(({ id }) => id);
+  return result;
+}
+
+/** Takes a player off the map again, unless they were moved since. */
+export function takeBack(sql: DatabaseSync, mapId: string, tokenId: string, { col, row }: Square): void {
+  sql.prepare('DELETE FROM placement WHERE token_id = ? AND map_id = ? AND col = ? AND row = ?').run(tokenId, mapId, col, row);
 }
 
 export function takeOff(sql: DatabaseSync, mapId: string, tokenId: string): void {

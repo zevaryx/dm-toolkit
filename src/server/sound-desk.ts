@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { SOUND_LIMITS } from '../shared/protocol.ts';
 import type {
-  Corners, DmSound, ErrorCode, ItemStatus, OutItem, OutputState, PlayingRow, PlayState, Result,
+  Corners, DmSound, ErrorCode, ItemStatus, OutItem, OutputState, PlayingRow, PlayState, Result, SceneSound,
   ScreenCorner, SoundCommand, SoundGroup, SoundInfo, SoundOut, SoundStatus,
 } from '../shared/protocol.ts';
 import { parseYouTubeId } from '../shared/youtube.ts';
@@ -28,6 +28,13 @@ const SAME_ADDRESS_MS = 3000;
 type Place = string | null;
 export type VideoCheck = 'ok' | 'no-embed' | 'gone' | 'unknown';
 
+/** A sound with its position in ms. */
+export interface PlayingSound { soundId: string; group: SoundGroup; from: number }
+/** What plays, but for effects. */
+export interface Mix {
+  music: PlayingSound | null; ambience: PlayingSound[]; volumes: { music: number; ambience: number };
+}
+
 export interface SoundDesk {
   /** Throws Refused or SaveFailed. */
   run(actor: Actor, cmd: SoundCommand): Result | Promise<Result>;
@@ -47,6 +54,13 @@ export interface SoundDesk {
   library(): { library: string; sounds: SoundInfo[] };
   /** For uploads. Throws Refused or SaveFailed. */
   add(sound: NewSound): string;
+  snapshot(): Mix;
+  /**
+   * Plays this instead of what plays now. A sound that is in both goes on, and effects are left alone. If the
+   * output is not ready or the volumes cannot be saved, nothing changes. `missing`: sounds that were left out.
+   * Does not call the listeners, because the caller sends new views anyway.
+   */
+  mix(actor: Actor, wanted: SceneSound | Mix): { sound: 'changed' | ErrorCode; missing: number };
   /** `fit` ends a video at the table. `test` and `restore` end everything, with nothing to bring back. */
   interrupt(by: 'fit' | 'test' | 'restore'): void;
   /** After a restore. All addresses die. */
@@ -84,7 +98,6 @@ interface Play {
   timer: NodeJS.Timeout | null;
 }
 interface Effect { playId: string; soundId: string; at: number; sounding: boolean; timer: NodeJS.Timeout | null }
-interface Kept { soundId: string; group: SoundGroup; from: number }
 
 const OK: Result = { ok: true };
 const no = (error: ErrorCode): Result => ({ ok: false, error });
@@ -118,13 +131,15 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   let video: Play | null = null;
   let effects: Effect[] = [];
   let stopped = false;
-  let kept: Kept[] = [];
+  let kept: PlayingSound[] = [];
+  /** False while one step changes several things, and the caller sends the views. */
+  let telling = true;
   /** What the table was last told, so that changes made for another device do not show. */
   let tableVolumes = settings.volumes;
 
   function changed(urgency: Urgency = 'now'): void {
     for (const play of playing()) if (isAtTable(play)) tellVolume(play.group);
-    for (const listener of listeners) listener(urgency);
+    if (telling) for (const listener of listeners) listener(urgency);
   }
   function tellVolume(group: SoundGroup): void {
     tableVolumes = { ...tableVolumes, [group]: settings.volumes[group] };
@@ -403,7 +418,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     const plays = playing();
     if (plays.length === 0 && effects.length === 0) return OK;
     if (plays.length > 0) {
-      kept = plays.map((p) => ({ soundId: p.soundId, group: p.group, from: positionOf(p) }));
+      kept = plays.map(asKept);
     }
     endAll();
     stopped = true;
@@ -429,6 +444,72 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     stopped = false;
     changed();
     return OK;
+  }
+
+  const asKept = (play: Play): PlayingSound => ({ soundId: play.soundId, group: play.group, from: positionOf(play) });
+
+  function snapshot(): Mix {
+    const film = video?.group === 'music' ? video : null;
+    // While a video has not begun, the music before it is what is heard.
+    const now = film?.state === 'playing' ? film : music ?? film;
+    return {
+      music: now && asKept(now),
+      ambience: playing().filter(({ group }) => group === 'ambience').map(asKept),
+      volumes: { music: settings.volumes.music, ambience: settings.volumes.ambience },
+    };
+  }
+
+  function mix(actor: Actor, wanted: SceneSound | Mix): ReturnType<SoundDesk['mix']> {
+    telling = false;
+    try {
+      return changeTo(actor, 'volumes' in wanted ? wanted : asMix(wanted));
+    } finally {
+      telling = true;
+    }
+  }
+  const asMix = ({ musicId, ambienceIds, musicVolume, ambienceVolume }: SceneSound): Mix => ({
+    music: musicId === null ? null : { soundId: musicId, group: 'music', from: 0 },
+    ambience: ambienceIds.map((soundId) => ({ soundId, group: 'ambience', from: 0 })),
+    volumes: { music: musicVolume, ambience: ambienceVolume },
+  });
+
+  function changeTo(actor: Actor, next: Mix): ReturnType<SoundDesk['mix']> {
+    const wanted = [...(next.music ? [next.music] : []), ...next.ambience];
+    const goesOn = (soundId: string): boolean => playing().some((p) => p.soundId === soundId && p.state !== 'failed');
+    const found = wanted.flatMap(({ soundId, group, from }) => {
+      const row = rows.get(soundId);
+      return row?.group === group && (goesOn(soundId) || !files.isMissing(row.source)) ? [{ row, from }] : [];
+    });
+    const missing = wanted.length - found.length;
+    if (found.filter(({ row }) => isVideo(row)).length > 1) return { sound: 'two-videos', missing };
+    const isNew = found.filter(({ row }) => !goesOn(row.id));
+    // The video last, since asking for it takes the laptop.
+    for (const { row } of isNew.toSorted((a, b) => Number(isVideo(a.row)) - Number(isVideo(b.row)))) {
+      const problem = problemWith(row, actor);
+      if (problem) return { sound: problem, missing };
+    }
+    const groups = ['music', 'ambience'] as const;
+    if (groups.some((group) => settings.volumes[group] !== next.volumes[group])) {
+      try {
+        save((sql) => groups.forEach((group) => library.setGroupVolume(sql, group, next.volumes[group])));
+      } catch (error) {
+        if (!(error instanceof SaveFailed)) throw error;
+        return { sound: 'save-failed', missing };
+      }
+    }
+    const stays = new Set(found.filter(({ row }) => goesOn(row.id)).map(({ row }) => row.id));
+    // The music before a video plays until the video does, as after a tap on it.
+    const waitsForVideo = found.some(({ row }) => row.group === 'music' && isVideo(row) &&
+      !(video?.soundId === row.id && video.state === 'playing'));
+    for (const play of playing()) {
+      if (!stays.has(play.soundId) && !(play === music && waitsForVideo)) end(play);
+    }
+    for (const { row, from } of isNew) start(row, from);
+    kept = [];
+    stopped = false;
+    for (const group of groups) tellVolumeOf(group);
+    changed();
+    return { sound: 'changed', missing };
   }
 
   function playVideoAgain(actor: Actor): Result {
@@ -501,10 +582,13 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
 
   function setVolume(group: SoundGroup, volume: number): Result {
     save((sql) => library.setGroupVolume(sql, group, volume));
-    // The table must not notice that a video plays on the laptop. It is told when it next plays this group.
-    if (soundsOn === null && !(video?.group === group && laptopPlays())) tellVolume(group);
+    tellVolumeOf(group);
     changed();
     return OK;
+  }
+  /** The table must not notice that a video plays on the laptop. It is told when it next plays this group. */
+  function tellVolumeOf(group: SoundGroup): void {
+    if (soundsOn === null && !(video?.group === group && laptopPlays())) tellVolume(group);
   }
 
   function setOnTable(actor: Actor, soundId: string, on: boolean): Result {
@@ -698,7 +782,7 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   });
 
   return {
-    run, outFor, tableOut, isTableOutput, add,
+    run, outFor, tableOut, isTableOutput, add, snapshot, mix,
     joined({ connId, clientId, role }, address) {
       const isFree = !tableIsHere() && tableAway === null;
       const device: Device = { connId, clientId, role, address, ready: false };
