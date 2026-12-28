@@ -323,9 +323,11 @@ export function createGame(o: { art: Art; request(cmd: Command): Promise<Answer>
         drop: (p) => choose(under(p), 'drag'),
         cancel() {
           const token = own();
-          // It may have grown during the drag.
-          const to = before && token && view?.map ? onMap(before, token.size, view.map) : before;
-          if (moving.state === 'choosing') moving = { ...moving, to };
+          if (moving.state === 'choosing') {
+            // It may have grown during the drag.
+            const to = before && token && view?.map ? placeFor(before, moving.from, token.size, view.map) : before;
+            moving = { ...moving, to };
+          }
           drawOutline();
           render();
         },

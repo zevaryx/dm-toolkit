@@ -485,7 +485,7 @@ async function askAgain(): Promise<void> {
 }
 /** Not while a load test measures, which would end with the connection. */
 function reconnectForPass(): void {
-  const isMeasuring = view?.activity.kind === 'test' && view.activity.phase !== 'asking';
+  const isMeasuring = status === 'connected' && view?.activity.kind === 'test' && view.activity.phase !== 'asking';
   if (!needsReconnect || isMeasuring) return;
   needsReconnect = false;
   // One that is allowed had its cookie all along.
