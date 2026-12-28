@@ -102,6 +102,7 @@ Your data is kept. [Make a backup](#back-up-to-a-file) first. If you set `DMTK_V
 All your data is in the Docker volume `dm-toolkit-data`. This writes it to a file in the current folder:
 
 ```sh
+umask 077
 docker compose stop app
 docker compose run --rm -T --no-deps --entrypoint tar app -czf - -C /data . > dm-toolkit-data-$(date +%Y-%m-%d).tar.gz
 docker compose start app
@@ -124,6 +125,13 @@ It must list `./campaign.db`. If it does not, or shows an error, stop here. Othe
 ```sh
 docker compose stop app
 docker compose run --rm -T --no-deps --entrypoint sh app -c 'find /data -mindepth 1 -delete && tar -xzf - -C /data' < dm-toolkit-data-2026-05-03.tar.gz
+```
+
+This also brings back the password and the signed-in devices from that day. If you have changed the password since, remove the old one now with `docker compose run --rm app --reset-password`.
+
+Then start the app:
+
+```sh
 docker compose up -d
 ```
 
