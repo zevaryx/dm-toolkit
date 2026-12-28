@@ -1,0 +1,44 @@
+/* Phones: the header button, the screen, and which table's mouse may move tokens. */
+#phones-asking { margin-left: auto; }
+.ph-asking { display: flex; align-items: center; gap: var(--s2); min-height: 44px; white-space: nowrap; }
+.ph-asking svg { width: 20px; height: 20px; }
+#app[data-grid] #phones-asking { display: none; }
+/* In landscape the tools lie over the right end of the header. */
+@media (max-width: 899px) and (orientation: landscape) { #phones-asking { margin-left: 0; } }
+
+:is(#sheet, #sheet-dialog) .ph .ph-section { padding-bottom: var(--s4); margin: 0 0 var(--s4); border-bottom: 1px solid var(--line); }
+:is(#sheet, #sheet-dialog) .ph .ph-section:last-child { border-bottom: 0; margin-bottom: 0; }
+:is(#sheet, #sheet-dialog) .ph h3 { margin: 0 0 var(--s2); }
+:is(#sheet, #sheet-dialog) .ph p { margin: var(--s2) 0 0; }
+.ph-list { list-style: none; margin: 0; padding: 0; }
+.ph-list > li + li { border-top: 1px solid var(--line); }
+.ph-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s2) 0; }
+.ph-text { display: flex; flex-direction: column; flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
+.ph-note { color: var(--warn); font-size: var(--t-small); }
+.ph-note:empty { display: none; }
+.ph-actions { display: flex; gap: var(--s2); margin-left: auto; }
+:is(#sheet, #sheet-dialog) .ph-actions .pn-button { min-height: 44px; }
+/* Approve and Refuse have a line of their own, the main one large. */
+.ph-section .ph-actions:has(.pn-primary) { flex: 1 1 100%; }
+:is(#sheet, #sheet-dialog) .ph-actions .pn-primary { flex: 2 1 0; min-height: 56px; }
+:is(#sheet, #sheet-dialog) .ph-actions .pn-primary + .pn-button { flex: 1 1 0; min-height: 56px; }
+:is(#sheet, #sheet-dialog) .ph .pn-switch { width: 100%; }
+.ph-code-parts { display: flex; flex-direction: column; align-items: center; gap: var(--s2); text-align: center; }
+:is(#sheet, #sheet-dialog) .ph-code-parts p { margin: 0; }
+.ph-code svg { display: block; }
+:is(#sheet, #sheet-dialog) .ph-code-parts > .pn-button { align-self: stretch; }
+:is(#sheet, #sheet-dialog) .ph-code-parts > .ph-new { align-self: center; text-decoration: underline; }
+.ph-address { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s2) var(--s3); }
+/* Lies over the end of the screen, so that it pushes no row away from under the finger. */
+.ph-message {
+  position: sticky; bottom: 0; padding: var(--s2) var(--s3); background: var(--raised); border-left: 4px solid var(--accent);
+  border-radius: var(--r1); font-weight: 600;
+}
+:is(#sheet, #sheet-dialog) .ph-message:empty { display: block; margin: 0; padding: 0; border: 0; }
+
+#notice-mouse, #mouse-screens { display: flex; flex-direction: column; gap: var(--s1); }
+#mouse-screens { list-style: none; margin: var(--s2) 0 0; padding: 0; }
+#notice-mouse:empty, #mouse-screens:empty { display: none; }
+.mouse-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+.mouse-row span { min-width: 0; overflow-wrap: anywhere; }
+.mouse-row button { flex: none; }

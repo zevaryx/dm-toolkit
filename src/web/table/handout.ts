@@ -5,8 +5,22 @@ import type { Box } from '../../shared/handout-box.ts';
 import type { ScreenCorner, TableHandout, TableStatus } from '../../shared/protocol.ts';
 import { wait } from '../common/board.ts';
 import { fitText } from '../common/fit-text.ts';
+import { qrPicture, qrSide } from '../common/qr-picture.ts';
 
 const RETRY_MS = 3000;
+/** Where the middles of the two codes are, across the screen. */
+const CODE_AT = [0.2, 0.8] as const;
+/** Between a code and the words. */
+const CODE_GAP = 24;
+/**
+ * The second and third lines on a screen 1080 px high. A projector's picture is the same size on the
+ * table at any resolution, so the words scale with the screen's height.
+ */
+const CODE_WORDS_PX = 40;
+const CODE_WORDS = [
+  'Scan to play', 'Use your phone\'s camera. Same Wi-Fi as the DM.',
+  'Hold your phone to one side, so it does not shade the code.',
+] as const;
 
 export interface HandoutLayer {
   /** `corner`: where the video is. `canShow`: false during fit and the load test. */
@@ -111,9 +125,38 @@ export function createHandoutLayer(host: HTMLElement, onChange: () => void): Han
     }));
   }
 
-  /** Only black over the map so far. */
-  function paintCode(_shown: CodeHandout): void {
-    host.replaceChildren();
+  /**
+   * Two codes, so that one is near every seat and one still works if the other is in glare, and the
+   * words twice between them, the upper ones turned. A code scans from any side, so neither is turned.
+   */
+  function paintCode({ code }: CodeHandout, screen: Size): void {
+    const dpr = window.devicePixelRatio;
+    const side = qrSide(code, screen.h / 3, dpr);
+    const onPixel = (n: number): number => Math.round(n * dpr) / dpr;
+    const codes = CODE_AT.map((at) => {
+      const picture = qrPicture(code, 'Code for phones to join');
+      picture.classList.add('handout-code');
+      Object.assign(picture.style, {
+        left: `${onPixel(screen.w * at - side / 2)}px`, top: `${onPixel((screen.h - side) / 2)}px`,
+        width: `${side}px`, height: `${side}px`,
+      });
+      return picture;
+    });
+    const left = screen.w * CODE_AT[0] + side / 2 + CODE_GAP;
+    const width = screen.w * CODE_AT[1] - side / 2 - CODE_GAP - left;
+    const words = (['handout-text code-words turned', 'handout-text code-words'] as const).map((name, i) => {
+      const block = document.createElement('div');
+      block.className = name;
+      lay(block, { left, top: (screen.h / 2) * i, w: width, h: screen.h / 2 });
+      block.style.fontSize = `${(CODE_WORDS_PX * screen.h) / 1080}px`;
+      block.append(...CODE_WORDS.map((text) => {
+        const p = document.createElement('p');
+        p.textContent = text;
+        return p;
+      }));
+      return block;
+    });
+    host.replaceChildren(...codes, ...words);
   }
 
   /** Changes with what is to be seen. */
@@ -129,11 +172,11 @@ export function createHandoutLayer(host: HTMLElement, onChange: () => void): Han
     host.hidden = !isShowing;
     if (!content || !isShowing) return;
     const screen = { w: window.innerWidth, h: window.innerHeight };
-    const key = JSON.stringify([content.id, lookOf(content), corner, screen]);
+    const key = JSON.stringify([content.id, lookOf(content), corner, screen, window.devicePixelRatio]);
     if (key === painted) return;
     painted = key;
     if (content.kind === 'text') paintText(content, screen, corner);
-    else if (content.kind === 'code') paintCode(content);
+    else if (content.kind === 'code') paintCode(content, screen);
     else paintPicture(content, screen, corner);
   }
 

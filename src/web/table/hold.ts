@@ -10,6 +10,7 @@ const DRAG_PX = 8;
 const REFUSED = 'Cannot move there. Ask the DM.';
 const MOVES_OFF = 'The DM has turned off moves.';
 const NOT_MADE = 'Move not made. Try again.';
+const MOUSE_OFF = 'This screen cannot move tokens.';
 
 export type MoveAnswer = { ok: true } | { ok: false; error: string };
 
@@ -101,7 +102,8 @@ export function createHold(deps: HoldDeps): Hold {
     if (moves.get(token.id) === to) moves.delete(token.id);
     if (!answer.ok) {
       if (held?.token.id === token.id) end();
-      deps.say(answer.error === 'cannot-move' ? REFUSED : answer.error === 'moves-off' ? MOVES_OFF : NOT_MADE);
+      const words: Partial<Record<string, string>> = { 'cannot-move': REFUSED, 'moves-off': MOVES_OFF, 'mouse-off': MOUSE_OFF };
+      deps.say(words[answer.error] ?? NOT_MADE);
     }
     deps.redraw();
   }
