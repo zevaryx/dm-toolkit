@@ -19,6 +19,8 @@ import { createMeasure } from './measure.ts';
 import { createMessage } from './message.ts';
 import { createNoteSheet } from './note-sheet.ts';
 import { ignoreSecondPress, isWide, onWidth, STORAGE_FAILED, WIDE } from './panel-ui.ts';
+import { createPasswordSection, passwordSettled } from './password.ts';
+import type { SignedIn } from './password.ts';
 import { createPhones } from './phones.ts';
 import { createScreens } from './screens.ts';
 import { createSetup } from './setup.ts';
@@ -30,6 +32,7 @@ import { createTokensPanel } from './tokens-panel.ts';
 import { createTools, UNLOCK_FIRST } from './tools.ts';
 import type { Tools } from './tools.ts';
 import { createTurnStrip } from './turn-strip.ts';
+import { createWelcome } from './welcome.ts';
 
 /** A drop shorter than this is not shown, so waking a phone looks seamless. */
 const QUIET_MS = 1000;
@@ -38,6 +41,8 @@ const OFFLINE_MS = 5000;
 const SAVED_MS = 5000;
 const NOTICE_MS = 10_000;
 const IN_FLIGHT_MS = 1000;
+/** Ended again this soon after connecting anew, this device is not signed in, whatever the session says. */
+const AGAIN_MS = 2000;
 const UNSAVED = 'Notes or handout changes that are not saved yet will be lost.';
 const TABS: readonly Tab[] = ['map', 'tokens', 'fight', 'sound', 'maps', 'setup'];
 
@@ -51,6 +56,9 @@ let savedTimer = 0;
 let wasFitting = false;
 let everLost = false;
 let signingOut = false;
+/** How often this page has connected anew, and when it last did so to get around an ended connection. */
+let renewals = 0;
+let retriedAt = -Infinity;
 /** When a sign-out got no answer. The server may have done it all the same. */
 let signOutLostAt: number | null = null;
 /** The map this device wants open. The server forgets it when the connection is lost. */
@@ -144,7 +152,39 @@ const fit = createFit(send, () => {
   window.clearTimeout(savedTimer);
   savedTimer = window.setTimeout(() => (el('notice-saved').hidden = true), SAVED_MS);
 });
-const join = createJoin(start);
+const join = createJoin(enter);
+const access = { done: passwordSaved, refused: passwordRefused };
+const password = createPasswordSection(access);
+const welcome = createWelcome(access);
+
+/** What the app says of signing in, for Setup and the welcome. */
+function learn(session: SignedIn): void {
+  password.update(session);
+  welcome.update(session);
+}
+async function relearn(): Promise<void> {
+  const session = await readSession();
+  if (session?.signedIn && connection) learn(session);
+}
+function renew(): void {
+  renewals += 1;
+  connection?.reconnect();
+}
+/** The new cookie is read only by a new connection, and every other one has ended. */
+function passwordSaved(): void {
+  renew();
+  void relearn();
+}
+function passwordRefused(error: 'stale' | 'signed-out' | 'other-way'): void {
+  // The server ends a connection that may no longer be there, and the page then asks to sign in.
+  if (error === 'signed-out') renew();
+  else void relearn();
+}
+function enter(session: SignedIn): void {
+  start();
+  learn(session);
+  if (session.welcome) welcome.open();
+}
 
 /** On a laptop the map is always there, and the panel keeps its last tab. */
 let shownTab: Tab = 'map';
@@ -247,7 +287,8 @@ function render(): void {
   const banner = view.tableCount === 0 ? 'Table display is not connected. Players cannot see moves.'
     : view.tableCount > 1 ? 'Two table displays are open. Close one.' : '';
   el('notice-table').hidden = banner === '';
-  if (banner !== '' && el('notice-table').textContent !== banner) announce(banner);
+  // The welcome says it in its own words.
+  if (banner !== '' && el('notice-table').textContent !== banner && !welcome.isOpen()) announce(banner);
   setText(el('notice-table'), banner);
   el('notice-screen').hidden = view.fitState !== 'screen-changed';
   el('table-locked').hidden = !view.tableView.locked;
@@ -257,6 +298,7 @@ function render(): void {
   renderMapNote(view);
   renderSoundOff(view);
   setup.update(view, live || link === 'quiet');
+  welcome.view(view);
   fit.update(view, live || link === 'quiet');
   if (wasFitting && !fitting) button('fit-open').focus();
   wasFitting = fitting;
@@ -265,9 +307,14 @@ function render(): void {
 
 function onStatus(status: ConnStatus): void {
   if (status.state === 'signed-out') {
-    signedOut(signingOut ? 'none' : 'expired');
+    if (!signingOut) {
+      void checkSignedOut();
+      return;
+    }
+    leave(false);
     // The answer to the sign-out was lost, and this is the first sign that it was done.
-    if (signingOut && signOutLostAt !== null) window.location.reload();
+    if (signOutLostAt !== null) window.location.reload();
+    else void readSession().then((session) => join.show(session));
     return;
   }
   if (status.state === 'connected') {
@@ -369,9 +416,29 @@ function start(): void {
   connection = connect({ role: 'dm', onView, onStatus, onBeat: stillSignedIn });
 }
 
-function signedOut(state: 'none' | 'expired'): void {
+/** The server ended this connection. After a change of password this device may still be signed in. */
+async function checkSignedOut(): Promise<void> {
+  const mine = connection;
+  const before = renewals;
+  await passwordSettled();
+  // A change of password on this page connects anew by itself.
+  if (renewals !== before) return;
+  const session = await readSession();
+  if (!mine || connection !== mine || renewals !== before) return;
+  if (session?.signedIn && performance.now() - retriedAt > AGAIN_MS) {
+    retriedAt = performance.now();
+    learn(session);
+    renew();
+    return;
+  }
+  leave(true);
+  join.show(session, true);
+}
+
+/** Takes the page away. `expired`: the DM did not ask for it, so what is not saved is kept. */
+function leave(expired: boolean): void {
   window.clearTimeout(linkTimer);
-  if (state === 'none') {
+  if (!expired) {
     noteSheet.forget();
     mapsPanel.forget();
   } else {
@@ -389,8 +456,9 @@ function signedOut(state: 'none' | 'expired'): void {
   wasFitting = false;
   notify('');
   message.hide();
+  welcome.close();
+  password.reset();
   el('app').hidden = true;
-  join.show(state);
 }
 
 button('try-now').addEventListener('click', () => connection?.retryNow());
@@ -417,7 +485,7 @@ button('sign-out').addEventListener('click', async () => {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
     });
     if (response.ok) {
-      signedOut('none');
+      leave(false);
       // Nothing of the campaign stays in the page's memory for whoever has the device next.
       window.location.reload();
     } else {
@@ -429,6 +497,4 @@ button('sign-out').addEventListener('click', async () => {
   }
 });
 
-const session = await readSession();
-if (session === 'signed-in') start();
-else join.show(session);
+await join.begin();
