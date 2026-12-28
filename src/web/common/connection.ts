@@ -14,6 +14,8 @@ export type ConnStatus =
 export interface Connection {
   request(cmd: Command): Promise<Result | { ok: false; error: 'lost' }>;
   retryNow(): void;
+  /** Connects again, also if all is well. For a new cookie, which the server reads only then. */
+  reconnect(): void;
   close(): void;
   /** The server's clock, as in the `now` of its messages. */
   serverNow(): number;
@@ -344,6 +346,11 @@ export function connect<R extends Role>(
       const stopped = state === 'signed-out' || state === 'replaced';
       open();
       if (stopped) setStatus({ state: 'connecting' });
+    },
+    reconnect() {
+      if (closed) return;
+      attempts = 0;
+      open();
     },
     close() {
       if (!closed) shutDown();

@@ -168,7 +168,7 @@ From the top:
 - Answered on another DM device first: `This was already answered.`
 - The request was cancelled meanwhile: `Phone 47 stopped asking.`
 - Failed: `Not sent. Try again.`
-- A second press within 0.6 s of an answer is ignored, so it cannot answer the next row.
+- **Approve** and **Refuse** of a row that is new, or has moved to another place, take no press for 0.6 s, so a press cannot answer the wrong row. Only that row waits, and never **Remove**.
 
 **States**
 - Loading: `Loading phones…`

@@ -173,6 +173,34 @@ test('a phone sends at most 1 KB', async (t) => {
   assert.equal(await phone.closed(), 1009);
 });
 
+test('a guest that alternates its choice at 5 a second: the DM approves another and removes a third', async (t) => {
+  const p = await phones(t, ['Kira', 'Tom', 'Ash']);
+  const third = await p.player('192.168.1.51', 'Ash');
+  const pest = await p.guest('192.168.1.52');
+  const other = await p.guest('192.168.1.53');
+  const pick = (client: Client, name: string): string => client.guest.characters.find((c) => c.name === name)?.id ?? '';
+  const lists = new Set<string>();
+  const answers: Result[] = [];
+  assert.ok((await other.send({ name: 'player.ask', characterId: pick(other, 'Tom') })).ok);
+  const names = ['Kira', 'Tom', 'Kira', 'Tom', 'Kira', 'Tom', 'Kira', 'Tom', 'Kira', 'Tom'];
+  for (const [i, name] of names.entries()) {
+    if (i % 5 === 0 && i > 0) p.skip(1000);
+    answers.push(await pest.send({ name: 'player.ask', characterId: pick(pest, name) }));
+    lists.add(p.dm.dm.phones.waiting.map((w) => w.id).join());
+    await sleep(60);
+    if (i !== 5) continue;
+    const request = p.dm.dm.phones.waiting[0] ?? assert.fail('nobody waits');
+    assert.equal(request.name, 'Tom', 'the older one stays first');
+    assert.deepEqual(await p.dm.send({ name: 'phone.approve', requestId: request.id, replaces: null }), { ok: true });
+    const playing = p.dm.dm.phones.playing.find((x) => x.name === 'Ash') ?? assert.fail('Ash is not played');
+    assert.deepEqual(await p.dm.send({ name: 'phone.remove', phoneId: playing.id }), { ok: true });
+  }
+  assert.deepEqual(answers.map((a) => (a.ok ? 'ok' : a.error)), ['ok', 'ok', 'ok', ...Array<string>(7).fill('wait')]);
+  assert.ok(lists.size <= 5, `${lists.size} different lists`);
+  assert.equal(other.game.me.name, 'Tom');
+  assert.equal(third.client.guest.news?.kind, 'removed');
+});
+
 test('5 commands a second for each phone, also over two connections', async (t) => {
   const p = await phones(t);
   const cookie = p.admit('10.0.0.1');

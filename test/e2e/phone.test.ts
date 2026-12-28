@@ -93,8 +93,8 @@ test('opened without a code, with an old one, and after a restart', async (t) =>
   await phone.sees(PICK);
   rig.refuse = 4401;
   rig.close(4401);
-  await phone.sees('The app was restarted.');
-  await phone.sees('Scan the new code.');
+  await phone.sees('The code has changed.');
+  await phone.sees('Scan the new one.');
 });
 
 test('blocked cookies: the key is sent again', async (t) => {

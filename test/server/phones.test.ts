@@ -27,7 +27,7 @@ function rig(saved: PhoneRecord[] = [], names = ['Kira', 'Tom', 'Ada']): Rig {
   let now = 1000;
   let next = 1;
   const characters = names.map((name): Character => ({ id: `t-${name}`, name, art: 'fighter', shown: true, known: false }));
-  const phones = createPhones({ saved, key: KEY, now: () => now, characters: () => characters });
+  const phones = createPhones({ saved, seen: false, key: KEY, now: () => now, characters: () => characters });
   const r: Rig = {
     phones, characters, skip: (ms) => void (now += ms),
     admit: (o = {}) => phones.admit({
@@ -113,6 +113,34 @@ test('64 guests: the one away longest gives way, but none that is connected or w
   }
   assert.ok(r.admit().ok);
   assert.deepEqual([asks, first, second].map(r.phones.isKnown), [true, false, true]);
+});
+
+test('an address with 8 idle guests loses its own oldest one, not those of others', () => {
+  const r = rig();
+  const other = r.join('10.0.0.1');
+  r.phones.left(other);
+  r.skip(1000);
+  const mine = Array.from({ length: 8 }, () => {
+    const id = r.join('10.0.0.7');
+    r.phones.left(id);
+    r.skip(1);
+    return id;
+  });
+  const known = (): number => mine.filter((id) => r.phones.isKnown(id)).length;
+  assert.equal(known(), 8);
+  const next = r.join('10.0.0.7');
+  assert.deepEqual([known(), r.phones.isKnown(mine[0] ?? '')], [7, false]);
+  // One that is connected, or waits, is not idle.
+  r.join('10.0.0.7');
+  assert.equal(known(), 7);
+  assert.ok(r.phones.isKnown(next));
+  for (let i = 0; i < 70; i += 1) r.phones.left(r.join('10.0.0.7'));
+  assert.ok(r.phones.isKnown(other), 'pushed out by one address');
+
+  const laptop = Array.from({ length: 12 }, () => r.join('127.0.0.1', true));
+  for (const id of laptop) r.phones.left(id);
+  r.join('127.0.0.1', true);
+  assert.ok(laptop.every((id) => r.phones.isKnown(id)));
 });
 
 test('a phone is described by a word from its browser', () => {
@@ -224,6 +252,45 @@ test('after a refusal the phone and its address wait 30 s; on the laptop only th
   r.phones.refuse(r.ask(one, 'Kira'));
   refuses(() => r.ask(one, 'Kira'), 'wait');
   r.ask(two, 'Kira');
+});
+
+test('three new requests in 30 s for each phone and each address, then a wait', () => {
+  const r = rig();
+  const phone = r.join('10.0.0.7');
+  r.ask(phone, 'Kira');
+  r.phones.cancel(phone);
+  r.skip(10_000);
+  r.ask(phone, 'Tom');
+  assert.equal(r.phones.guest(phone).mayAskAt, 0);
+  r.phones.cancel(phone);
+  const last = r.ask(phone, 'Kira');
+  assert.equal(r.phones.guest(phone).mayAskAt, 41_000);
+  refuses(() => r.ask(phone, 'Tom'), 'wait');
+  assert.equal(r.phones.dmPart().waiting[0]?.id, last, 'the last one still waits');
+  r.phones.cancel(phone);
+  refuses(() => r.ask(phone, 'Tom'), 'wait');
+  r.ask(r.join('10.0.0.8'), 'Tom');
+  r.skip(30_000);
+  r.ask(phone, 'Tom');
+  assert.equal(r.phones.guest(phone).mayAskAt, 41_000, 'counted anew');
+
+  // Private tabs share the count of their address.
+  for (const name of ['Kira', 'Tom', 'Ada']) {
+    const tab = r.join('10.0.0.9');
+    r.ask(tab, name);
+    r.phones.cancel(tab);
+  }
+  refuses(() => r.ask(r.join('10.0.0.9'), 'Kira'), 'wait');
+
+  // On the laptop each phone counts alone.
+  for (const name of ['Kira', 'Tom', 'Ada', 'Kira']) {
+    const tab = r.join('127.0.0.1', true);
+    r.ask(tab, name);
+    r.phones.cancel(tab);
+  }
+  const own = r.join('127.0.0.1', true);
+  for (const name of ['Kira', 'Tom', 'Ada']) r.ask(own, name);
+  refuses(() => r.ask(own, 'Kira'), 'wait');
 });
 
 test('a request ends after 10 minutes away, and when its character is hidden or deleted', () => {

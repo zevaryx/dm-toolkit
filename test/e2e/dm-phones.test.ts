@@ -386,6 +386,10 @@ for (const [size, options] of SIZES) {
     await press(setup, 'Allow the mouse of screen 88');
     await press(d.dialog, 'Allow');
     await seen(d.page.locator('#message'), 'Screen 88 is gone.');
+    d.fake.failNext('not-allowed');
+    await press(setup, 'Allow the mouse of screen 88');
+    await press(d.dialog, 'Allow');
+    await seen(d.page.locator('#message'), 'Screen 88 has no cookie. Reload that page, and allow cookies there.');
     assert.deepEqual(d.problems, []);
   });
 
@@ -440,9 +444,10 @@ test('what comes of an answer that did not count', async (t) => {
     await seen(d.sheet, words);
   }
   // While one answer is on its way, no other is sent.
+  d.ask('Tom', 22);
+  await d.sheet.getByRole('button', { name: 'Refuse Phone 22' }).waitFor();
   await pastGuard();
   d.fake.holdNext();
-  d.ask('Tom', 22);
   await d.sheet.getByRole('button', { name: 'Refuse Phone 22' }).click();
   await approve.click({ force: true });
   assert.equal(count(d, 'phone.approve'), 6);
@@ -450,6 +455,51 @@ test('what comes of an answer that did not count', async (t) => {
   await press(d.sheet, 'Close');
   d.fake.release();
   await seen(d.page.locator('#message'), 'Phone 22 refused.');
+  assert.deepEqual(d.problems, []);
+});
+
+for (const [size, options] of SIZES) {
+  test(`${size}: a phone that keeps changing its choice cannot hold up the answers to others`, async (t) => {
+    const d = await setUp(t, options);
+    d.playing('Tom', 63);
+    d.ask('Tom', 22);
+    d.ask('Kira', 47);
+    await openPhones(d);
+    await pastGuard();
+    // Again at the end of the list, with another request each time.
+    const pest = setInterval(() => {
+      d.fake.phones.waiting = d.fake.phones.waiting.filter((w) => w.number !== 47);
+      d.ask(Math.random() < 0.5 ? 'Kira' : 'Tom', 47);
+    }, 200);
+    t.after(() => clearInterval(pest));
+    await sleep(1000);
+    await d.sheet.getByRole('button', { name: 'Refuse Phone 22' }).click({ force: true });
+    await seen(d.sheet, 'Phone 22 refused.');
+    assert.equal(count(d, 'phone.refuse'), 1);
+    await d.sheet.getByRole('button', { name: 'Remove Phone 63 from Tom' }).click({ force: true });
+    await press(d.dialog, 'Remove');
+    await seen(d.sheet, 'Phone 63 removed.');
+    assert.equal(count(d, 'phone.remove'), 1);
+    // The row that is new again and again takes no press that was meant for another.
+    await d.sheet.getByRole('button', { name: /^Refuse Phone 47/ }).click({ force: true });
+    assert.equal(count(d, 'phone.refuse'), 1);
+    assert.deepEqual(d.problems, []);
+  });
+}
+
+test('a removal that cannot be sent after the question says so', async (t) => {
+  const d = await setUp(t, PHONE);
+  d.playing('Tom', 63);
+  d.ask('Kira', 47);
+  await openPhones(d);
+  await pastGuard();
+  d.fake.holdNext();
+  await d.sheet.getByRole('button', { name: 'Refuse Phone 47' }).click();
+  await press(d.sheet, 'Remove Phone 63 from Tom');
+  await press(d.dialog, 'Remove');
+  await seen(d.sheet, 'Not sent. Try again.');
+  assert.equal(count(d, 'phone.remove'), 0);
+  d.fake.release();
   assert.deepEqual(d.problems, []);
 });
 

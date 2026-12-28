@@ -9,6 +9,10 @@ import type { PhoneRecord } from './store.ts';
 const APPROVED_MS = 180 * 86_400_000;
 /** Phones without a character that are remembered. With the approved ones they are fewer than there are numbers. */
 const MAX_GUESTS = 64;
+/** Of these, not connected and not waiting, from one address. The laptop is exempt. */
+const MAX_IDLE_PER_ADDRESS = 8;
+/** New requests of one phone, and from one address, before it must wait. */
+const MAX_ASKS = 3;
 const MAX_WRONG_KEYS = 5;
 const WRONG_KEYS_MS = 60_000;
 const LOCK_MS = 60_000;
@@ -21,6 +25,8 @@ const KEY_LENGTH = 8;
 export interface Character { id: string; name: string; art: string; shown: boolean; known: boolean }
 export interface PhonesOptions {
   saved: readonly PhoneRecord[]; key: string;
+  /** Players have seen one of the characters, before the last restart. */
+  seen: boolean;
   /** The clock that clients are told. */
   now(): number;
   /** All players, in the order of the Tokens tab. */
@@ -67,6 +73,8 @@ export interface Phones {
   tidy(): boolean;
   /** Another campaign is open: what players have seen starts again. */
   forgetSeen(): void;
+  /** Players have seen one of the characters. For the file. */
+  hasSeen(): boolean;
   guest(phoneId: string): Omit<GuestView, 'rev'>;
   dmPart(): Pick<DmPhones, 'waiting' | 'playing' | 'offered' | 'leftOut'>;
   records(): PhoneRecord[];
@@ -89,6 +97,8 @@ interface Phone {
   plays: { tokenId: string; expiresAt: number; name: string } | null;
   request: Request | null;
   news: PlayerNews | null; mayAskAt: number;
+  /** When it made its latest requests. */
+  asks: readonly number[];
   /** The newest one, also while it is away. */
   address: string | null; own: boolean;
   connected: boolean; awaySince: number;
@@ -114,10 +124,12 @@ export function createPhones(o: PhonesOptions): Phones {
   const wrongKeys = new Map<string, { at: number[]; lockedUntil: number }>();
   /** Until when nobody at this address may ask. */
   const waits = new Map<string, number>();
+  /** The latest requests from each address. */
+  const asks = new Map<string, readonly number[]>();
   let key = o.key;
   let places = 0;
   /** Players have seen one of the characters. It stays true when that one is renamed or deleted. */
-  let hasSeen = false;
+  let hasSeen = o.seen;
 
   const all = (): Phone[] => [...phones.values()];
   const waiting = (): (Phone & { request: Request })[] =>
@@ -164,6 +176,15 @@ export function createPhones(o: PhonesOptions): Phones {
     if (phone.own || phone.address === null) return;
     waits.set(phone.address, until);
     for (const other of all()) if (!other.own && other.address === phone.address) other.mayAskAt = until;
+  }
+
+  const recent = (times: readonly number[] = []): number[] => times.filter((at) => o.now() - at < PHONE_LIMITS.askAgainMs);
+  /** Someone who keeps asking must not keep the DM's list moving. */
+  function countAsk(phone: Phone): void {
+    phone.asks = [...recent(phone.asks), o.now()];
+    const beside = phone.own || phone.address === null ? [] : [...recent(asks.get(phone.address)), o.now()];
+    if (phone.address !== null && beside.length > 0) asks.set(phone.address, beside);
+    if (Math.max(phone.asks.length, beside.length) >= MAX_ASKS) makeWait(phone);
   }
 
   function endRequest(phone: Phone, how: 'answered' | 'cancelled'): void {
@@ -218,16 +239,19 @@ export function createPhones(o: PhonesOptions): Phones {
   }
 
   /** False if every guest is connected or waiting. */
-  function makeRoom(): boolean {
+  function makeRoom(address: string, own: boolean): boolean {
     const guests = all().filter((p) => !p.plays);
+    const idle = guests.filter((p) => !p.connected && !p.request).sort((a, b) => a.awaySince - b.awaySince);
+    // One address must not push out the guests of others.
+    const beside = own ? [] : idle.filter((p) => p.address === address);
+    if (beside[0] && beside.length >= MAX_IDLE_PER_ADDRESS) return phones.delete(beside[0].id);
     if (guests.length < MAX_GUESTS) return true;
-    const [idle] = guests.filter((p) => !p.connected && !p.request).sort((a, b) => a.awaySince - b.awaySince);
-    return idle !== undefined && phones.delete(idle.id);
+    return idle[0] !== undefined && phones.delete(idle[0].id);
   }
 
   function add(phone: Pick<Phone, 'id' | 'tokenHash' | 'secure' | 'device'> & Partial<Phone>): void {
     phones.set(phone.id, {
-      number: null, plays: null, request: null, news: null, mayAskAt: 0, address: null, own: false,
+      number: null, plays: null, request: null, news: null, mayAskAt: 0, asks: [], address: null, own: false,
       connected: false, awaySince: o.now(), ...phone,
     });
   }
@@ -251,7 +275,7 @@ export function createPhones(o: PhonesOptions): Phones {
         const locked = lockedFor(address);
         return locked > 0 ? { ok: false, error: 'locked', retryAfterSec: locked } : { ok: false, error: 'wrong-key' };
       }
-      if (!makeRoom()) return { ok: false, error: 'full' };
+      if (!makeRoom(address, own)) return { ok: false, error: 'full' };
       const { hash, header } = deviceCookie('player', secure).make();
       add({ id: newId(), tokenHash: hash, secure, device: deviceOf(userAgent), address, own });
       return { ok: true, cookie: header };
@@ -291,6 +315,7 @@ export function createPhones(o: PhonesOptions): Phones {
       phone.news = null;
       places += 1;
       phone.request = { id: newId(), tokenId: character.id, name: character.name, place: places, held: false };
+      countAsk(phone);
     },
     cancel(phoneId) {
       const phone = find(phoneId);
@@ -370,6 +395,7 @@ export function createPhones(o: PhonesOptions): Phones {
       hasSeen ||= [...characters.values()].some((c) => c.known);
       for (const id of pickIds.keys()) if (!characters.has(id)) pickIds.delete(id);
       for (const [address, until] of waits) if (until <= now) waits.delete(address);
+      for (const [address, times] of asks) if (recent(times).length === 0) asks.delete(address);
       for (const phone of phones.values()) {
         const { plays, request } = phone;
         const character = characters.get(plays?.tokenId ?? request?.tokenId ?? '');
@@ -393,6 +419,7 @@ export function createPhones(o: PhonesOptions): Phones {
     forgetSeen() {
       hasSeen = false;
     },
+    hasSeen: () => hasSeen,
 
     guest(phoneId) {
       const { request, number, news, mayAskAt } = find(phoneId);

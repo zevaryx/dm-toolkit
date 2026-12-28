@@ -161,17 +161,17 @@ test('a game night from the phone alone, with the laptop and the table following
   await nextTurn(phone);
   await waitTurn(table, 'Wolf');
   await nextTurn(phone);
-  assert.match(turn(laptop), /^1 Lair/);
+  await until(() => turn(laptop).startsWith('1 Lair'), 'the turn on the laptop');
   assert.equal(await table.words(), "Wolf's turn");
   await seen(fight, "The table still shows Wolf's turn.");
   await nextTurn(phone);
-  assert.equal(turn(laptop), '2 Ogre');
+  await until(() => turn(laptop) === '2 Ogre', 'the turn on the laptop');
   await nextTurn(phone, fight, 'Previous turn');
-  assert.match(turn(laptop), /^1 Lair/);
+  await until(() => turn(laptop).startsWith('1 Lair'), 'the turn on the laptop');
   // The strip above the map does the same.
   await phone.tab('Map');
   await nextTurn(phone, phone.strip);
-  assert.equal(turn(laptop), '2 Ogre');
+  await until(() => turn(laptop) === '2 Ogre', 'the turn on the laptop');
   await nextTurn(phone, phone.strip);
   await waitTurn(table, 'Tom');
 
@@ -264,7 +264,7 @@ test('a restart in the middle of a fight loses nothing, and the table shows the 
   const laptop = await openDm(browser, server.url, LAPTOP);
   for (const dm of [phone, laptop]) await dm.tab('Initiative');
   await nextTurn(phone);
-  assert.equal(turn(laptop), '1 Wolf');
+  await until(() => turn(laptop) === '1 Wolf', 'the turn on the laptop');
   await waitTurn(table, 'Kira');
   const letter = await client.must({ name: 'handout.text', text: 'Letter', body: 'Come at dawn' });
   await client.must({ name: 'handout.show', handoutId: letter });
@@ -288,7 +288,7 @@ test('a restart in the middle of a fight loses nothing, and the table shows the 
   await seen(phone.fight, /^Bites\s+and runs\s+third line$/);
   await nextTurn(laptop);
   await waitTurn(table, 'Goblin 1');
-  assert.equal(turn(phone), '1 Goblin 1');
+  await until(() => turn(phone) === '1 Goblin 1', 'the turn on the phone');
   assert.deepEqual([...phone.problems, ...laptop.problems, ...table.problems], []);
 });
 

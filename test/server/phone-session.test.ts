@@ -29,10 +29,10 @@ interface PhoneRig extends CampaignRig {
   leave(phone: Actor): void;
 }
 
-async function phoneRig(t: TestContext, { noTable = false, addresses = ['192.168.1.20', '10.0.0.5'] } = {}): Promise<PhoneRig> {
+async function phoneRig(t: TestContext, { noTable = false, seen = false, addresses = ['192.168.1.20', '10.0.0.5'] } = {}): Promise<PhoneRig> {
   const disk: PhoneRig['disk'] = { gate: null, isBroken: false };
   let file: PhonesFile | null = null;
-  const parts = testPhones();
+  const parts = testPhones({ seen });
   const r = await campaignRig(t, undefined, {
     ...parts, addresses,
     store: {
@@ -201,10 +201,12 @@ test('cancel, another choice and a refusal', async (t) => {
 test('phones that keep asking write a few lines only', async (t) => {
   const r = await phoneRig(t);
   await r.add({ name: 'Kira' });
-  const phone = r.phone();
-  for (let i = 0; i < 20; i += 1) {
-    await r.ask(phone, 'Kira');
-    await ok(r.send(phone, { name: 'player.cancel' }));
+  // Each at an address of its own: one phone alone has to wait after three.
+  for (const phone of Array.from({ length: 7 }, () => r.phone())) {
+    for (let i = 0; i < 3; i += 1) {
+      await r.ask(phone, 'Kira');
+      await ok(r.send(phone, { name: 'player.cancel' }));
+    }
   }
   assert.equal(r.lines.filter((line) => line === 'A phone asks to join.').length, 5);
 });
@@ -345,6 +347,45 @@ test('the code is shown while a picture is still loading: the later one is up', 
   release();
   await fails(loading, 'stale');
   assert.equal(r.tableView().handout?.kind, 'code');
+});
+
+test('a new code or address does not cancel a handout that another DM is just showing', async (t) => {
+  for (const cmd of [{ name: 'phone.newCode' }, { name: 'phone.address', index: 1 }] as const) {
+    const r = await phoneRig(t);
+    const picture = r.session.addHandout({ name: 'Map', picture: await r.images.prepare(join(r.dataDir, 'none')) });
+    await ok(r.dm({ name: 'handout.code' }));
+    let release = (): void => undefined;
+    r.images.hold = new Promise((resolve) => { release = resolve; });
+    const loading = r.dm2({ name: 'handout.show', handoutId: picture });
+    await ok(r.dm(cmd));
+    assert.equal(r.tableView().handout?.kind, 'code');
+    release();
+    await ok(loading);
+    assert.equal(r.tableView().handout?.kind, 'picture');
+  }
+});
+
+test('who became known by an approval counts at once, also after a restart, but not after a restore', async (t) => {
+  const r = await phoneRig(t, { noTable: true });
+  const empty = await r.dm({ name: 'backup.make' });
+  assert.ok(empty.ok);
+  const kira = await r.add({ name: 'Kira', near: { col: 3, row: 3 } });
+  await ok(r.areas('hide', ...dark));
+  await r.add({ name: 'Ally', near: { col: 3, row: 15 } });
+  assert.equal(r.file()?.seen ?? false, false);
+  await r.play(r.phone(), 'Kira');
+  assert.equal(r.file()?.seen, true);
+  await ok(r.dm({ name: 'token.delete', tokenId: kira.id }));
+  assert.deepEqual(r.view().phones.offered, [], 'the name of who waits in the dark');
+
+  await ok(r.dm({ name: 'backup.restore', backupId: empty.id ?? '' }));
+  assert.equal(r.file()?.seen, false);
+  await r.add({ name: 'Zed' });
+  assert.deepEqual(r.view().phones.offered, ['Zed']);
+
+  const again = await phoneRig(t, { noTable: true, seen: true });
+  await again.add({ name: 'Ally' });
+  assert.deepEqual(again.view().phones.offered, []);
 });
 
 test('only a phone, no table: what it sees is known, but not what happens behind a handout', async (t) => {

@@ -180,9 +180,10 @@ test('a sign-out whose answer is lost before the connection closes still forgets
   await laptop.setup.getByText('Not sent. Try again.').waitFor();
   assert.equal(await laptop.dialog.isVisible(), false, 'no question with nothing to lose');
   await laptop.page.unroute('**/api/signout');
-  await laptop.page.evaluate(() => fetch('/api/signout', {
+  // Not awaited: the page may be loaded again before this answer is there.
+  await laptop.page.evaluate(() => void fetch('/api/signout', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
-  }).then(() => undefined));
+  }));
   await until(async () => !await isMarked(laptop).catch(() => true), 'a new page');
   await laptop.page.getByRole('heading', { name: 'Join as DM' }).waitFor();
   assert.equal(await laptop.page.getByText('This device needs the code again.').count(), 0);

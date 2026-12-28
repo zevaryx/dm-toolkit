@@ -40,6 +40,7 @@ const NEAR_PX = 12;
 const TEST_MAP_COLS = 40;
 /** The longest wait for the cookie before connecting without it. */
 const PASS_MS = 3000;
+const PASS_RETRY_MS = 5000;
 
 const board = el('board');
 const mapLayer = el('map-layer');
@@ -371,13 +372,15 @@ const output = createOutput({
 });
 
 /** The cookie by which the DM's Allow knows this screen again. Without it the page still shows the map. */
-async function askForPass(): Promise<void> {
+async function askForPass(): Promise<boolean> {
   try {
-    await fetch('/api/table', {
+    const answer = await fetch('/api/table', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(PASS_MS),
     });
+    return answer.ok;
   } catch (error) {
     console.warn('No table cookie:', error);
+    return false;
   }
 }
 
@@ -391,7 +394,7 @@ function drawScreenNote(): void {
 
 // Said before the wait, which is long if the computer cannot be reached.
 drawMessages();
-await askForPass();
+const hasPass = await askForPass();
 
 const connection = connect({
   role: 'table',
@@ -439,6 +442,14 @@ const connection = connect({
     if (next.state !== 'connecting') render();
   },
 });
+
+/** Without the cookie the DM could never allow this screen. */
+async function askAgain(): Promise<void> {
+  if (!await askForPass()) return void window.setTimeout(() => void askAgain(), PASS_RETRY_MS);
+  // One that is allowed had its cookie all along.
+  if (mayMove !== true) connection.reconnect();
+}
+if (!hasPass) window.setTimeout(() => void askAgain(), PASS_RETRY_MS);
 
 function send(cmd: Command): void {
   void connection.request(cmd).then((result) => {

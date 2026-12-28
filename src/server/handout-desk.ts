@@ -97,13 +97,13 @@ export function createHandoutDesk(o: HandoutDeskOptions): HandoutDesk {
   }
 
   function putCode(code: QrCode): void {
-    latest += 1; // a picture that is still loading gives way
     shown.put({ id: CODE_ID, name: '' }, { kind: 'code', code });
   }
   function showCode(): Result {
     if (o.isBusy()) return no('busy');
     const code = o.code();
     if (!code) return no('no-network');
+    latest += 1; // a picture that is still loading gives way
     putCode(code);
     o.changed();
     return OK;
@@ -122,7 +122,7 @@ export function createHandoutDesk(o: HandoutDeskOptions): HandoutDesk {
     add: (handout) => save((sql) => addHandout(sql, handout)),
     refreshCode() {
       const code = shown.up()?.id === CODE_ID ? o.code() : null;
-      if (code) putCode(code);
+      if (code) putCode(code); // one that is still loading comes up after it
     },
     reload() {
       takeDown();

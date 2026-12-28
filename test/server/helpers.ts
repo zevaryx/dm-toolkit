@@ -24,7 +24,7 @@ export const TABLE_COOKIE = `dmtk-table=${'t'.repeat(43)}`;
 export const TABLE_HASH = deviceCookie('table', false).read(TABLE_COOKIE)[0] ?? '';
 /** For a session without an app. Nothing is saved. */
 export const testPhones = (saved: Partial<PhonesFile> = {}): SessionOptions['phones'] => ({
-  saved: { version: 1, table: TABLE_HASH, phones: [], ...saved }, key: PHONE_KEY,
+  saved: { version: 1, table: TABLE_HASH, seen: false, phones: [], ...saved }, key: PHONE_KEY,
   store: { savePhonesNow: async (_file, commit) => commit(), savePhonesSoon: () => undefined },
   addresses: ['192.168.1.20'], port: () => 3000,
 });
@@ -84,7 +84,7 @@ export async function fakePages(root: string): Promise<{ webDir: string; assetsD
 /** Lets the table with TABLE_COOKIE move tokens, unless the folder has a file already. */
 export async function allowTable(dataDir: string, phones: PhoneRecord[] = []): Promise<void> {
   await mkdir(dataDir, { recursive: true });
-  const file: PhonesFile = { version: 1, table: TABLE_HASH, phones };
+  const file: PhonesFile = { version: 1, table: TABLE_HASH, seen: false, phones };
   await writeFile(join(dataDir, 'phones.json'), JSON.stringify(file), { flag: 'wx' }).catch((error: unknown) => {
     if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
   });

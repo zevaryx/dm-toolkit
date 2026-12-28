@@ -6,7 +6,7 @@ import type { DmContext } from './context.ts';
 import { announce, ask, byId, el, ignoreHeldEnter, setText } from './dom.ts';
 import { showBlocked, showOrHide } from './handout-bar.ts';
 import {
-  errorLine, errorText, h, icon, ignoreSecondPress, keyedList, oneAtATime, pressButton, toggle, tokenArt, uid,
+  errorLine, errorText, h, icon, ignoreSecondPress, keyedList, NOT_SENT, oneAtATime, pressButton, toggle, tokenArt, uid,
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
 import { openSheet } from './sheet.ts';
@@ -14,7 +14,7 @@ import { setOff, stopOffPresses } from './sound-parts.ts';
 
 export const NO_NETWORK = 'No Wi-Fi or network found. Phones cannot join. Connect to Wi-Fi, then start the app again.';
 const NEW_CODE = 'Make a new code? The old one stops working. Phones you approved keep playing.';
-/** An answer moves the next row under the finger, which must not answer that one too. */
+/** A row that has just come under the finger must not take a press that was meant for another one. */
 const GUARD_MS = 600;
 const MESSAGE_MS = 10_000;
 /** The code is at least 220 px; at most this, so that it fits a 320 px screen. */
@@ -26,12 +26,14 @@ export const phoneOf = (view: DmView | null, tokenId: string): PlayingPhone | un
 export function createPhones(ctx: DmContext): { open(): void } {
   let isOpen = false;
   let busy = false;
-  let guardUntil = 0;
   let messageTimer = 0;
   let drawnCode = '';
   /** Requests that have been announced. */
   const known = new Set<string>();
-  const shownWaiting = new Set<string>();
+  /** The requests in the order in which they were last shown. Null: the screen has just been opened. */
+  let shownWaiting: string[] | null = null;
+  /** Until when a request takes no press. Only its own row: a phone that keeps asking must not hold up the others. */
+  const guards = new Map<string, number>();
 
   // ---- The header and Setup
 
@@ -116,15 +118,12 @@ export function createPhones(ctx: DmContext): { open(): void } {
     if (!result.ok) say(errorText(result.error));
   }
 
-  const isGuarded = (): boolean => busy || performance.now() < guardUntil || !ctx.live();
-
   /** Approve, refuse or remove: one at a time, and what came of it is said. */
   async function answer(cmd: Command, done: string, number: number, name: string): Promise<void> {
-    if (isGuarded()) return;
+    if (busy || !ctx.live()) return;
     busy = true;
     const result = await ctx.send(cmd);
     busy = false;
-    guardUntil = performance.now() + GUARD_MS;
     say(result.ok ? done : errorText(result.error, {
       answered: 'This was already answered.',
       cancelled: `Phone ${number} stopped asking.`,
@@ -152,11 +151,14 @@ export function createPhones(ctx: DmContext): { open(): void } {
 
   function waitingRow(first: WaitingPhone): Row<WaitingPhone> {
     let item = first;
-    const approve = rowButton('Approve', 'primary', () => void answer(
+    const answerThis = (cmd: Command, done: string): void => {
+      if (performance.now() >= (guards.get(item.id) ?? 0)) void answer(cmd, done, item.number, item.name);
+    };
+    const approve = rowButton('Approve', 'primary', () => answerThis(
       { name: 'phone.approve', requestId: item.id, replaces: item.current?.id ?? null },
-      `Phone ${item.number} now plays ${item.name}.`, item.number, item.name));
-    const refuse = rowButton('Refuse', undefined, () => void answer(
-      { name: 'phone.refuse', requestId: item.id }, `Phone ${item.number} refused.`, item.number, item.name));
+      `Phone ${item.number} now plays ${item.name}.`));
+    const refuse = rowButton('Refuse', undefined, () => answerThis(
+      { name: 'phone.refuse', requestId: item.id }, `Phone ${item.number} refused.`));
     const current = h('span', { class: 'ph-note' });
     const others = h('span', { class: 'ph-note' });
     const row = phoneRow([approve, refuse], [current, others]);
@@ -183,10 +185,11 @@ export function createPhones(ctx: DmContext): { open(): void } {
   function playingRow(first: PlayingPhone): Row<PlayingPhone> {
     let item = first;
     const remove = rowButton('Remove', undefined, async () => {
-      if (isGuarded()) return;
+      if (!ctx.live()) return;
       const { id, number, name } = item;
       const question = `Remove Phone ${number} from ${name}? It cannot move ${name} until you approve it again.`;
       if (await ask(question, 'Keep', 'Remove')) {
+        if (busy || !ctx.live()) return say(NOT_SENT);
         await answer({ name: 'phone.remove', phoneId: id }, `Phone ${number} removed.`, number, name);
       }
     });
@@ -233,10 +236,12 @@ export function createPhones(ctx: DmContext): { open(): void } {
 
     const wasWaiting = focusedAt(waitingList);
     const wasPlaying = focusedAt(playingList);
-    const isGone = [...shownWaiting].some((id) => !phones.waiting.some((w) => w.id === id));
-    if (isGone) guardUntil = Math.max(guardUntil, performance.now() + GUARD_MS);
-    shownWaiting.clear();
-    for (const { id } of phones.waiting) shownWaiting.add(id);
+    const ids = phones.waiting.map(({ id }) => id);
+    for (const id of guards.keys()) if (!ids.includes(id)) guards.delete(id);
+    for (const [at, id] of ids.entries()) {
+      if (shownWaiting && shownWaiting[at] !== id) guards.set(id, performance.now() + GUARD_MS);
+    }
+    shownWaiting = ids;
     waiting.hidden = phones.waiting.length === 0;
     waitingRows.update(phones.waiting);
     playingRows.update(phones.playing);
@@ -307,7 +312,7 @@ export function createPhones(ctx: DmContext): { open(): void } {
       },
     });
     isOpen = true;
-    shownWaiting.clear();
+    shownWaiting = null;
     renderScreen(ctx.view());
   }
 

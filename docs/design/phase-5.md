@@ -62,6 +62,8 @@ export interface PhonesFile {
   version: 1;
   /** Hash of the allowed table's cookie. */
   table: string | null;
+  /** The players have seen a character at least once. Missing in an older file: false. */
+  seen: boolean;
   phones: PhoneRecord[];
 }
 export interface PhoneRecord {
@@ -149,7 +151,7 @@ export interface TableScreen { id: string; number: number; mayMove: boolean }
 
 | Command | Role | Rule |
 |---|---|---|
-| `{ name: 'player.ask'; characterId: string }` | player | The checks, in order: playing already, `not-allowed`; id not on its list, `unknown-character`; too early, for the phone or its address, `wait`; the same character as now, ok; 8 waiting or another connected phone at its address waiting, `limit`. A new choice replaces the old one, with a new request id, at the end of the queue |
+| `{ name: 'player.ask'; characterId: string }` | player | The checks, in order: playing already, `not-allowed`; id not on its list, `unknown-character`; too early, for the phone or its address, `wait`; the same character as now, ok; 8 waiting or another connected phone at its address waiting, `limit`. After the third new request in 30 s, from the phone or its address, `mayAskAt` is set as after a refusal, so the fourth gets `wait`. Cancelling does not lower the count. A new choice replaces the old one, with a new request id, at the end of the queue |
 | `{ name: 'player.cancel' }` | player | Nothing asked: ok. Being approved this moment: `stale` |
 | `{ name: 'player.release' }` | player | Gives up its character. Not playing: ok |
 | `{ name: 'player.move'; key: string; from: Square; to: Square; input: MoveInput }` | player | Section 7 |
@@ -158,7 +160,7 @@ export interface TableScreen { id: string; number: number; mayMove: boolean }
 | `{ name: 'phone.remove'; phoneId: string }` | dm | Not playing: ok |
 | `{ name: 'phone.address'; index: number }` | dm | The final value, not a step. Out of range: `stale`. Changes the code at the table too |
 | `{ name: 'phone.newCode' }` | dm | A new key, at once. All guests and requests are dropped (closed with 4401); approved phones stay |
-| `{ name: 'table.allow'; tableId: string }` | dm | Gone: `stale`. That browser has no cookie: `not-allowed` |
+| `{ name: 'table.allow'; tableId: string }` | dm | Gone: `stale`. That browser has no cookie: `not-allowed`. The DM page says `Screen 47 has no cookie. Reload that page, and allow cookies there.` |
 | `{ name: 'handout.code' }` | dm | Shows the code. `busy` during fit or the load test, `no-network` without an address |
 | `handout.hide` with `CODE_ID` | dm | Takes it down, as any handout |
 
@@ -181,7 +183,7 @@ All are 32 random bytes, `HttpOnly`, `SameSite=Strict`, 400 days. The player's c
 | State of a phone | Held in | WebSocket |
 |---|---|---|
 | Unknown: no cookie, or one from before a restart | nowhere | Accepted, then closed with 4401. The page says to scan the code |
-| Guest: the key was accepted since the start, or it had a character since | memory, at most 64 | `GuestView`. `asked` makes it a waiting one |
+| Guest: the key was accepted since the start, or it had a character since | memory, at most 64. An address (not the laptop) with 8 guests that are neither connected nor waiting loses its own oldest one first | `GuestView`. `asked` makes it a waiting one |
 | Approved | memory and file | `GameView`, the same connection when the answer comes |
 
 - **The key** is 8 characters of `ABCDEFGHJKMNPQRSTVWXYZ23456789`, new at each start and with **New code**, compared in constant time, and never logged.
@@ -192,7 +194,7 @@ All are 32 random bytes, `HttpOnly`, `SameSite=Strict`, 400 days. The player's c
 **The table's permission**
 - `token.move` from a table is refused with `mouse-off` unless its cookie is the allowed one. This is checked before anything else about the move, so the answer tells nothing.
 - **Only Allow gives it**, and it replaces the old one. After this update the table's mouse is off until the DM has pressed it once.
-- **The cookie:** the table page sends `POST /api/table` before it connects, and again never. The server sets a cookie only if none came. A `GET` must not set it: browsers leave a `SameSite=Strict` cookie out when a link on another site opens the page, and the good one would be overwritten. If the request fails, the page connects anyway.
+- **The cookie:** the table page sends `POST /api/table` before it connects. The server sets a cookie only if none came. A `GET` must not set it: browsers leave a `SameSite=Strict` cookie out when a link on another site opens the page, and the good one would be overwritten. If the request fails, the page connects anyway, asks again every 5 s, and connects once more when it has the cookie, since the server reads it only then.
 - **Only `token.move` has the gate.** `fit.*` and `test.*` from tables work only while exactly one table is connected and the DM has opened them, and they move no token. `table.status` and `sound.status` must work for every table, or the DM page could not describe a second one. The cost: a stranger's `/table` can still block fit, as the README says now.
 - **Existing tests:** `Client` in `test/server/helpers.ts` sends one fixed table cookie by default, and the test apps start with a `phones.json` that allows it (browser tests: a cookie in the context). Tests of the gate start without.
 
@@ -209,7 +211,7 @@ export function deviceCookie(kind: 'player' | 'table', secure: boolean): {
 // phones.ts. Refusals throw Refused
 export interface Character { id: string; name: string; art: string; shown: boolean; known: boolean }
 export interface PhonesOptions {
-  saved: readonly PhoneRecord[]; key: string;
+  saved: readonly PhoneRecord[]; seen: boolean; key: string;
   now(): number;                                       // the clock that clients are told
   characters(): readonly Character[];                  // all players, in the order of the Tokens tab
 }
@@ -234,6 +236,8 @@ export interface Phones {
   guest(phoneId: string): Omit<GuestView, 'rev'>;
   dmPart(): Pick<DmPhones, 'waiting' | 'playing' | 'offered' | 'leftOut'>;
   records(): PhoneRecord[];
+  /** The players have seen a character at least once. Saved in the file. */
+  hasSeen(): boolean;
 }
 
 // table-pass.ts
@@ -268,7 +272,7 @@ mapKey(): string;
 export function gameView(p: Omit<TableParts, 'rev' | 'sound'>, own: { publicId: string | null; name: string; art: string }): Omit<GameView, 'rev'>;
 // campaign.ts: MoveRequest gains `from?: Square`; readPlayers gives Character[]
 // handout-desk.ts: options gain `code(): QrCode | null`; HandoutDesk gains
-refreshCode(): void;                                   // another address: put again if it is up
+refreshCode(): void;                                   // another address: put again if it is up. Cancels no handout on its way
 // shared/qr.ts: byte mode, version 4, level Q, the mask with the lowest penalty. Throws above 46 bytes
 export function encodeQr(text: string): QrCode;
 // app.ts: AppOptions.phoneKey (tests only), App.phoneKey
@@ -297,6 +301,7 @@ export function encodeQr(text: string): QrCode;
 | Guest pages from one address | 4. The laptop itself is exempt |
 | New WebSockets | 20 in 10 s for each address, in a bucket of its own for players |
 | Commands of one phone | 5 a second, else `busy` |
+| New requests | 3 in 30 s for each phone and each address. The laptop itself: for each phone only |
 | Moves of all phones | The first move of each phone in a second always passes. Further ones share 10 a second, else `busy`. A guest's is refused before it is counted. The DM has no limit |
 | Moves of tables | As now, but only those of the allowed table are counted: `mouse-off` is answered before the count |
 | Table pages | 16 as now. When they are full, the allowed table takes the place of another |
@@ -336,7 +341,8 @@ export function encodeQr(text: string): QrCode;
 ## 10. Player page
 
 ```ts
-// common/connection.ts: ConnStatus gains { state: 'full' }, after 4429. It goes on trying by itself
+// common/connection.ts: ConnStatus gains { state: 'full' }, after 4429. It goes on trying by itself.
+// Connection gains reconnect(): connects again although all is well, for a new cookie
 // common/gestures.ts: moved out of stage.ts with no change in behaviour. Points: CSS px from the host's top left
 export interface Gesture {
   drag?: { move(at: Point): void; drop(at: Point): void; cancel(): void };             // without it, dragging pans

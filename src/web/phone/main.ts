@@ -169,7 +169,7 @@ function onStatus(next: ConnStatus): void {
       return;
     case 'full': return showPlain('full');
     case 'replaced': return showPlain('replaced');
-    case 'signed-out': return showPlain(isAccepted ? 'cookies' : wasIn ? 'restarted' : 'scan');
+    case 'signed-out': return showPlain(isAccepted ? 'cookies' : wasIn ? 'changed' : 'scan');
   }
 }
 

@@ -36,7 +36,7 @@ export interface PhoneDesk extends Pick<Phones,
   close(): void;
 }
 
-export interface PhoneDeskOptions extends Omit<PhonesOptions, 'saved'> {
+export interface PhoneDeskOptions extends Omit<PhonesOptions, 'saved' | 'seen'> {
   saved: PhonesFile | null;
   store: Pick<Store, 'savePhonesNow' | 'savePhonesSoon'>;
   /** This computer's, the best one first. */
@@ -54,7 +54,9 @@ const OK: Result = { ok: true };
 const no = (error: ErrorCode): Result => ({ ok: false, error });
 
 export function createPhoneDesk(o: PhoneDeskOptions): PhoneDesk {
-  const phones = createPhones({ saved: o.saved?.phones ?? [], key: o.key, now: o.now, characters: o.characters });
+  const phones = createPhones({
+    saved: o.saved?.phones ?? [], seen: o.saved?.seen ?? false, key: o.key, now: o.now, characters: o.characters,
+  });
   const pass = createTablePass(o.saved?.table ?? null);
   const listeners: ((urgency: Urgency) => void)[] = [];
   let key = o.key;
@@ -67,7 +69,7 @@ export function createPhoneDesk(o: PhoneDeskOptions): PhoneDesk {
   function changed(urgency: Urgency): void {
     for (const listener of listeners) listener(urgency);
   }
-  const file = (): PhonesFile => ({ version: 1, ...pass.part(), phones: phones.records() });
+  const file = (): PhonesFile => ({ version: 1, ...pass.part(), seen: phones.hasSeen(), phones: phones.records() });
   const saveSoon = (): void => o.store.savePhonesSoon(file);
 
   function code(): QrCode | null {
@@ -142,9 +144,10 @@ export function createPhoneDesk(o: PhoneDeskOptions): PhoneDesk {
   }
 
   function tidy(): boolean {
-    if (!phones.tidy()) return false;
-    saveSoon();
-    return true;
+    const wasSeen = phones.hasSeen();
+    const isChanged = phones.tidy();
+    if (isChanged || phones.hasSeen() !== wasSeen) saveSoon();
+    return isChanged;
   }
   const timer = setInterval(() => {
     if (tidy()) changed('soon');
@@ -153,7 +156,10 @@ export function createPhoneDesk(o: PhoneDeskOptions): PhoneDesk {
   return {
     admit: phones.admit, check: phones.check, isKnown: phones.isKnown, isApproved: phones.isApproved,
     joined: phones.joined, left: phones.left, tokenOf: phones.tokenOf, guest: phones.guest,
-    forgetSeen: phones.forgetSeen,
+    forgetSeen() {
+      phones.forgetSeen();
+      saveSoon();
+    },
     hasAsked: (phoneId) => phones.guest(phoneId).asked !== null,
     pass, tidy, code,
     run({ clientId }, cmd) {

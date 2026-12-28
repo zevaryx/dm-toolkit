@@ -18,6 +18,8 @@ export interface PhonesFile {
   version: 1;
   /** Hash of the allowed table's cookie. */
   table: string | null;
+  /** Players have seen one of the characters of this campaign. A file from before has no such field: false. */
+  seen: boolean;
   phones: PhoneRecord[];
 }
 export interface PhoneRecord {
@@ -181,6 +183,7 @@ function readPhones(v: unknown): PhonesFile {
   return {
     version: version1(f.version),
     table: f.table === null ? null : text(f.table),
+    seen: f.seen === undefined ? false : flag(f.seen),
     phones: list(f.phones).map((p) => {
       const { id, tokenHash, secure, number, device, tokenId, expiresAt } = fields(p);
       return {

@@ -201,7 +201,10 @@ export function createSession(o: SessionOptions): Session {
   function changed(urgency: Urgency = 'now'): void {
     if (!restoring) {
       phones.tidy();
-      if (!wasSeen && isSeen()) look(); // a phone was approved, or what covered the map has gone
+      if (!wasSeen && isSeen()) { // a phone was approved, or what covered the map has gone
+        look();
+        phones.tidy(); // who is known by this counts, even if it is deleted next
+      }
     }
     updateTable();
     tell(urgency);

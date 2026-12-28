@@ -160,7 +160,7 @@ test('a phones.json that cannot be read is put aside', async (t) => {
   const path = join(dataDir, 'phones.json');
   const phone = { id: 'a', tokenHash: 'b', secure: false, number: 47, device: 'iPhone', tokenId: 'c', expiresAt: '2030-01-01T00:00:00.000Z' };
   for (const bad of [
-    '{', '{"version":2,"table":null,"phones":[]}', '{"version":1,"phones":[]}',
+    '{', '{"version":2,"table":null,"phones":[]}', '{"version":1,"phones":[]}', '{"version":1,"table":null,"seen":1,"phones":[]}',
     ...[{ number: 9 }, { number: 47.5 }, { device: 'Toaster' }, { expiresAt: 'soon' }, { secure: 1 }]
       .map((change) => JSON.stringify({ version: 1, table: null, phones: [{ ...phone, ...change }] })),
   ]) {

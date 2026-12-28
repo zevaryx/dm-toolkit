@@ -52,7 +52,14 @@ async function approveOn(dm: Dm, page: Page, name: string, answer: 'Approve' | '
 /** Move, a square, Move here. */
 async function moveOn(page: Page, to: Square): Promise<void> {
   await tap(page, 'Move');
-  const at = (await grid(page)).at(to.col, to.row);
+  // The map may still glide to the token.
+  let at = (await grid(page)).at(to.col, to.row);
+  await until(async () => {
+    const last = at;
+    await page.waitForTimeout(100);
+    at = (await grid(page)).at(to.col, to.row);
+    return at.x === last.x && at.y === last.y;
+  }, 'the map to stand still');
   await page.touchscreen.tap(at.x, at.y);
   await tap(page, 'Move here');
 }
@@ -140,7 +147,7 @@ test('New code: the old one is refused, a guest is dropped, and an approved phon
   await press(dm.setup, 'Phones');
   await press(dm.sheet, 'New code');
   await press(dm.dialog, 'New code');
-  await reads(guest.page, 'Scan the new code.');
+  await reads(guest.page, 'The code has changed.');
   const late = await openPhone(browser, address);
   await reads(late.page, 'This code is old or not right.');
   const code = dm.sheet.getByRole('img', { name: 'Code for phones to join' });
@@ -197,6 +204,13 @@ test('stop and start the server, block the network, close and open the page: the
     proxy.unblock(mode);
     drops.push(await isBack(to, 8000));
   }
+  // A phone that wakes, with a connection that has died meanwhile, does not wait for the silence to be noticed.
+  proxy.block();
+  await client.moveToken(client.tokenId('Kira'), { col: 12, row: 9 });
+  await page.waitForTimeout(3000);
+  proxy.unblock('discard');
+  await page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')));
+  const afterWaking = await isBack({ col: 12, row: 9 }, 2000);
   assert.equal(await page.evaluate(() => 'kept' in window), true, 'the page reloaded');
   await moveOn(page, { col: 13, row: 8 });
   await isAt(client, 'Kira', { col: 13, row: 8 });
@@ -211,7 +225,7 @@ test('stop and start the server, block the network, close and open the page: the
   await stands(again, 'Kira', { col: 13, row: 8 });
   assert.equal(await again.locator('#before').isVisible(), false);
   assert.equal(client.view().phones.waiting.length, 0, 'nothing to approve');
-  t.diagnostic(`phone back ${afterRestart.toFixed(0)} ms after the server, ${drops.map((d) => d.toFixed(0)).join(' and ')} ms after the network`);
+  t.diagnostic(`phone back ${afterRestart.toFixed(0)} ms after the server, ${drops.map((d) => d.toFixed(0)).join(' and ')} ms after the network, ${afterWaking.toFixed(0)} ms after waking`);
   assert.deepEqual([...problems, ...dm.problems], []);
 });
 
@@ -352,6 +366,30 @@ test('a phone that opens /table cannot move; Allow gives the mouse to the table,
   await isAt(client, 'Tom', { col: 14, row: 13 });
   await isRefused(fake);
   assert.deepEqual([dm, phone, table].flatMap((x) => x.problems), []);
+});
+
+test('a table that got no cookie at first asks again, and can then be allowed', async (t) => {
+  const server = await startServer(t, { noTable: true });
+  const browser = await startBrowser(t);
+  const client = await startDmClient(t, server.url);
+  let asked = 0;
+  const { page, problems } = await openTable(browser, server.url, async (p) => {
+    await p.route('**/api/table', (route) => {
+      asked += 1;
+      return asked === 1 ? route.fulfill({ status: 500 }) : asked === 2 ? route.abort() : route.continue();
+    });
+  }, { ...HD, newTable: true });
+  await noteOf(page).waitFor();
+  const allow = async (): Promise<string> => {
+    const answer = await client.send({ name: 'table.allow', tableId: client.view().tables[0]?.id ?? '' });
+    return answer.ok ? 'ok' : answer.error;
+  };
+  assert.equal(await allow(), 'not-allowed');
+  await until(async () => await allow() === 'ok', 'a table with a cookie', 20_000);
+  await noteOf(page).waitFor({ state: 'hidden' });
+  assert.equal(asked, 3);
+  assert.equal(client.view().tables.length, 1, 'the old connection is gone');
+  assert.deepEqual(problems, []);
 });
 
 // ---- Speed

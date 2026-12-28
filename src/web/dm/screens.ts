@@ -19,7 +19,10 @@ export function createScreens(ctx: DmContext): void {
     const question = `Allow screen ${number}? Check that the screen at your table shows ${number}.`;
     if (!(await ask(question, 'Not now', 'Allow'))) return;
     const result = await ctx.send({ name: 'table.allow', tableId: id });
-    if (!result.ok) ctx.message(errorText(result.error, { stale: `Screen ${number} is gone.` }));
+    if (!result.ok) ctx.message(errorText(result.error, {
+      stale: `Screen ${number} is gone.`,
+      'not-allowed': `Screen ${number} has no cookie. Reload that page, and allow cookies there.`,
+    }));
   }
 
   function allowButton(table: () => TableScreen): HTMLButtonElement {

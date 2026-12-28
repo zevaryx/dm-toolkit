@@ -22,7 +22,7 @@ const PLAIN = {
   loading: { title: 'Loading characters…' },
   scan: { title: 'Scan the code to join.', words: 'Ask the DM to show it.' },
   wrong: { title: 'This code is old or not right.', words: 'Scan the code again.' },
-  restarted: { title: 'The app was restarted.', words: 'Scan the new code.' },
+  changed: { title: 'The code has changed.', words: 'Scan the new one.' },
   cookies: {
     title: 'This browser blocks cookies, so it cannot remember you.', words: 'Allow cookies for this page, then try again.',
     act: 'Try again',

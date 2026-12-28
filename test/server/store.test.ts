@@ -174,12 +174,15 @@ test('failed writes are reported, leave the old file, and are tried again', asyn
 test('phones: nothing is allowed unless it is on disk, and what is taken away is tried again', async (t) => {
   const { store, dir } = await open(t);
   const phones = (table: string | null): PhonesFile => ({
-    version: 1, table,
+    version: 1, table, seen: true,
     phones: [{ id: 'a', tokenHash: 'h', secure: true, number: 99, device: null, tokenId: 'x', expiresAt: '2030-01-02T03:04:05.000Z' }],
   });
   assert.equal(await store.loadPhones(), null);
   await store.savePhonesNow(() => phones('one'), () => undefined);
   assert.deepEqual(await store.loadPhones(), phones('one'));
+  await writeFile(join(dir, 'phones.json'), JSON.stringify({ ...phones('one'), seen: undefined }));
+  assert.deepEqual(await store.loadPhones(), { ...phones('one'), seen: false }, 'a file from before this field');
+  await store.savePhonesNow(() => phones('one'), () => undefined);
   await rename(dir, `${dir}-away`);
   let committed = false;
   await assert.rejects(store.savePhonesNow(() => phones('two'), () => { committed = true; }));
