@@ -1,1 +1,87 @@
-/* The rules: the list, an entry, and the stat block of a token. */
+/* The rules (rules.ts): finding, entries, the stat block of a token, and the ways in from other screens. */
+
+/* ---- The book in the header. It has the same place on every tab. */
+#rules-open { margin-block: -1px; }
+#phones-asking[hidden] + #rules-open { margin-left: auto; }
+#app[data-grid] #rules-open, #app:has(#play[hidden]) #rules-open { display: none; }
+/* Only the icons are left, and screen readers still have the words. */
+@media (max-width: 399px) {
+  header:has(#phones-asking:not([hidden])) :is(#status[data-state="ok"], #table-locked) { width: 16px; overflow: hidden; white-space: nowrap; }
+}
+
+/* On a phone always as high as it can be, so that the field stays in its place while the list changes. */
+#sheet-dialog:has(.rules) { height: calc(100vh - 24px); }
+@supports (height: 1dvh) { #sheet-dialog:has(.rules) { height: calc(100dvh - 24px); } }
+#sheet-dialog:has(.rules) .sheet { flex-grow: 1; }
+
+/* ---- Finding */
+.sheet .rules { display: flow-root; font-size: 1rem; line-height: 1.5; }
+.sheet .rules-back { margin: -8px 0 8px -10px; }
+.sheet .rules-find .pn-field { margin-bottom: 14px; }
+.sheet .rules-search { display: flex; gap: 8px; }
+:root:root :is(#sheet, #sheet-dialog) .rules-search input { flex: 1; min-width: 0; }
+.sheet .rules-list > .pn-button { margin-top: 10px; }
+:root:root :is(#sheet, #sheet-dialog) .rules-list h3 { margin-bottom: 8px; }
+:root:root :is(#sheet, #sheet-dialog) .rules-list + .pn-hint { margin-top: 18px; }
+.sheet .rules-find > .pn-quiet { margin-left: -10px; }
+
+/* ---- An entry */
+:root:root :is(#sheet, #sheet-dialog) .rules-text { overflow-wrap: anywhere; }
+:root:root :is(#sheet, #sheet-dialog) .rules-text > * + * { margin-top: 10px; }
+:root:root :is(#sheet, #sheet-dialog) .rules-text > h3 { margin-top: 22px; padding-bottom: 4px; font-size: 1.125rem; border-bottom: 1px solid var(--line); }
+:root:root :is(#sheet, #sheet-dialog) .rules-text ul { padding-left: 20px; list-style: disc; }
+:root:root :is(#sheet, #sheet-dialog) .rules-text li + li { margin-top: 6px; }
+.sheet .rules-text a { color: var(--accent); }
+.sheet .rules-kind { color: var(--muted); }
+.sheet .rules-text dl { margin: 0; }
+.sheet .rules-text dt { font-weight: 650; }
+.sheet .rules-text dd { margin: 0; }
+.sheet :is(.rules-top, .rules-facts) { display: grid; gap: 4px; }
+.sheet :is(.rules-top, .rules-facts) :is(dt, dd) { display: inline; }
+:root:root :is(#sheet, #sheet-dialog) .rules-top { padding: 10px 12px; background: var(--raised); border-radius: var(--r2); }
+/* Three across, and two or one with large text. */
+.sheet .rules-abilities { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(5.25rem, 30%), 1fr)); gap: 6px; }
+.sheet .rules-abilities > div { padding: 6px 4px; text-align: center; border: 1px solid var(--line); border-radius: var(--r2); }
+.sheet .rules-abilities dt { color: var(--muted); font-size: .875rem; }
+.sheet .rules-abilities dd { font-variant-numeric: tabular-nums; }
+.sheet .rules-abilities dd > :first-child { font-size: 1.125rem; font-weight: 650; }
+/* In the running text. Above and below it reaches into the space between the lines. */
+.sheet .rules-link {
+  display: inline; min-width: 0; min-height: 0; padding: 4px 0; text-align: left; color: var(--accent); background: none; border: 0;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.sheet .rules-table { overflow-x: auto; }
+.sheet .rules-table:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sheet .rules-table table { width: 100%; border-collapse: collapse; overflow-wrap: normal; }
+.sheet .rules-table caption { padding-bottom: 4px; font-weight: 650; text-align: left; }
+.sheet .rules-table :is(th, td) { padding: 6px 10px 6px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.sheet .rules-table td { min-width: 3.5rem; }
+/* Stays in view under a long text. */
+.sheet .rules-bar {
+  position: sticky; z-index: 1; bottom: -16px; margin: 20px -16px -16px; padding: 10px 16px 12px;
+  background: var(--surface); border-top: 1px solid var(--line);
+}
+:root:root :is(#sheet, #sheet-dialog) .rules-bar .pn-button { width: 100%; min-height: 48px; }
+:root:root :is(#sheet, #sheet-dialog) .rules-bar .pn-hint { margin: 0 0 8px; }
+.sheet .sheet-body:has(.rules-bar) { scroll-padding-bottom: 110px; }
+
+/* ---- The stat block of a token */
+.sheet .rules-token { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.sheet .rules-token p { font-weight: 600; }
+.rules-conditions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sheet .rules-entry > .rules-conditions { margin-top: 10px; }
+.sheet .rules-note { margin: 10px 0 14px; }
+.sheet .rules-note .pn-row { width: 100%; }
+:root:root :is(#sheet, #sheet-dialog) .rules-text + .pn-button { margin-top: 24px; }
+:root:root :is(#sheet, #sheet-dialog) .rules-entry > .pn-hint:not(:empty) { margin: 0 0 10px; }
+
+/* ---- From other screens */
+/* As high as the number beside it, so that Hit points does not grow. */
+:root:root :is(#sheet, #sheet-dialog) .hp-stats { margin: -5px 0 -5px auto; padding-block: 0; }
+:root:root :is(#sheet, #sheet-dialog) .hp .rules-conditions { flex-basis: 100%; gap: 6px; margin-top: 2px; }
+#tokens .rules-read { display: flex; align-items: baseline; gap: 12px; margin: 12px 0 28px; }
+#tokens .rules-read > span { font-weight: 600; }
+#tokens .rules-source { margin: 0; }
+/* The book must not push the words beside it into a second line. */
+#table-locked { white-space: nowrap; }
+@media (max-width: 359px) { header { gap: var(--s2); } }

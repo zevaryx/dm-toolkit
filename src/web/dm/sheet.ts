@@ -9,7 +9,11 @@ export interface SheetOptions {
   title: string; content: HTMLElement;
   /** Called once, however it is closed. The content is out of the page by then. */
   onClose(): void;
+  /** For a sheet that is opened from this one and has a way back. Remembers what is typed now. */
+  back?(): WayBack;
 }
+/** `name`: for the button. `open` shows the first sheet again, as it was. */
+export interface WayBack { name: string; open(): void }
 export interface Sheet { close(): void; setTitle(text: string): void }
 
 interface Open { options: SheetOptions; opener: HTMLElement | null }
@@ -56,6 +60,9 @@ function close(returnFocus: boolean): void {
 export function closeSheet(): void {
   close(false);
 }
+
+/** To the sheet that is open now, if it can be shown again. Ask before opening the next one. */
+export const wayBack = (): WayBack | null => current?.options.back?.() ?? null;
 
 /** Opens with the focus on the heading. The content may take it afterwards. */
 export function openSheet(options: SheetOptions): Sheet {

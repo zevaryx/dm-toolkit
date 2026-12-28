@@ -65,6 +65,8 @@ export function createMoveTool(
   const removed = new Set<string>();
   const hpNow = h('span', { class: 'token-hp-now' });
   button('token-hp').append(' ', hpNow);
+  const hasNote = h('span', { class: 'token-hp-now' }, 'Has a note');
+  button('token-stats').append(' ', hasNote);
   let selected: string | null = null;
   let drag: { id: string; to: Square | null } | null = null;
   let mapId = '';
@@ -248,6 +250,12 @@ export function createMoveTool(
     el('move-panel').toggleAttribute('data-selected', t !== undefined);
     el('move-panel').toggleAttribute('data-message', message !== '');
     setText(hpNow, t?.hp ? hpWords(t.hp) : '');
+    // The note of a monster with a stat block is at the top of that.
+    const hasStats = t !== undefined && t.rules !== null;
+    button('token-stats').hidden = !hasStats;
+    button('token-note').hidden = hasStats;
+    hasNote.hidden = !t || t.note === null;
+    if (t) button('token-stats').setAttribute('aria-label', `Stat block: ${t.name}${t.note === null ? '' : ', has a note'}`);
     setText(button('token-shown'), t?.shown ? 'Hide from players' : 'Show to players');
     button('token-shown').disabled = !ctx.live() || sending;
     for (const b of padButtons) b.disabled = t ? !canMove() : !stage.ready();
@@ -471,6 +479,10 @@ export function createMoveTool(
   button('token-note').addEventListener('click', ignoreSecondPress);
   button('token-note').addEventListener('click', () => {
     if (selected) ctx.openNote({ kind: 'token', id: selected });
+  });
+  button('token-stats').addEventListener('click', ignoreSecondPress);
+  button('token-stats').addEventListener('click', () => {
+    if (selected) ctx.openStatBlock(selected);
   });
   byId('map-image', HTMLImageElement).addEventListener('load', () => (drawnZoom = 0));
 

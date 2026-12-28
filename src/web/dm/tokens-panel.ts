@@ -16,7 +16,7 @@ import {
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
 import { portraitRow } from './portrait.ts';
-import { statBlockRow } from './rules.ts';
+import { conditionButtons, conditionRef, statBlockRow } from './rules.ts';
 import { createSeveral } from './several.ts';
 import {
   FULL_MAP, infoRow, labelField, nameField, NO_NAME, privateField, sizeField, TOO_LARGE,
@@ -165,6 +165,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   function openAdd(): void {
     if (!isAdding) {
       isAdding = true;
+      kind.element.hidden = false;
       kind.set('player');
       // Empties the form that is not shown too.
       newMonster.open(formPlace, null, leaveAdd);
@@ -231,6 +232,8 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
     h('div', { class: 'pn-conditions' },
       ...boxes.map(({ condition, input }) => h('label', {}, input, h('span', {}, conditionName(condition))))),
     conditionHint);
+  const readButtons = conditionButtons((condition) => ctx.openRules(conditionRef(ctx, condition)));
+  const readRow = h('div', { class: 'rules-read' }, h('span', { 'aria-hidden': 'true' }, 'Read'), readButtons.element);
 
   const hitPoints = infoRow('Hit points', () => {
     if (token) ctx.openHitPoints([token.id]);
@@ -291,7 +294,7 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
   }));
   const detailsScreen = h('div', {}, details.element,
     h('div', { class: 'pn-identity' }, bigArt.element, h('div', {}, details.heading, about), portrait.element),
-    detailsError, shown.element, shownHint, unseen, info, conditionBox, editForm,
+    detailsError, shown.element, shownHint, unseen, info, conditionBox, readRow, editForm,
     h('div', { class: 'pn-end' }, takeOff, remove));
 
   const edited = (): HTMLInputElement[] => [name.input, privateName.input, label.input];
@@ -422,6 +425,8 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
       shown.set(found.shown);
       for (const { condition, input } of boxes) input.checked = found.conditions.includes(condition);
     }
+    readRow.hidden = found.conditions.length === 0;
+    readButtons.update(found.conditions);
     for (const control of [shown.element, save, takeOff, remove]) control.disabled = !live;
     for (const { input } of boxes) input.disabled = !live;
     name.box.hidden = !isPlayer;
@@ -466,6 +471,17 @@ export function createTokensPanel(host: HTMLElement, ctx: DmContext): TokensPane
       ctx.showTab('tokens');
       openDetails(id);
     },
-    addMonster: () => undefined, // stub: package R
+    addMonster(ref) {
+      ctx.showTab('tokens');
+      note.clear();
+      isAdding = true;
+      kind.set('monster');
+      kind.element.hidden = true;
+      newMonster.open(formPlace, { rules: ref }, (words) => {
+        leaveAdd(words);
+        if (words === null) ctx.openRules(ref);
+      });
+      show('add');
+    },
   };
 }

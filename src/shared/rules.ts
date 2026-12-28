@@ -30,14 +30,59 @@ export interface RulesIndex {
   edition: Edition; rows: [id: string, name: string, kind: RulesKind, line: string][];
 }
 
-// Package R fills these.
+/** What the search compares: lower case, without accents and apostrophes. */
+const plain = (text: string): string =>
+  text.normalize('NFD').replace(/[\p{M}'\u2018\u2019]/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-/** Names that begin with the typed text first, then those with a word that does, then the rest. */
-export function searchRules(
-  _rows: RulesIndex['rows'], _typed: string, _kind: RulesKind | null,
-): RulesIndex['rows'] {
-  return [];
+/** 0: the name begins with it. 1: a word does. 2: it is inside. Null: it is not. */
+function rank(name: string, typed: string): 0 | 1 | 2 | null {
+  let at = name.indexOf(typed);
+  if (at < 0) return null;
+  if (at === 0) return 0;
+  for (; at > 0; at = name.indexOf(typed, at + 1)) if (!/[\p{L}\p{N}]/u.test(name.charAt(at - 1))) return 1;
+  return 2;
 }
 
+/**
+ * Names that begin with the typed text first, then those with a word that does, then the rest, each by
+ * name. Null as the kind means every kind.
+ */
+export function searchRules(
+  rows: RulesIndex['rows'], typed: string, kind: RulesKind | null,
+): RulesIndex['rows'] {
+  const wanted = plain(typed);
+  return rows
+    .filter((row) => kind === null || row[2] === kind)
+    .flatMap((row) => {
+      const name = plain(row[1]);
+      const place = rank(name, wanted);
+      return place === null ? [] : [{ row, name, place }];
+    })
+    .sort((a, b) => a.place - b.place || a.name.localeCompare(b.name, 'en'))
+    .map(({ row }) => row);
+}
+
+/** `Goblin` for `Goblin 2`. Monsters of one map that share it are the same monsters. */
+export const nameWithoutNumber = (name: string): string => name.replace(/\s+\d+$/, '');
+
 /** The credit that each document asks for, word for word. The README has the same. */
-export const RULES_CREDITS: { edition: string; text: string; links: string[] }[] = [];
+export const RULES_CREDITS: { edition: string; text: string; links: string[] }[] = [
+  {
+    edition: '5.2.1',
+    text: 'This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the '
+      + 'Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons '
+      + 'Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.',
+    links: ['https://www.dndbeyond.com/srd', 'https://creativecommons.org/licenses/by/4.0/legalcode'],
+  },
+  {
+    edition: '5.1',
+    text: 'This work includes material taken from the System Reference Document 5.1 ("SRD 5.1") by Wizards of the '
+      + 'Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is '
+      + 'licensed under the Creative Commons Attribution 4.0 International License available at '
+      + 'https://creativecommons.org/licenses/by/4.0/legalcode.',
+    links: [
+      'https://dnd.wizards.com/resources/systems-reference-document',
+      'https://creativecommons.org/licenses/by/4.0/legalcode',
+    ],
+  },
+];

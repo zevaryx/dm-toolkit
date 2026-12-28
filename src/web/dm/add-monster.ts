@@ -2,11 +2,16 @@
 import { cleanName } from '../../shared/parse.ts';
 import { LIMITS } from '../../shared/protocol.ts';
 import type { RulesRef } from '../../shared/protocol.ts';
+import type { RulesEntry } from '../../shared/rules.ts';
 import type { DmContext } from './context.ts';
-import { h, oneAtATime, pressButton, textField, tidy } from './panel-ui.ts';
+import { setText } from './dom.ts';
+import { h, ignoreSecondPress, oneAtATime, pressButton, textField, tidy } from './panel-ui.ts';
 import {
   addFooter, addToken, artField, failField, FIRST_ART, hpField, labelField, NO_NAME, privateField, readHp, sizeField,
 } from './token-fields.ts';
+import { openMonsterList } from './rules.ts';
+import { knownEntry } from './rules-data.ts';
+import { signed } from './rules-entry.ts';
 import type { AddForm, Typed } from './token-fields.ts';
 
 /** From the form for a player, or an entry of the rules. */
@@ -35,9 +40,22 @@ export function createAddMonster(ctx: DmContext): AddForm<MonsterPrefill> {
   count.input.replaceWith(stepper);
   stepper.append(less, count.input, more);
   const hp = hpField();
+  const hpHint = hp.box.querySelector('.pn-hint');
+  const usualHint = hpHint?.textContent ?? '';
+  const fromRules = pressButton('Choose from the rules', { icon: 'book' }, () => openMonsterList());
+  fromRules.addEventListener('click', ignoreSecondPress);
+  const source = h('p', { class: 'rules-source' });
+  const initiative = h('p', { class: 'rules-source' });
+  /** The stat block that the new monsters get. */
+  let ref: RulesRef | null = null;
   const footer = addFooter(ctx, () => done(null));
-  const form = h('form', { novalidate: true }, art.element, name.box, label.box, size.box, count.box, hp.box,
-    footer.element);
+  const form = h('form', { novalidate: true });
+  /** From the rules, what is left to decide comes first. */
+  function arrange(): void {
+    form.replaceChildren(...(ref
+      ? [source, count.box, hp.box, initiative, name.box, label.box, size.box, art.element]
+      : [fromRules, art.element, name.box, label.box, size.box, count.box, hp.box]), footer.element);
+  }
 
   function fill(typed: Typed): void {
     pickedArt = typed.art !== null;
@@ -46,7 +64,21 @@ export function createAddMonster(ctx: DmContext): AddForm<MonsterPrefill> {
     hp.input.value = typed.hp;
     footer.fail('');
   }
+  function fillFrom(entry: RulesEntry, from: RulesRef): void {
+    const { monster } = entry;
+    if (!monster) return;
+    ref = from;
+    fill({ art: monster.art, size: monster.size, hp: String(monster.hp) });
+    name.input.value = entry.name;
+    setText(source, `From the ${from.edition} rules: ${entry.name}.`);
+    setText(initiative, `Initiative ${signed(monster.initiative)}. You can change it in New fight.`);
+    if (hpHint) setText(hpHint, `The average. The dice are ${monster.dice}.`);
+    arrange();
+  }
   function clear(): void {
+    ref = null;
+    if (hpHint) setText(hpHint, usualHint);
+    arrange();
     fill({ art: null, size: 'medium', hp: '' });
     for (const field of [name, label, count, hp]) {
       field.input.value = '';
@@ -86,7 +118,7 @@ export function createAddMonster(ctx: DmContext): AddForm<MonsterPrefill> {
     const names = read();
     if (!names || !ctx.live()) return;
     const problem = await addToken(ctx, {
-      kind: 'monster', art: art.value(), ...names, size: size.value(), rules: null, player: null,
+      kind: 'monster', art: art.value(), ...names, size: size.value(), rules: ref, player: null,
     });
     if (problem === null) done('Added, hidden from players.');
     else footer.fail(problem);
@@ -99,9 +131,14 @@ export function createAddMonster(ctx: DmContext): AddForm<MonsterPrefill> {
   return {
     open(host, prefill, whenDone) {
       onDone = whenDone;
-      // Stub: package R fills the form from an entry.
-      if (prefill && 'typed' in prefill) fill(prefill.typed);
-      else clear();
+      if (prefill && 'typed' in prefill) {
+        fill(prefill.typed);
+      } else {
+        clear();
+        // Add to map is under an entry, so this page has it.
+        const entry = prefill && knownEntry(prefill.rules);
+        if (entry) fillFrom(entry, prefill.rules);
+      }
       footer.update();
       host.replaceChildren(form);
     },

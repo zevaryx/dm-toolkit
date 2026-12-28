@@ -586,6 +586,16 @@ An iPhone may warn about plain HTTP. Set up [HTTPS](#optional-https). If you alr
 
 The app needs ports 3000 and 3001, and also 3443 and 3444 with HTTPS. It may already be running in another window. Close it, or use `--port 3010`. A new port means a new table address, so run the Pi script again.
 
+## Rules texts
+
+The rules in the app come from the two free rules documents of Wizards of the Coast. Each asks for this credit:
+
+This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+This work includes material taken from the System Reference Document 5.1 ("SRD 5.1") by Wizards of the Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+The app shows the text in its own layout.
+
 ## Development
 
 ```sh

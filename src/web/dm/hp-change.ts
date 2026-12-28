@@ -1,6 +1,8 @@
 /** Changing hit points and taking a change back, with the words for both. */
 import { isBloodied } from '../../shared/hit-points.ts';
-import type { DmView, ErrorCode, FightEntry, Hp, HpAction, HpChange, TokenKind } from '../../shared/protocol.ts';
+import type {
+  Condition, DmView, ErrorCode, FightEntry, Hp, HpAction, HpChange, RulesRef, TokenKind,
+} from '../../shared/protocol.ts';
 import type { DmContext, MessageAction } from './context.ts';
 import { takeOut } from './fight-parts.ts';
 import { errorText, nameList } from './panel-ui.ts';
@@ -11,7 +13,10 @@ export const hpState = (hp: Hp | null): '' | 'Down' | 'Bloodied' =>
   (hp?.now === 0 ? 'Down' : isBloodied(hp) ? 'Bloodied' : '');
 
 /** A token of the open map, or of a fight on another one. */
-export interface Creature { id: string; name: string; kind: TokenKind; hp: Hp | null; lastHpChange: HpChange | null }
+export interface Creature {
+  id: string; name: string; kind: TokenKind; hp: Hp | null; lastHpChange: HpChange | null;
+  conditions: readonly Condition[]; note: string | null; rules: RulesRef | null;
+}
 
 export const entryOf = (view: DmView | null, tokenId: string): FightEntry | undefined =>
   view?.fight?.entries.find((e) => e.token?.id === tokenId);
