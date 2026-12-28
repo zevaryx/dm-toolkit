@@ -21,7 +21,7 @@ A two-screen toolkit for in-person D&D: the DM controls the game from a laptop o
 - Fits the picture to your table (**Table fit**) and checks whether the table computer is fast enough (**Load test**). Both are in the **Setup** tab.
 - Reconnects by itself after a Wi-Fi drop or a sleeping phone.
 
-**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. Phase 4 (fights, notes and handouts) and phase 5 (player phones) have not been tried on real devices yet. The same goes for phase 6 (rules, characters, portraits, scenes and the campaign file), and reading a PDF has not been tried on a real D&D Beyond export. The [table test](docs/table-test.md) is the checklist for trying these at your table.
+**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. Phase 4 (fights, notes and handouts) and phase 5 (player phones) have not been tried on real devices yet. The same goes for phase 6 (rules, characters, portraits, scenes and the campaign file). Reading a D&D Beyond PDF was tried with one real export from 2024. The [table test](docs/table-test.md) is the checklist for trying these at your table.
 
 ## What you need
 
