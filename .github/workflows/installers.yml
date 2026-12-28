@@ -53,7 +53,10 @@ jobs:
       - name: Make the packages
         run: node scripts/package.ts --out out/packages
       - name: Make a set with a higher version, for the update tests
-        run: node scripts/package.ts --out out/next --version 99.0.0
+        # Only for the systems below. Two full sets could fill the storage of a private repository.
+        run: >-
+          node scripts/package.ts --out out/next --version 99.0.0
+          --target win-x64 --target linux-x64 --target darwin-arm64
       # Without makensis the script only skips the .exe.
       - name: Check that both sets have the Windows installer
         run: |
