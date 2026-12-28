@@ -453,6 +453,52 @@ test('Undo brings back the map, the handout and the players who were not moved s
   await fails(r.undo(start.id), 'stale');
 });
 
+test('an Undo that cannot be saved changes nothing, and the same Undo works the next time', async (t) => {
+  const r = await sceneRig(t);
+  await r.add({ name: 'Kira' });
+  const third = await ok(r.dm({ name: 'map.starter', starterId: 'temple' }));
+  await ok(r.dm({ name: 'handout.show', handoutId: await letter(r) }));
+  await r.open(third);
+  const start = await r.started(await r.make());
+  assert.equal(r.view().open.id, r.cave);
+  const seen = (): unknown => ({ ...r.view(), rev: 0, storageFailed: false });
+  const before = seen();
+  const real = r.db.change;
+  const broken = t.mock.method(r.db, 'change', (work: Parameters<typeof real>[0]) => real((sql) => {
+    work(sql);
+    throw new SaveFailed('disk');
+  }));
+  await r.quiet(() => fails(r.undo(start.id), 'save-failed'));
+  broken.mock.restore();
+  assert.deepEqual(seen(), before, 'also the open map');
+  await ok(r.undo(start.id));
+  assert.deepEqual([tableMap(r), r.view().open.id, r.at(r.cave)], [r.tavern, third, {}]);
+  assert.equal(r.tableView().handout?.kind, 'text');
+});
+
+test('Undo says what became of the sound, and brings the map back without it', async (t) => {
+  const r = await sceneRig(t);
+  const [song, rain] = [r.sound('Song', 'music'), r.sound('Rain', 'ambience')];
+  await r.ready();
+  await ok(r.dm({ name: 'sound.play', soundId: rain, at: Math.round(performance.now()) }));
+  const id = await r.make({ sound: mix(song) });
+  const undone = async (what: () => Promise<unknown>): Promise<unknown> => {
+    const start = await r.started(id);
+    await what();
+    const result = await r.undo(start.id);
+    assert.equal(tableMap(r), r.tavern);
+    return result.ok && result.undo;
+  };
+  assert.deepEqual(await undone(async () => undefined), { sound: 'changed', missingSounds: 0 });
+  assert.deepEqual(await undone(() => r.ready(false)), { sound: 'no-output', missingSounds: 0 });
+  await r.ready();
+  await ok(r.dm({ name: 'sound.stopAll' }));
+  await ok(r.dm({ name: 'sound.play', soundId: rain, at: Math.round(performance.now()) }));
+  assert.deepEqual(await undone(() => ok(r.dm({ name: 'sound.delete', soundId: rain }))), { sound: 'changed', missingSounds: 1 });
+  const start = await r.started(await r.make());
+  assert.deepEqual(await r.undo(start.id), { ok: true, undo: { sound: 'unchanged', missingSounds: 0 } });
+});
+
 test('Undo on another device leaves its map, and a deleted handout stays away', async (t) => {
   const r = await sceneRig(t);
   r.session.dmJoined(DM2.connId, DM2.clientId);

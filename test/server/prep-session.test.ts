@@ -114,6 +114,34 @@ test('an import that is refused or fails leaves the campaign, and one is not beg
   assert.equal(r.session.viewFor(DM).role, 'dm');
 });
 
+test('without space for an import, the handout stays up and the music plays on; the campaign has a new key only when it was replaced', async (t) => {
+  let work: Imports['replace'] = async () => ({ ok: false, error: 'no-space' });
+  const r = await importRig(t, (...args) => work(...args));
+  const key = r.view().campaignKey;
+  const note = await ok(r.dm({ name: 'handout.text', text: 'Letter', body: 'Dear all' }));
+  await ok(r.dm({ name: 'handout.show', handoutId: note }));
+  const interrupted = r.tableView().handout?.id;
+  await fails(r.dm({ name: 'campaign.import', importId: 'file' }), 'no-space');
+  assert.equal(r.tableView().handout?.id, interrupted);
+  work = async (_id, _onPercent, onStart) => {
+    onStart?.();
+    return { ok: false, error: 'backup-failed' };
+  };
+  await fails(r.dm({ name: 'campaign.import', importId: 'file' }), 'backup-failed');
+  assert.deepEqual([r.tableView().handout, r.view().campaignKey], [null, key]);
+  await ok(r.dm({ name: 'backup.restore', backupId: await ok(r.dm({ name: 'backup.make' })) }));
+  assert.notEqual(r.view().campaignKey, key);
+});
+
+test('the initiative of a player of the fight is there with another map open', async (t) => {
+  const r = await campaignRig(t);
+  const { id } = await r.add({ name: 'Tom' });
+  await ok(r.dm({ name: 'fight.make', mapId: r.mapId(), groups: [{ tokenIds: [id], score: 12, modifier: 3 }], lines: [] }));
+  await ok(r.dm({ name: 'map.open', mapId: await ok(r.dm({ name: 'map.starter', starterId: 'cave' })) }));
+  assert.equal(r.view().open.tokens.length, 0);
+  assert.equal(r.view().fight?.entries[0]?.token?.modifier, 3);
+});
+
 test('without a sign-in, the new addresses look like any unknown one', async (t) => {
   const { port } = await startApp(t);
   for (const path of ['/api/rules/2024', '/portrait/x', '/api/campaign-file/info', '/nothing']) {

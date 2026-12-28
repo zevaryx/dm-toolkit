@@ -381,3 +381,110 @@ test('after an import, a missing portrait and a missing sound are named', async 
   await dm.message.getByText('"Ambush" started. Kira came along. "Drips" is missing and was left out.').waitFor();
   assert.deepEqual(dm.problems, []);
 });
+
+test('a scene keeps its handout and sounds while the lists of the form are old or do not load', async (t) => {
+  const s = await stage(t);
+  const { client } = s;
+  await client.must({ name: 'handout.text', text: 'Map of the cave', body: 'Turn left.' });
+  const handoutId = (await client.handouts())[0]?.id ?? '';
+  const upload = async (name: string, level: number): Promise<string> => {
+    const reply = await fetch(`${client.url}/api/sounds?name=${name}&group=ambience&tags=`, {
+      method: 'POST', headers: { origin: client.url, cookie: client.cookie }, body: new Uint8Array(wav(400, level)),
+    });
+    return (await reply.json() as { soundId: string }).soundId;
+  };
+  const rain = await upload('Rain', 40);
+  const edit = (ambienceIds: string[]): Promise<string> => client.must({
+    name: 'scene.edit', sceneId: s.scene, text: 'Ambush', mapId: s.cave, handoutId,
+    sound: { musicId: null, ambienceIds, musicVolume: 50, ambienceVolume: 40 },
+  });
+  await edit([rain]);
+  const old = await backup(client);
+  await client.must({ name: 'handout.delete', handoutId });
+
+  const dm = await openDm(s.browser, s.server.url, LAPTOP);
+  await openSceneForm(dm, 'Ambush');
+  await until(async () => await menu(dm, 'Handout').isEnabled(), 'the list of handouts');
+  await press(dm.maps, 'Cancel');
+  await dm.tab('Tokens');
+  await restore(client, old);
+  await edit([rain, await upload('Wind', 50)]);
+  await until(() => dm.view().scenes.list[0]?.sound?.ambienceIds.length === 2, 'the scene');
+  const before = sceneNow(client);
+  assert.equal(before?.handoutId, handoutId);
+
+  // First the lists do not come at all, then they do.
+  let isBroken = true;
+  for (const path of ['**/api/handouts', '**/api/sounds']) await dm.page.route(path, (route) => (isBroken ? route.fulfill({ status: 503 }) : route.continue()));
+  await openSceneForm(dm, 'Ambush');
+  await seen(dm.maps, 'The handouts did not load.');
+  await field(dm.maps, 'Name').fill('Trap');
+  await press(dm.maps, 'Save');
+  await seen(dm.maps, '"Trap" saved.');
+  assert.deepEqual(sceneNow(client), { ...before, name: 'Trap' });
+  isBroken = false;
+  await openSceneForm(dm, 'Trap');
+  await press(dm.maps.locator('.pn-warning', { hasText: 'The handouts did not load.' }), 'Try again');
+  await press(dm.maps.locator('.pn-warning', { hasText: 'The sounds did not load.' }), 'Try again');
+  await until(async () => await menu(dm, 'Handout').inputValue() === handoutId, 'the handout in the form');
+  await seen(dm.maps, 'Wind');
+  // With a list that is up to date, what was deleted goes.
+  await client.must({ name: 'handout.delete', handoutId });
+  await until(async () => await menu(dm, 'Handout').isEnabled() && await menu(dm, 'Handout').inputValue() === '', 'no handout');
+  await press(dm.maps, 'Save');
+  await seen(dm.maps, '"Trap" saved.');
+  assert.deepEqual(sceneNow(client), { ...before, name: 'Trap', handoutId: null });
+  assert.deepEqual(dm.problems.filter((x) => !x.includes('503')), []);
+});
+
+test('a map of the campaign from before a restore was not deleted, and a map that was deleted is', async (t) => {
+  const s = await stage(t);
+  const { client } = s;
+  const old = await backup(client);
+  const temple = await client.starterMap('forest-road', false);
+  const both = [await openDm(s.browser, s.server.url, LAPTOP), await openDm(s.browser, s.server.url, PHONE)];
+  const openMap = async (dm: Dm, name: string): Promise<void> => {
+    await dm.tab('Maps');
+    await dm.maps.getByRole('radio', { name: 'Maps' }).check();
+    await press(dm.maps, new RegExp(`^Open:? ${name}`));
+    await until(() => dm.view().open.id === client.view().maps.find((m) => m.name === name)?.id, name);
+  };
+  for (const dm of both) await openMap(dm, 'Forest road');
+  const notice = (dm: Dm): Locator => dm.page.locator('#notice-map');
+  await restore(client, old);
+  for (const dm of both) {
+    await until(() => !dm.view().maps.some((m) => m.id === temple) && dm.view().open.id === s.tavern, 'the campaign from before');
+    await sleep(300);
+    assert.equal(await notice(dm).isVisible(), false);
+  }
+  const [dm] = both;
+  assert.ok(dm);
+  await openMap(dm, 'Cave');
+  await client.must({ name: 'map.delete', mapId: s.cave });
+  await notice(dm).getByText('This map was deleted.').waitFor();
+  assert.deepEqual(both.flatMap(({ problems }) => problems), []);
+});
+
+test('details typed from the fight list, with another map open, keep the initiative', async (t) => {
+  const s = await stage(t);
+  const { client } = s;
+  const tom = await client.addToken({ text: 'Tom', art: 'paladin', at: { col: 6, row: 6 } });
+  await client.must({ name: 'fight.make', mapId: s.tavern, groups: [{ tokenIds: [tom], score: 12, modifier: 3 }], lines: [] });
+  await client.must({ name: 'fight.start', fightId: client.view().fight?.id ?? '' });
+  await client.must({ name: 'map.open', mapId: s.cave });
+  await client.must({ name: 'table.show', mapId: s.cave });
+  const dm = await openDm(s.browser, s.server.url, LAPTOP);
+  assert.equal(dm.view().open.id, s.cave);
+  await dm.tab('Initiative');
+  await dm.fight.getByRole('button', { name: /^Tom/ }).click();
+  await press(dm.sheet, 'Character: Tom');
+  await pace();
+  await press(dm.sheet, 'Type them');
+  assert.equal(await field(dm.sheet, 'Initiative').inputValue(), '+3');
+  await field(dm.sheet, 'Armor class').fill('18');
+  await press(dm.sheet, 'Save');
+  await seen(dm.sheet, 'Saved.');
+  const now = client.view().characters.find(({ tokenId }) => tokenId === tom);
+  assert.deepEqual([now?.ac, now?.modifier], [18, 3]);
+  assert.deepEqual(dm.problems, []);
+});

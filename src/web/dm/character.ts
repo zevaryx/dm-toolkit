@@ -91,7 +91,7 @@ export function createCharacter(ctx: DmContext): { open(tokenId: string): void }
   function known(tokenId: string): Known {
     const saved = characterOf(ctx, tokenId);
     if (!saved) {
-      const modifier = ctx.view()?.open.tokens.find((t) => t.id === tokenId)?.modifier ?? 0;
+      const modifier = creature(ctx.view(), tokenId)?.modifier ?? 0;
       return { details: NO_DETAILS, modifier, hasAny: false, updatedAt: null };
     }
     const { modifier, updatedAt, fullName, classLevel, ac, speed, passive, abilities } = saved;

@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { LIMITS } from '../shared/protocol.ts';
 import type { ErrorCode } from '../shared/protocol.ts';
+import { TooManyPlayers } from './campaign-export.ts';
 import type { CampaignExport } from './campaign-export.ts';
 import { FileRefused, freeBytes, HEAD_BYTES, MAGIC } from './campaign-file.ts';
 import type { CampaignImports } from './campaign-import.ts';
@@ -104,6 +105,10 @@ export function createCampaignFileRoutes(o: CampaignFileRoutesOptions): Routes {
     try {
       const { bytes, body } = await o.campaignExport.open();
       if (res.destroyed) return void body.destroy();
+      if (!isDm()) { // signed out while the campaign was read
+        body.destroy();
+        return refuse(401, 'This device needs the code again.');
+      }
       res.setHeader('Content-Type', 'application/octet-stream');
       res.setHeader('Content-Length', bytes);
       res.setHeader('Content-Disposition', `attachment; filename="${fileName()}"`);
@@ -118,6 +123,7 @@ export function createCampaignFileRoutes(o: CampaignFileRoutesOptions): Routes {
       }
       if (error instanceof SaveFailed) return refuse(507, 'The file could not be made. Free some disk space on the computer running the app.');
       if (!(error instanceof Refused)) throw error;
+      if (error instanceof TooManyPlayers) return refuse(413, `A file can hold ${LIMITS.players} players. Delete some first.`);
       if (error.code === 'limit') return refuse(413, 'The campaign is too large for a file. Delete maps you no longer need.');
       refuse(409, 'No map has its picture any more.');
     } finally {

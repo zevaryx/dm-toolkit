@@ -28,11 +28,19 @@ function sizeText(bytes: number): string {
 }
 const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-function aboutExport({ bytes, sounds }: CampaignFileInfo): string {
+/** Null: it fits in a file. */
+function whyNoExport({ bytes, players }: CampaignFileInfo): string | null {
+  if (players > LIMITS.players) {
+    return `This campaign has ${players} players. A file can hold ${LIMITS.players}. Delete some first.`;
+  }
   if (bytes > LIMITS.campaignFileBytes) {
     return `The campaign is ${sizeText(bytes)}. A file can hold ${sizeText(LIMITS.campaignFileBytes)}. Delete maps you no longer need.`;
   }
-  return `About ${sizeText(bytes)}${sounds === 0 ? '' : `, with the ${count(sounds, 'sound')} your scenes use`}.`;
+  return null;
+}
+function aboutExport(info: CampaignFileInfo): string {
+  const { bytes, sounds } = info;
+  return whyNoExport(info) ?? `About ${sizeText(bytes)}${sounds === 0 ? '' : `, with the ${count(sounds, 'sound')} your scenes use`}.`;
 }
 function aboutMissing({ missingPictures: pictures, mapsLeftOut: maps }: CampaignFileInfo): string {
   return [
@@ -67,10 +75,10 @@ const unchanged = (words: string): string => (words.endsWith(NOTHING_CHANGED) ? 
 
 function readInfo(v: unknown): CampaignFileInfo | null {
   if (typeof v !== 'object' || v === null) return null;
-  const { bytes, sounds, missingPictures, mapsLeftOut, freeBytes }: Record<string, unknown> = { ...v };
+  const { bytes, sounds, missingPictures, mapsLeftOut, freeBytes, players }: Record<string, unknown> = { ...v };
   return typeof bytes === 'number' && typeof sounds === 'number' && typeof missingPictures === 'number'
-    && typeof mapsLeftOut === 'number' && typeof freeBytes === 'number'
-    ? { bytes, sounds, missingPictures, mapsLeftOut, freeBytes } : null;
+    && typeof mapsLeftOut === 'number' && typeof freeBytes === 'number' && typeof players === 'number'
+    ? { bytes, sounds, missingPictures, mapsLeftOut, freeBytes, players } : null;
 }
 function readImport({ importId, madeAt, maps, tokens, handouts, scenes }: Record<string, unknown>): ImportInfo | null {
   return typeof importId === 'string' && typeof madeAt === 'string' && typeof maps === 'number'
@@ -98,7 +106,8 @@ async function fetchInfo(): Promise<{ info: CampaignFileInfo } | { info: null; w
 
 /** Changes when the file would hold something else. */
 const contentKey = ({ maps, handouts, sound, scenes, open }: DmView): string => JSON.stringify([
-  maps.map(({ id }) => id), handouts.list, sound.library, scenes.list, open.tokens.map(({ portrait }) => portrait)]);
+  maps.map(({ id }) => id), handouts.list, sound.library, scenes.list, open.tokens.map(({ portrait }) => portrait),
+  open.playersElsewhere.length + open.tokens.filter(({ kind }) => kind === 'player').length]);
 
 async function isOurs(file: File): Promise<boolean> {
   try {
@@ -149,14 +158,14 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     update();
     return true;
   }
-  const isTooLarge = (): boolean => info !== null && info.bytes > LIMITS.campaignFileBytes;
+  const isTooMuch = (): boolean => info !== null && whyNoExport(info) !== null;
   const startExport = oneAtATime(async () => {
     if (!ctx.live()) return;
     exportNote.clear();
     setText(exportError, '');
     // A refusal of the form would take the place of this page.
     await load();
-    if (info === null || isTooLarge()) {
+    if (info === null || isTooMuch()) {
       setText(exportError, size.textContent ?? '');
       return;
     }
@@ -175,6 +184,10 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
   let percent = 0;
   let lastQuarter = 0;
   let isInSight = false;
+  /** The import that runs, and whether Cancel was pressed. */
+  let running: { importId: string; isCancelled: boolean } | null = null;
+  /** The file that still waits on the computer after a lack of space. */
+  let kept: ImportInfo | null = null;
   const picker = h('input', { type: 'file', class: 'pn-file', tabindex: -1, 'aria-hidden': 'true' });
   const pickHint = h('p', { class: 'pn-hint', id: uid() }, 'This replaces your campaign. A backup is made first.');
   const why = h('p', { class: 'pn-hint', id: uid() });
@@ -185,14 +198,28 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
   const words = h('p', { class: 'pn-progress-text', tabindex: -1 });
   const bar = h('progress', { max: 100, 'aria-label': 'Import' });
   const keepOpen = h('p', { class: 'pn-hint' }, 'Keep this phone unlocked until the upload ends.');
-  const cancel = pressButton('Cancel', {}, () => sending?.cancel());
+  const again = pressButton('Try again', { icon: 'again' }, () => {
+    if (stage !== 'idle' || !kept) return;
+    importNote.clear();
+    setText(importError, '');
+    void replace(kept);
+  });
+  const cancel = pressButton('Cancel', {}, () => {
+    if (!running) return sending?.cancel();
+    if (running.isCancelled) return;
+    running.isCancelled = true;
+    // The answer to the import says whether this came in time.
+    void ctx.send({ name: 'campaign.import-forget', importId: running.importId });
+    announce('Cancelling…');
+    update();
+  });
   const cancelRow = h('div', { class: 'pn-actions' }, cancel);
   const progress = h('div', { class: 'pn-progress pn-card' }, words, bar, keepOpen, cancelRow);
 
   function to(next: Stage): void {
     const { activeElement: active } = document;
     // After the question the focus may still be in the closed dialog.
-    const hadFocus = active === null || active === document.body || active === pick || progress.contains(active)
+    const hadFocus = active === null || active === document.body || active === pick || active === again || progress.contains(active)
       || !isOnScreen(active);
     stage = next;
     percent = 0;
@@ -200,7 +227,7 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     isInSight = false;
     update();
     if (!hadFocus || !isOnScreen(host)) return;
-    if (stage === 'idle') pick.focus();
+    if (stage === 'idle') (kept ? again : pick).focus();
     else if (stage === 'uploading') cancel.focus();
     else if (stage === 'importing') words.focus();
     if (!progress.hidden) progress.scrollIntoView({ block: 'nearest' });
@@ -224,6 +251,7 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     if (answer.info && answer.info.freeBytes < ROOM_FACTOR * file.size) {
       return fail(noSpace(ROOM_FACTOR * file.size, answer.info.freeBytes)), null;
     }
+    kept = null; // the server lets go of it too
     sending = sendFile(HOME, file, (now) => {
       setPercent(now, 'Uploading…');
       update();
@@ -246,27 +274,39 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     return found;
   }
 
-  async function replace({ importId, madeAt, maps, tokens, handouts, scenes }: ImportInfo): Promise<void> {
+  async function replace(found: ImportInfo): Promise<void> {
+    const { importId, madeAt, maps, tokens, handouts, scenes } = found;
     stage = 'asking';
     update();
     const question = `Replace your campaign with this file from ${backupTime(madeAt)}? It has ${count(maps, 'map')}, `
       + `${count(tokens, 'token')}, ${count(handouts, 'handout')} and ${count(scenes, 'scene')}. Sound stops, and the table may `
       + 'show a different map. A backup of now is made first, so you can go back with Restore.';
-    if (!(await askInTurn(question, 'Keep current', 'Replace'))) {
+    const isWanted = await askInTurn(question, 'Keep current', 'Replace');
+    kept = null;
+    if (!isWanted) {
       void ctx.send({ name: 'campaign.import-forget', importId });
       to('idle');
       return;
     }
+    const mine = { importId, isCancelled: false };
+    running = mine;
     to('importing');
     announce('Importing…');
     const result = await ctx.send({ name: 'campaign.import', importId });
+    running = null;
     if (result.ok) {
       to('idle');
       const left = result.count ?? 0;
-      importNote.say(`Campaign imported. To go back, restore the backup "Before import".${left === 0 ? ''
+      importNote.say(`${mine.isCancelled ? 'It was too late to cancel. ' : ''}Campaign imported. To go back, restore the backup "Before import".${left === 0 ? ''
         : ` Your sound library is full. ${count(left, 'sound')} ${left === 1 ? 'was' : 'were'} left out.`}`);
       return;
     }
+    if (mine.isCancelled && (result.error === 'import-failed' || result.error === 'unknown-import')) {
+      to('idle');
+      importNote.say(`Import cancelled. ${NOTHING_CHANGED}`);
+      return;
+    }
+    if (!mine.isCancelled && (result.error === 'no-space' || result.error === 'backup-failed')) kept = found;
     const special: Partial<Record<ErrorCode, string>> = { busy: 'Finish the table fit, load test or upload first.' };
     if (result.error === 'lost') { // it may have been done
       to('idle');
@@ -288,7 +328,7 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
   host.append(h('h3', {}, 'Campaign file'),
     h('p', {}, 'One file with your maps, tokens, characters, notes, handouts and scenes, to take to another computer.'),
     form, exportNote.element, exportError,
-    h('div', { class: 'pn-import' }, pick, pickHint, why, progress, importNote.element, importError), picker);
+    h('div', { class: 'pn-import' }, pick, pickHint, why, progress, importNote.element, importError, again), picker);
   host.hidden = false;
 
   function update(): void {
@@ -296,13 +336,14 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
     if (!view) return;
     const live = ctx.live();
     const { importing } = view;
-    exportButton.disabled = !live || importing !== null || stage === 'importing' || isTooLarge();
+    exportButton.disabled = !live || importing !== null || stage === 'importing' || isTooMuch();
 
     const reason = view.tableView.locked ? LOCKED : view.activity.kind === 'test' ? LOAD_TEST : '';
     setText(why, reason);
-    pick.disabled = !live || reason !== '' || importing !== null;
+    for (const element of [pick, again]) element.disabled = !live || reason !== '' || importing !== null;
     const isIdle = stage === 'idle';
     for (const element of [pick, pickHint, why]) element.hidden = !isIdle;
+    again.hidden = !isIdle || !kept;
     progress.hidden = isIdle || stage === 'asking';
     if (stage === 'importing' && importing && importing.percent !== percent) setPercent(importing.percent, 'Importing…');
     // The notice at the top of the page pushes this down.
@@ -311,11 +352,10 @@ export function createCampaignFile(host: HTMLElement, ctx: DmContext): void {
       if (document.activeElement === words) requestAnimationFrame(() => progress.scrollIntoView({ block: 'nearest' }));
     }
     const hasPercent = stage === 'uploading' || stage === 'importing';
-    setText(words, stage === 'uploading' ? `Uploading… ${percent}%` : stage === 'importing' ? `Importing… ${percent}%` : 'Checking the file…');
+    setText(words, stage === 'uploading' ? `Uploading… ${percent}%` : running?.isCancelled ? 'Cancelling…' : stage === 'importing' ? `Importing… ${percent}%` : 'Checking the file…');
     if (hasPercent) bar.value = percent;
     else bar.removeAttribute('value');
     keepOpen.hidden = stage !== 'uploading' || isWide();
-    cancelRow.hidden = stage === 'importing';
 
     if (live && importing === null && isIdle && isOnScreen(host) && loadedFor !== contentKey(view)) void load();
   }

@@ -120,7 +120,7 @@ export async function fakeFight(page: Page): Promise<FightFake> {
             token: token ? {
               id: token.id, kind: token.kind, art: token.art, conditions: token.conditions, hp, lastHpChange: last, note,
               unseen: !token.shown ? 'not-shown' : token.inHiddenArea ? 'hidden-area' : token.mapId !== view.tableView.mapId ? 'other-map' : null,
-              rules: null,
+              rules: null, modifier: token.modifier,
             } : null,
           };
         }),

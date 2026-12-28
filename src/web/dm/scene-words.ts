@@ -1,5 +1,5 @@
 /** What the DM page says about scenes: what Start did, and which scenes use something that is deleted. */
-import type { DmScene, DmView, ErrorCode, StartReport } from '../../shared/protocol.ts';
+import type { DmScene, DmView, ErrorCode, StartReport, UndoReport } from '../../shared/protocol.ts';
 import { errorText, nameList } from './panel-ui.ts';
 import { tableProblem } from './sound-parts.ts';
 import { FULL_MAP } from './token-fields.ts';
@@ -50,9 +50,17 @@ function missingWords(count: number, names: readonly string[]): string {
   return count === 1 ? '1 sound is missing and was left out.' : `${count} sounds are missing and were left out.`;
 }
 
+/** What went wrong with the sound, or nothing. */
+const aboutSound = (view: DmView, { sound, missingSounds }: UndoReport, missingNames: readonly string[]): string[] =>
+  [sound === 'changed' || sound === 'unchanged' ? '' : soundWords(view, sound), missingWords(missingSounds, missingNames)];
+
+/** `view`: after the Undo. The map is back in any case. */
+export const undoWords = (view: DmView, name: string, undo: UndoReport): string =>
+  [`The start of "${name}" was undone.`, ...aboutSound(view, undo, [])].filter(Boolean).join(' ');
+
 /** `view`: after the start. `missingNames`: of the scene's sounds whose files are gone. */
 export function startWords(view: DmView, name: string, start: StartReport, missingNames: readonly string[]): string {
-  const { cameAlong, hidden, tooBig, noRoom, sound, missingSounds, handoutMissing } = start;
+  const { cameAlong, hidden, tooBig, noRoom, handoutMissing } = start;
   const atTable = view.maps.find(({ id }) => id === view.tableView.mapId);
   return [
     `"${name}" started.`,
@@ -61,8 +69,7 @@ export function startWords(view: DmView, name: string, start: StartReport, missi
       : hidden.length > 0 ? `${areWords(hidden)} in a hidden area.` : '',
     tooBig.length > 0 ? `Too big for this map: ${tooBig.join(', ')}.` : '',
     noRoom.length > 0 ? `No room for ${nameList(noRoom)}. ${FULL_MAP}` : '',
-    sound === 'changed' || sound === 'unchanged' ? '' : soundWords(view, sound),
-    missingWords(missingSounds, missingNames),
+    ...aboutSound(view, start, missingNames),
     handoutMissing ? 'The handout is missing and was not shown.' : '',
   ].filter(Boolean).join(' ');
 }

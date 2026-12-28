@@ -22,29 +22,40 @@ interface Kept { address: string; jpeg: Buffer }
 
 export function createPortraits(o: { images: Pick<Images, 'read'>; log(line: string): void }): Portraits {
   let wanted: ReadonlySet<string> = new Set();
-  /** By picture id. Null: it was looked for and is not there, or there is no room. */
+  /** By picture id. Null: it was looked for and is not there, or there is no room. One that could not be read is not in it. */
   const known = new Map<string, Kept | null>();
+  /** Those there was no room for. */
+  const noRoom = new Set<string>();
+  /** Said once each, since every change tries again. */
+  const unreadable = new Set<string>();
   const byAddress = new Map<string, Buffer>();
 
   function drop(pictureId: string): void {
     const kept = known.get(pictureId);
     if (kept) byAddress.delete(kept.address);
     known.delete(pictureId);
+    noRoom.delete(pictureId);
+    if (!kept) return;
+    for (const id of noRoom) known.delete(id); // there may be room now
+    noRoom.clear();
   }
 
-  async function read(pictureId: string): Promise<Buffer | null> {
+  /** Undefined: it is there and could not be read this time. */
+  async function read(pictureId: string): Promise<Buffer | null | undefined> {
     try {
       return await o.images.read(pictureId, 'picture.jpg');
     } catch {
-      o.log('A portrait could not be read.');
-      return null;
+      if (!unreadable.has(pictureId)) o.log('A portrait could not be read.');
+      unreadable.add(pictureId);
+      return undefined;
     }
   }
 
   function keep(pictureId: string, jpeg: Buffer | null): void {
     const bytes = [...byAddress.values()].reduce((sum, { length }) => sum + length, 0);
     const hasRoom = byAddress.size < MAX_PORTRAITS && bytes + (jpeg?.length ?? 0) <= MAX_BYTES;
-    if (!jpeg || jpeg.length === 0 || !hasRoom) return void known.set(pictureId, null);
+    if (jpeg?.length && !hasRoom) noRoom.add(pictureId);
+    if (!jpeg?.length || !hasRoom) return void known.set(pictureId, null);
     const address = newId();
     known.set(pictureId, { address, jpeg });
     byAddress.set(address, jpeg);
@@ -58,7 +69,7 @@ export function createPortraits(o: { images: Pick<Images, 'read'>; log(line: str
         if (known.has(id)) continue;
         const jpeg = await read(id);
         // Another call may have been faster, or no player has it any more.
-        if (wanted.has(id) && !known.has(id)) keep(id, jpeg);
+        if (jpeg !== undefined && wanted.has(id) && !known.has(id)) keep(id, jpeg);
       }
     },
     artFor(pictureId) {
@@ -70,6 +81,7 @@ export function createPortraits(o: { images: Pick<Images, 'read'>; log(line: str
     forgetAll() {
       wanted = new Set();
       known.clear();
+      noRoom.clear();
       byAddress.clear();
     },
   };

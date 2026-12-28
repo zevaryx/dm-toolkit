@@ -16,6 +16,8 @@ export interface HandoutStore {
   all(): readonly HandoutInfo[] | null;
   get(id: string): HandoutInfo | undefined;
   failed(): boolean;
+  /** The list is the one of the view, so what is not in it was deleted. */
+  isCurrent(): boolean;
   /** Fetches the list if it has changed, or in any case with `again`. */
   load(again?: boolean): void;
 }
@@ -60,6 +62,7 @@ export function createHandoutStore(ctx: DmContext, onChange: () => void): Handou
     all: () => handouts,
     get: (id) => handouts?.find((x) => x.id === id),
     failed: () => hasFailed,
+    isCurrent: () => received !== undefined && received === ctx.view()?.handouts.list,
     load(again = false) {
       wanted ||= again;
       if (loading || !ctx.live() || document.visibilityState === 'hidden') return;

@@ -19,7 +19,7 @@ There are no new npm packages.
 **Changes to the interface design.** Where the two differ, this list counts.
 1. **Export is one step.** **Export campaign** starts the download at once, because the file is sent while it is read. `Making the file…`, `Ready`, **Cancel**, the hour, and the messages about space and failure are dropped. The browser shows the progress. If it fails there, the DM presses again.
 2. **Maps without a picture are not exported**, since such a map could not be opened anywhere: `2 maps have no picture any more and are not in the file.` Other missing pictures use the words of the interface.
-3. **An export over 2 GB is off:** `The campaign is 2.3 GB. A file can hold 2 GB. Delete maps you no longer need.`
+3. **An export over 2 GB is off:** `The campaign is 2.3 GB. A file can hold 2 GB. Delete maps you no longer need.` So is one with more players than a file can hold, which only an older campaign has: `This campaign has 104 players. A file can hold 100. Delete some first.`
 4. **A portrait is placed first and uploaded after Use this.** `Uploading… 40%` stands below the round window. The picture is cut once and nothing is left over after **Cancel**.
 5. **The PDF is on disk while it is read**, in `data/tmp` like every upload, and is deleted before the answer is sent. The hint `The PDF is not kept.` stays true.
 6. **The optional link is left out.** The PDF alone was chosen (2026-12-28). `CharacterDraft` (section 5) is the place where a link would join.
@@ -130,9 +130,10 @@ export interface CharacterDraft extends CharacterDetails { maxHp: number | null;
 
 // DM view
 DmToken      += { rules: RulesRef | null; portrait: 'none' | 'ok' | 'missing' }
-FightEntry.token += { rules: RulesRef | null }
+FightEntry.token += { rules: RulesRef | null; modifier: number }
 MapSummary   += { players: string[]; monsters: number; monstersShown: number }   // who is on it
-DmView       += { characters: DmCharacter[]; scenes: DmScenes; importing: { percent: number } | null }
+DmView       += { characters: DmCharacter[]; scenes: DmScenes; importing: { percent: number } | null;
+  campaignKey: string }   // another one after a restore or import, so that the page does not call a map deleted
 export interface DmCharacter extends CharacterDetails { tokenId: string; modifier: number; updatedAt: string }
 export interface SceneSound { musicId: string | null; ambienceIds: string[]; musicVolume: number; ambienceVolume: number }
 export interface DmScene { id: string; name: string; mapId: string | null; handoutId: string | null;
@@ -143,6 +144,7 @@ export interface DmScenes { list: DmScene[];
 // Result, ok, gains
 start?: { cameAlong: string[]; hidden: string[]; tooBig: string[]; noRoom: string[];
   sound: 'unchanged' | 'changed' | ErrorCode; missingSounds: number; handoutMissing: boolean }
+undo?: { sound: 'unchanged' | 'changed' | ErrorCode; missingSounds: number }
 ```
 
 Table and phone types do not change. Their `art` can now be `portrait/<address>`. For the DM it can be `pictures/<id>/picture.jpg`.
@@ -301,7 +303,7 @@ bringPlayers(sql, state, mapId, tokenIds): { placed: string[]; hidden: string[];
 - A video in the mix takes the video slot by the desk's rule. `two-videos` is refused when the scene is saved, and checked again here because a sound can change its group.
 - `sound: null` in the scene: `mix` is not called, `unchanged`.
 
-**Undo:** one `store.change` with the old map at the table, and without the places of those who came along, where col and row are still the ones given. Then `swap` back (under a new address), this device's map, and `mix(snapshot)`, each only if it still exists. If the old map was deleted, `stale`. `known` stays, since players may have seen them. The press within 0.6 s is ignored by the page.
+**Undo:** one `store.change` with the old map at the table, and without the places of those who came along, where col and row are still the ones given. Then `swap` back (under a new address), this device's map, and `mix(snapshot)`, each only if it still exists. The result says in `undo` what became of the sound. If the old map was deleted, `stale`. `known` stays, since players may have seen them. The press within 0.6 s is ignored by the page.
 
 **Deleting** a map, sound or handout needs no new code on the server. The page counts the scenes in its view for the question.
 
@@ -335,11 +337,11 @@ export interface FileHeader {
 1. Space: `2 x Content-Length` on top of the 500 MB that stay free, else 507 with both numbers.
 2. Read in pieces of 1 MB: magic, format, header length, header hash, parse. A newer format or `schema` than ours: `newer`.
 3. `files`: known kinds, ids by `isId`, no id twice, each `bytes` within the upload limit of its kind, at most 1 portrait per player, 1 picture per map and handout, and 500 sounds. The sum with the hashes must be exactly the size of the file. This finds a cut file at once. Then all hashes are checked.
-4. **Trial:** a database in memory with `MIGRATIONS.slice(0, schema)`. The tables and columns it has are the only ones allowed, and each must be there (`PRAGMA table_info`), so an older file needs no list of its own. Insert with bound values in one transaction with `defer_foreign_keys`, then the later migrations, then `checkRows`. Every picture a map names must be in `files`.
+4. **Trial:** a database in memory with `MIGRATIONS.slice(0, schema)`. The tables and columns it has are the only ones allowed, and each must be there (`PRAGMA table_info`), so an older file needs no list of its own. No text in a row is longer than 20,000 UTF-16 units. Insert with bound values in one transaction with `defer_foreign_keys`, then the later migrations, then `checkRows`. Every picture a map names must be in `files`.
 5. The file waits in `data/tmp` under a random id. One at a time; it goes after an hour, with the next upload, with `import-forget`, and at the next start.
 
 **Replace** (`campaign.import`), refused while the table view is locked, a job runs, or during table fit or the load test:
-1. Set the `restoring` flag, so all changes give `busy`. The view shows `importing`. Check space again: the size of the file and twice the database. The sound stops (`interrupt('restore')`).
+1. Set the `restoring` flag, so all changes give `busy`. The view shows `importing`. Check space again: the size of the file and twice the database. Only then the handout is taken down and the sound stops (`interrupt('restore')`). After `no-space` and `backup-failed` the file waits on, so that the DM can press again. `import-forget` stops an import that runs, up to the swap.
 2. Copy each file out to `data/tmp` by its place in the container, then treat it as an upload: `images.prepare` and `cut` for maps, `prepare` for handouts and portraits (whole square), `inspect` and `soundFiles.keep` for sounds. So every picture and grid id is new, nothing names a path, and prepared tiles are never taken from the file. A map whose picture gets another width or height than its row is `import-failed`.
 3. A sound is already there if the library has the same starter id, the same video id and group, or a file of the same size and SHA-256. No room (`roomForSound`): left out and counted.
 4. Swap, by the code that restore uses:
@@ -350,7 +352,7 @@ export interface FileHeader {
 replaceWith(reason: 'before-restore' | 'before-import', build: (next: DatabaseSync, live: DatabaseSync) => void): Promise<void>;
 ```
 
-   `build` of an import inserts the rows as in the trial, with the new ids for pictures and grids, copies the library with `copySounds`, adds the new sounds, and writes their ids into the scenes.
+   `build` of an import inserts the rows as in the trial, with the new ids for pictures and grids, empties the grid columns of a map without a grid and writes the conditions anew, since nothing else has checked those bytes, copies the library with `copySounds`, adds the new sounds, and writes their ids into the scenes.
 5. `startOver()`, as after a restore. A phone keeps its character if the token id is in the new campaign. The result has the number of sounds left out in `count`.
 
 **Failure** before the swap: the live database was only read. New picture and sound files are removed, and after a crash the sweep at the next start does it, since nothing names them. The swap itself is the atomic rename of a restore, so a crash leaves the old or the new campaign. **The old pictures** are named by the backup `Before import`, so `filesInUse` keeps them.

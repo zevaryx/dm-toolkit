@@ -15,7 +15,7 @@ export const hpState = (hp: Hp | null): '' | 'Down' | 'Bloodied' =>
 /** A token of the open map, or of a fight on another one. */
 export interface Creature {
   id: string; name: string; kind: TokenKind; hp: Hp | null; lastHpChange: HpChange | null;
-  conditions: readonly Condition[]; note: string | null; rules: RulesRef | null;
+  conditions: readonly Condition[]; note: string | null; rules: RulesRef | null; modifier: number;
 }
 
 export const entryOf = (view: DmView | null, tokenId: string): FightEntry | undefined =>

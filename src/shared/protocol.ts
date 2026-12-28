@@ -142,6 +142,8 @@ export interface FightEntry {
     /** Why players do not see it at the table now. Null: they do. */
     unseen: null | 'not-shown' | 'hidden-area' | 'off-map' | 'other-map';
     rules: RulesRef | null;
+    /** As in DmToken. */
+    modifier: number;
   };
 }
 export interface DmFight {
@@ -230,6 +232,8 @@ export interface DmScenes {
 /** From GET /api/campaign-file/info. */
 export interface CampaignFileInfo {
   bytes: number; sounds: number; missingPictures: number; mapsLeftOut: number; freeBytes: number;
+  /** A campaign from before the limit may have more than a file can hold. */
+  players: number;
 }
 /** From POST /api/campaign-file. */
 export interface ImportInfo {
@@ -389,6 +393,8 @@ export interface TableScreen { id: string; number: number; mayMove: boolean }
 
 export interface DmView {
   role: 'dm'; rev: number;
+  /** Another one after a restore, an import and a start of the app: what is missing now was not deleted. */
+  campaignKey: string;
   maps: MapSummary[]; open: OpenMap;
   campaign: { edition: Edition; playersMayMove: boolean; showBloodied: boolean };
   tableView: {
@@ -609,8 +615,10 @@ export interface StartReport {
   cameAlong: string[]; hidden: string[]; tooBig: string[]; noRoom: string[];
   sound: 'unchanged' | 'changed' | ErrorCode; missingSounds: number; handoutMissing: boolean;
 }
+/** What became of the sound when a start was undone. */
+export type UndoReport = Pick<StartReport, 'sound' | 'missingSounds'>;
 export type Result =
-  | { ok: true; id?: string; count?: number; unchecked?: true; start?: StartReport }
+  | { ok: true; id?: string; count?: number; unchecked?: true; start?: StartReport; undo?: UndoReport }
   /** `id`: of the fight, with 'fight-running'. */
   | { ok: false; error: ErrorCode; id?: string };
 

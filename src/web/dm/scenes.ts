@@ -9,7 +9,7 @@ import {
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
 import { createSceneForm, TOO_MANY_SCENES } from './scene-form.ts';
-import { startWords } from './scene-words.ts';
+import { startWords, undoWords } from './scene-words.ts';
 import { isOff, setOff, stopOffPresses } from './sound-parts.ts';
 
 const NO_GRID = 'Grid not set';
@@ -109,7 +109,8 @@ export function createScenes(ctx: DmContext, onList: (isList: boolean) => void):
     quiet();
     const result = await ctx.send({ name: 'scene.undo', startId });
     if (isOnScreen(heading)) heading.focus();
-    ctx.message(result.ok ? `The start of "${name}" was undone.` : failure(result.error, { stale: TOO_LATE }));
+    const view = ctx.view();
+    ctx.message(result.ok ? view && result.undo ? undoWords(view, name, result.undo) : `The start of "${name}" was undone.` : failure(result.error, { stale: TOO_LATE }));
   });
 
   // ---- The list

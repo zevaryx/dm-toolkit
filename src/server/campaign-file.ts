@@ -60,6 +60,8 @@ const MOST_BYTES: Record<FileKind, number> = {
 const NAMED_BY: Record<FileKind, readonly [Table, string]> = {
   map: ['map', 'picture_id'], handout: ['handout', 'picture_id'], portrait: ['token', 'portrait_id'], sound: ['sound', 'ref'],
 };
+/** Of any text in a row. More than the longest note and the squares of the largest map need. */
+const MOST_TEXT = 20_000;
 /** By `table.column`: the most characters. Kept as cleanName gives them. */
 const NAMES: Readonly<Record<string, number>> = {
   'map.name': LIMITS.mapName, 'token.name': LIMITS.privateName, 'token.label': LIMITS.name,
@@ -149,6 +151,7 @@ export function insertRows(sql: DatabaseSync, { tables }: FileHeader): void {
         `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`);
       for (const row of rows) {
         insert.run(...row.map((value, i) => {
+          must(typeof value !== 'string' || value.length <= MOST_TEXT);
           const name = columns[i] ?? '';
           if (isBlob[i]) return fromBase64(value);
           must(!DATES.includes(name) || isDate(value));

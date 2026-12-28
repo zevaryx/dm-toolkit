@@ -208,8 +208,19 @@ test('the portraits in memory: read once, limited, and forgotten', async () => {
   files.set('bad', new Error('secret path'));
   files.set('empty', Buffer.alloc(0));
   await portraits.sync(['a', 'b', 'c', 'bad', 'empty']);
+  await portraits.sync(['a', 'b', 'c', 'bad', 'empty']);
   assert.deepEqual(['a', 'b', 'c', 'bad', 'empty'].map(portraits.state), ['ok', 'ok', 'missing', 'missing', 'missing'], 'at most 20 MB');
   assert.deepEqual(lines, ['A portrait could not be read.']);
+
+  // A file that could not be read is tried again, one that is not there is not, and one without room when there is some.
+  files.set('bad', Buffer.from('good now'));
+  files.set('empty', Buffer.from('late'));
+  reads = 0;
+  await portraits.sync(['a', 'b', 'c', 'bad', 'empty']);
+  assert.deepEqual([reads, ...['c', 'bad', 'empty'].map(portraits.state)], [1, 'missing', 'ok', 'missing']);
+  reads = 0;
+  await portraits.sync(['a', 'c', 'bad', 'empty']);
+  assert.deepEqual([reads, ...['a', 'c', 'bad', 'empty'].map(portraits.state)], [1, 'ok', 'ok', 'ok', 'missing']);
 });
 
 test('a portrait that is no longer wanted when it has been read gets no address', async () => {

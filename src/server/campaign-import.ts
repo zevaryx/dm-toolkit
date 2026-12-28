@@ -36,9 +36,11 @@ export interface CampaignImports {
   forget(importId: string): Promise<void>;
   /**
    * Swaps the campaign. The caller has stopped all changes, and reads the new database afterwards.
-   * `count` is the number of sounds left out. Throws StorageLost; any other error counts as 'import-failed'.
+   * `onStart` is called once there is room for it. `count` is the number of sounds left out. After 'no-space'
+   * and 'backup-failed' the file waits on, for another try. Throws StorageLost; any other error counts as
+   * 'import-failed'.
    */
-  replace(importId: string, onPercent: (percent: number) => void): Promise<Result>;
+  replace(importId: string, onPercent: (percent: number) => void, onStart?: () => void): Promise<Result>;
 }
 
 export interface CampaignImportsOptions {
@@ -68,6 +70,7 @@ class Stopped extends Error {
   }
 }
 
+interface WaitingFile { id: string; path: string; headerHash: string }
 /** Ids of files that were made for an import. */
 interface Created { pictures: string[]; sounds: string[] }
 type Counts = Omit<ImportInfo, 'importId' | 'madeAt'>;
@@ -173,6 +176,13 @@ function writeCampaign(next: DatabaseSync, live: DatabaseSync, header: FileHeade
   copySounds(live, next);
   next.exec('BEGIN IMMEDIATE');
   try {
+    // Nothing reads these without a grid, so nothing has checked them.
+    next.exec(`UPDATE map SET tile_px = NULL, x0 = NULL, y0 = NULL, cell_w = NULL, cell_h = NULL, cols = NULL, rows = NULL,
+      revealed = NULL, centre_x = NULL, centre_y = NULL WHERE grid_id IS NULL`);
+    // JSON may be padded, so it is written anew.
+    for (const { id, conditions } of next.prepare('SELECT id, conditions FROM token').all()) {
+      next.prepare('UPDATE token SET conditions = ? WHERE id = ?').run(JSON.stringify(JSON.parse(String(conditions))), String(id));
+    }
     const setMap = next.prepare('UPDATE map SET picture_id = ?, grid_id = ?, tile_px = ? WHERE id = ?');
     for (const { id } of readMaps(next)) {
       const files = made.maps.get(id);
@@ -221,9 +231,13 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
   const { dataDir, db, images, soundFiles } = o;
   const free = o.free ?? (() => freeBytes(dataDir));
   const tmp = (end: string): string => join(dataDir, 'tmp', `${newId()}.${end}`);
-  let waiting: { id: string; path: string; headerHash: string; timer: NodeJS.Timeout } | null = null;
+  let waiting: (WaitingFile & { timer: NodeJS.Timeout }) | null = null;
   let running: { id: string; stop: AbortController } | null = null;
 
+  function wait({ id, path, headerHash }: WaitingFile): void {
+    const timer = setTimeout(() => void drop().catch(() => undefined), o.keepMs ?? KEEP_MS).unref();
+    waiting = { id, path, headerHash, timer };
+  }
   async function drop(): Promise<void> {
     const file = waiting;
     waiting = null;
@@ -355,7 +369,7 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
   }
 
   async function run(
-    { path, headerHash }: { path: string; headerHash: string }, signal: AbortSignal, onPercent: (percent: number) => void,
+    { path, headerHash }: WaitingFile, signal: AbortSignal, onPercent: (percent: number) => void, onStart: () => void,
   ): Promise<Result> {
     const created: Created = { pictures: [], sounds: [] };
     const file = await open(path, 'r');
@@ -365,6 +379,8 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
       if ((await free()) < (await file.stat()).size + 2 * Number(pages) * Number(pageSize)) throw new Stopped('no-space');
       const opened = await readHeader(file);
       if (opened.headerHash !== headerHash) throw new FileRefused('damaged');
+      signal.throwIfAborted();
+      onStart();
       const made = await unpack(file, opened, signal, created, onPercent);
       await db.replaceWith('before-import', (next, live) => writeCampaign(next, live, opened.header, made),
         () => signal.throwIfAborted());
@@ -394,8 +410,7 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
       const id = newId();
       const kept = tmp('import');
       await renameHeld(path, kept);
-      const timer = setTimeout(() => void drop().catch(() => undefined), o.keepMs ?? KEEP_MS).unref();
-      waiting = { id, path: kept, headerHash: opened.headerHash, timer };
+      wait({ id, path: kept, headerHash: opened.headerHash });
       return { importId: id, madeAt: opened.header.madeAt, ...counts };
     },
     has: (importId) => waiting?.id === importId,
@@ -403,7 +418,7 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
       if (running?.id === importId) running.stop.abort();
       if (waiting?.id === importId) await drop().catch(() => undefined); // removed at the next start if not now
     },
-    async replace(importId, onPercent) {
+    async replace(importId, onPercent, onStart = () => undefined) {
       const file = waiting;
       if (!file || file.id !== importId) return { ok: false, error: 'unknown-import' };
       waiting = null;
@@ -412,23 +427,29 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
       running = { id: importId, stop };
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(o.replaceMs ?? REPLACE_MS)]);
       let last = 0;
+      let mayTryAgain = false;
+      const refuse = (error: ErrorCode): Result => {
+        mayTryAgain = error === 'no-space' || error === 'backup-failed';
+        return { ok: false, error };
+      };
       try {
         const result = await run(file, signal, (percent) => {
           if (percent !== last) onPercent(percent);
           last = percent;
-        });
+        }, onStart);
         o.log('Campaign imported.');
         return result;
       } catch (error) {
         if (error instanceof StorageLost) throw error;
-        if (error instanceof Stopped) return { ok: false, error: error.code };
-        if (error instanceof BackupFailed) return { ok: false, error: 'backup-failed' };
+        if (error instanceof Stopped) return refuse(error.code);
+        if (error instanceof BackupFailed) return refuse('backup-failed');
         o.log(`Could not import the campaign: ${signal.aborted ? 'it was stopped' : reasonFor(error)}.`);
         const isFull = isDiskFailure(error) && (await free().catch(() => 0)) < ROOM_FOR_A_JOB;
-        return { ok: false, error: isFull ? 'no-space' : 'import-failed' };
+        return refuse(isFull ? 'no-space' : 'import-failed');
       } finally {
         running = null;
-        await rm(file.path, { force: true }).catch(() => undefined); // removed at the next start if not now
+        if (mayTryAgain && !stop.signal.aborted && !waiting) wait(file);
+        else await rm(file.path, { force: true }).catch(() => undefined); // removed at the next start if not now
       }
     },
   };

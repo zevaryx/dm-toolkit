@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createAuth } from '../../src/server/auth.ts';
+import { TooManyPlayers } from '../../src/server/campaign-export.ts';
 import type { CampaignExport } from '../../src/server/campaign-export.ts';
 import { createCampaignFileRoutes } from '../../src/server/campaign-file-http.ts';
 import type { CampaignFileRoutesOptions } from '../../src/server/campaign-file-http.ts';
@@ -26,7 +27,7 @@ import { CODE, readReply, send, startServer, tempDir, until } from './pictures-h
 import type { Reply, TestServer } from './pictures-helpers.ts';
 
 const HOME = '/api/campaign-file';
-const INFO: CampaignFileInfo = { bytes: 5, sounds: 0, missingPictures: 0, mapsLeftOut: 0, freeBytes: 9 };
+const INFO: CampaignFileInfo = { bytes: 5, sounds: 0, missingPictures: 0, mapsLeftOut: 0, freeBytes: 9, players: 1 };
 const IMPORT: ImportInfo = { importId: 'i'.repeat(22), madeAt: '2026-05-03T19:40:00Z', maps: 1, tokens: 2, handouts: 3, scenes: 4 };
 const json = (reply: Reply): unknown => JSON.parse(reply.body.toString());
 
@@ -97,11 +98,31 @@ test('one export at a time, none during a restore, and refusals are words that a
     const reply = await other.post(`${HOME}/export`);
     assert.deepEqual([reply.status, reply.headers['content-type'], reply.headers['content-disposition']], [status, 'text/plain; charset=utf-8', undefined]);
   }
+  answer = () => Promise.reject(new TooManyPlayers());
+  assert.match((await other.post(`${HOME}/export`)).body.toString(), /^A file can hold 100 players\. Delete some first\./);
   await until(() => other.jobs === 0, 'no job is left');
 
   const restoring = await routes(t, { beginJob: () => null });
   assert.equal((await restoring.post(`${HOME}/export`)).status, 409);
   assert.equal((await send(restoring.port, 'GET', `${HOME}/info`, { headers: { cookie: restoring.cookie } })).status, 503);
+});
+
+test('an export whose device signs out while the campaign is read does not begin', async (t) => {
+  let isClosed = false;
+  const r = await routes(t, {
+    signedInMs: 60_000, // the watch is too slow for this
+    file: {
+      async open() {
+        r.signOut();
+        const body = new Readable({ read: () => undefined });
+        body.once('close', () => { isClosed = true; });
+        return { bytes: 5, body };
+      },
+    },
+  });
+  const reply = await r.post(`${HOME}/export`);
+  assert.deepEqual([reply.status, reply.headers['content-disposition'], reply.headers['content-type']], [401, undefined, 'text/plain; charset=utf-8']);
+  await until(() => isClosed && r.jobs === 0, 'the file and the job to end');
 });
 
 /** Sends the first bytes and nothing more until `next` is called. */

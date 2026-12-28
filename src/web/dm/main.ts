@@ -335,6 +335,8 @@ function onView(next: DmView, lateMs = 0): void {
   output.lost(null);
   output.update(next.sound.out, lateMs);
   if (sceneChanges > 0 && !opening) wantedMap = null;
+  // Another campaign without that map: nobody deleted it, and the table's map is open.
+  if (view && next.campaignKey !== view.campaignKey && !next.maps.some((m) => m.id === wantedMap)) wantedMap = null;
   if (wantedMap !== null && next.open.id !== wantedMap) {
     if (opening) {
       latest = next;
@@ -356,6 +358,7 @@ async function openWanted(meanwhile: DmView): Promise<void> {
   if (opening || wantedMap === null) return;
   opening = true;
   const wanted = wantedMap;
+  const { campaignKey } = meanwhile;
   const result = await send({ name: 'map.open', mapId: wanted });
   opening = false;
   if (result.ok) {
@@ -364,6 +367,7 @@ async function openWanted(meanwhile: DmView): Promise<void> {
   }
   // When the connection is lost, the next one tries again.
   if (result.error === 'lost') return;
+  if (view && view.campaignKey !== campaignKey) return; // it was for the campaign from before
   notify(result.error === 'unknown-map' ? 'This map was deleted.' : 'The map did not open. Try again.');
   if (latest) adopt(latest);
 }

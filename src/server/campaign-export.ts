@@ -21,12 +21,19 @@ import type { SoundFiles } from './sound-files.ts';
 import { readSounds } from './sound-library.ts';
 import type { SoundRow, SoundSource } from './sound-library.ts';
 
+/** No import would take the file. A campaign from before the limit may have more. */
+export class TooManyPlayers extends Refused {
+  constructor() {
+    super('limit');
+  }
+}
+
 export interface CampaignExport {
   /** Throws Refused('file-missing') if no map has its picture any more. */
   info(): Promise<CampaignFileInfo>;
   /**
    * The campaign as it is now. `body` has exactly `bytes` bytes, or fails. Throws Refused or
-   * SaveFailed. 'limit': it is larger than a file can be.
+   * SaveFailed. 'limit': it is larger than a file can be, or TooManyPlayers.
    */
   open(): Promise<{ bytes: number; body: Readable }>;
 }
@@ -39,7 +46,7 @@ export interface CampaignExportOptions {
 
 type Source = FileEntry & { open(): Promise<FileHandle | null> };
 interface Plan {
-  files: Source[]; sounds: number;
+  files: Source[]; sounds: number; players: number;
   /** Maps without a picture. */
   mapsLeftOut: string[];
   /** Where the table view goes if its map is one of them. */
@@ -102,7 +109,8 @@ export function createCampaignExport(o: CampaignExportOptions): CampaignExport {
     const maps = readMaps(sql);
     const { table_map_id: atTable } = sql.prepare('SELECT table_map_id FROM campaign').get() ?? {};
     const handouts = sql.prepare('SELECT picture_id AS id FROM handout WHERE picture_id IS NOT NULL ORDER BY rowid').all();
-    const portraits = new Set(readPlayers(sql).flatMap(({ portraitId }) => portraitId ?? []));
+    const players = readPlayers(sql);
+    const portraits = new Set(players.flatMap(({ portraitId }) => portraitId ?? []));
     const sounds = soundsInScenes(sql);
 
     const files: Source[] = [];
@@ -124,7 +132,7 @@ export function createCampaignExport(o: CampaignExportOptions): CampaignExport {
     for (const { id } of handouts) if (!add(await findPicture('handout', String(id), ['picture.jpg']))) missingPictures += 1;
     for (const id of portraits) if (!add(await findPicture('portrait', id, ['picture.jpg']))) missingPictures += 1;
     for (const { source } of sounds) if (source.kind === 'file') add(await findSound(source));
-    return { files, sounds: sounds.length, mapsLeftOut, tableMapId: atTableNext.id, missingPictures };
+    return { files, sounds: sounds.length, players: players.length, mapsLeftOut, tableMapId: atTableNext.id, missingPictures };
   }
   const sizeOf = (headerBytes: number, files: readonly FileEntry[]): number =>
     files.reduce((sum, { bytes }) => sum + bytes + HASH_BYTES, headerBytes);
@@ -152,6 +160,7 @@ export function createCampaignExport(o: CampaignExportOptions): CampaignExport {
 
   /** The campaign without what does not go along, in a private file that is removed again. */
   async function readCopy(): Promise<{ header: Buffer; files: Source[] }> {
+    if (readPlayers(o.db.sql).length > LIMITS.players) throw new TooManyPlayers();
     const path = join(o.dataDir, 'tmp', `${newId()}.export`);
     try {
       await (await open(path, 'wx', 0o600)).close(); // SQLite writes into an empty file
@@ -187,9 +196,9 @@ export function createCampaignExport(o: CampaignExportOptions): CampaignExport {
     async info() {
       const { page_count: pages } = o.db.sql.prepare('PRAGMA page_count').get() ?? {};
       const { page_size: size } = o.db.sql.prepare('PRAGMA page_size').get() ?? {};
-      const { files, sounds, mapsLeftOut, missingPictures } = await plan(o.db.sql);
+      const { files, sounds, players, mapsLeftOut, missingPictures } = await plan(o.db.sql);
       return {
-        bytes: sizeOf(Number(pages) * Number(size), files), sounds, missingPictures, mapsLeftOut: mapsLeftOut.length,
+        bytes: sizeOf(Number(pages) * Number(size), files), sounds, players, missingPictures, mapsLeftOut: mapsLeftOut.length,
         freeBytes: await freeBytes(o.dataDir),
       };
     },

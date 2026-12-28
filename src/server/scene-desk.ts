@@ -157,9 +157,10 @@ export function createSceneDesk(o: SceneDeskOptions): SceneDesk {
     }
     last = null;
     handouts.swap(handout);
-    if (before.sound) sound.mix(actor, before.sound);
+    // The rest is back already, so what is wrong with the sound is only told.
+    const mixed = before.sound && sound.mix(actor, before.sound);
     o.changed();
-    return { ok: true };
+    return { ok: true, undo: { sound: mixed?.sound ?? 'unchanged', missingSounds: mixed?.missing ?? 0 } };
   }
 
   return {

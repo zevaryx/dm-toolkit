@@ -10,7 +10,7 @@ import { wire } from './helpers.ts';
 import type { Wire } from './helpers.ts';
 import { button, isFocused, LAPTOP, NARROW, openDm, PHONE, press } from './info-rig.ts';
 import type { Dm } from './info-rig.ts';
-import { sleep, startBrowser, startServer, tempDir, until } from './real-helpers.ts';
+import { sleep, startBrowser, startDmClient, startServer, tempDir, until } from './real-helpers.ts';
 import type { Server } from './real-helpers.ts';
 
 /** A server whose campaign has one of everything. */
@@ -97,7 +97,7 @@ test('every refusal says what is wrong and that nothing was changed', { timeout:
   let net: Wire | null = null;
   const dm = await openSetup(browser, server, LAPTOP, async (page) => { net = await wire(page); });
   assert.ok(net);
-  const { failNext, inject, hold, down, up }: Wire = net;
+  const { failNext, inject, hold, release, commands, down, up }: Wire = net;
   const folder = await tempDir(t, 'files');
   const good = join(folder, 'good');
   await save(dm, good);
@@ -122,7 +122,7 @@ test('every refusal says what is wrong and that nothing was changed', { timeout:
   };
   const NO_SPACE = 'Not enough free disk space on the computer running the app. The import needs 480 MB, and 90 MB is free. Nothing was changed.';
   await answer('**/api/campaign-file', 507, { error: 'no-space', needBytes: 480 * 1024 ** 2, freeBytes: 90 * 1024 ** 2 }, NO_SPACE);
-  await answer('**/api/campaign-file/info', 200, { bytes: 1, sounds: 0, missingPictures: 0, mapsLeftOut: 0, freeBytes: 0 },
+  await answer('**/api/campaign-file/info', 200, { bytes: 1, sounds: 0, missingPictures: 0, mapsLeftOut: 0, freeBytes: 0, players: 1 },
     `Not enough free disk space on the computer running the app. The import needs ${Math.ceil(2 * file.length / 1024 ** 2)} MB, and none is free. Nothing was changed.`);
   await answer('**/api/campaign-file', 503, { error: 'busy' }, 'The app is busy. Try again in a moment. Nothing was changed.');
   await answer('**/api/campaign-file', 0, null, 'The upload stopped. Try again. Nothing was changed.');
@@ -141,12 +141,48 @@ test('every refusal says what is wrong and that nothing was changed', { timeout:
     await sleep(550);
   }
 
-  // The connection goes while the app imports.
+  // After a lack of space the file is still there, so it need not be sent again.
+  failNext('campaign.import', 'backup-failed');
+  await choose(dm, good);
+  await press(dm.dialog, 'Replace');
+  const again = button(section(dm), 'Try again');
+  await until(() => isFocused(again), 'the focus on Try again');
+  await sleep(550);
+  await again.click();
+  await press(dm.dialog, 'Replace');
+  await says(dm, 'Campaign imported. To go back, restore the backup "Before import".');
+  assert.equal(await again.isVisible(), false);
+  assert.equal(commands.filter(({ name }) => name === 'campaign.import').length, 7);
+
+  // Cancel, in time and too late.
+  await sleep(550);
   hold('campaign.import');
   await choose(dm, good);
   await press(dm.dialog, 'Replace');
   await says(dm, 'Importing… 0%');
-  assert.equal(await section(dm).getByRole('button', { name: 'Cancel' }).isVisible(), false);
+  await press(section(dm), 'Cancel');
+  await says(dm, 'Cancelling…');
+  await press(section(dm), 'Cancel');
+  assert.equal(commands.filter(({ name }) => name === 'campaign.import-forget').length, 1);
+  release();
+  await says(dm, 'Import cancelled. Nothing was changed.');
+  assert.ok(await isFocused(button(section(dm), 'Import campaign')));
+  await sleep(550);
+  failNext('campaign.import-forget', 'busy'); // stands for one that comes after the end
+  hold('campaign.import');
+  await choose(dm, good);
+  await press(dm.dialog, 'Replace');
+  await press(section(dm), 'Cancel');
+  release();
+  await says(dm, 'It was too late to cancel. Campaign imported. To go back, restore the backup "Before import".');
+
+  // The connection goes while the app imports.
+  await sleep(550);
+  hold('campaign.import');
+  await choose(dm, good);
+  await press(dm.dialog, 'Replace');
+  await says(dm, 'Importing… 0%');
+  assert.equal(await button(section(dm), 'Cancel').isEnabled(), true);
   down();
   await section(dm).getByText('The connection was lost. Check the maps before you try again.').waitFor({ timeout: 30_000 });
   up();
@@ -177,12 +213,24 @@ test('an upload shows how far it is and can be cancelled, and an export that can
   await says(dm, 'Upload cancelled. Nothing was changed.');
   await slow.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 
-  const info = { bytes: 2.21 * 1024 ** 3, sounds: 1, missingPictures: 3, mapsLeftOut: 2, freeBytes: 1e10 };
+  const info = { bytes: 2.21 * 1024 ** 3, sounds: 1, missingPictures: 3, mapsLeftOut: 2, freeBytes: 1e10, players: 4 };
   await page.route('**/api/campaign-file/info', (route) => route.fulfill({ json: info }));
   await press(section(dm), 'Export campaign');
   await section(dm).getByRole('alert').getByText('The campaign is 2.3 GB. A file can hold 2 GB. Delete maps you no longer need.', { exact: true }).waitFor();
   await says(dm, '3 pictures were missing on this computer and are not in the file. 2 maps have no picture any more and are not in the file.');
   assert.equal(await button(section(dm), 'Export campaign').isDisabled(), true);
   assert.equal(page.url(), `${server.url}/`);
+  // A player less may be enough, so the page asks again then.
+  await page.unroute('**/api/campaign-file/info');
+  let players = 104;
+  await page.route('**/api/campaign-file/info', (route) => route.fulfill({ json: { ...info, bytes: 5e6, players } }));
+  const client = await startDmClient(t, server.url);
+  const tokenId = await client.addToken({ text: 'Kira', at: { col: 1, row: 1 } });
+  await says(dm, 'This campaign has 104 players. A file can hold 100. Delete some first.');
+  assert.equal(await button(section(dm), 'Export campaign').isDisabled(), true);
+  players = 100;
+  await client.must({ name: 'token.delete', tokenId });
+  await says(dm, 'About 5 MB, with the 1 sound your scenes use.');
+  assert.equal(await button(section(dm), 'Export campaign').isEnabled(), true);
   assert.deepEqual(dm.problems, []);
 });

@@ -17,7 +17,7 @@ import * as maps from './campaign-maps.ts';
 import { readNote, saveNote } from './campaign-notes.ts';
 import type { NoteText, SavedNote } from './campaign-notes.ts';
 import * as tokens from './campaign-tokens.ts';
-import { applyMove, fitsOnMap, readPlayers, readState, readTokens, Refused, tableMapOf } from './campaign.ts';
+import { applyMove, fitsOnMap, newId, readPlayers, readState, readTokens, Refused, tableMapOf } from './campaign.ts';
 import type { Actor, AddPart, CampaignState, CampaignStore, MapRow, PlayerRow } from './campaign.ts';
 import type { NewPortraits } from './character-http.ts';
 import { createCharacterDesk, readCharacters } from './characters.ts';
@@ -155,6 +155,7 @@ export function createSession(o: SessionOptions): Session {
   /** Uploads, image jobs and backups. A restore waits for none of them: it is refused. */
   let jobs = 0;
   let restoring = false;
+  let campaignKey = newId();
   /** Set while a campaign file takes the place of the campaign. */
   let importing: DmView['importing'] = null;
   /** The last step by Next or Previous. */
@@ -540,6 +541,7 @@ export function createSession(o: SessionOptions): Session {
     desk.reload();
     presence.leaveMissing((mapId) => mapById(mapId) !== undefined, state.campaign.tableMapId);
     feed.forget();
+    campaignKey = newId();
   }
 
   /** `restoring` stays on, so nothing more is written before the app stops. */
@@ -555,7 +557,8 @@ export function createSession(o: SessionOptions): Session {
     const why = whyNoSwap();
     if (why) return no(why);
     if (!db.backups().some((b) => b.id === id)) return no('stale');
-    return swapCampaign(async () => {
+    return swapCampaign(async (begin) => {
+      begin();
       await db.restore(id);
       o.log('Backup restored.');
       return OK;
@@ -571,12 +574,12 @@ export function createSession(o: SessionOptions): Session {
     if (!imports.has(importId)) return no('unknown-import');
     importing = { percent: 0 };
     tell('now');
-    return swapCampaign(async () => {
+    return swapCampaign(async (begin) => {
       try {
         return await imports.replace(importId, (percent) => {
           importing = { percent };
           tell('soon');
-        });
+        }, begin);
       } finally {
         importing = null; // the views at the end say so
       }
@@ -586,15 +589,22 @@ export function createSession(o: SessionOptions): Session {
     });
   }
 
-  /** Runs `work`, which may put another database in place. All changes are refused meanwhile. */
-  async function swapCampaign(work: () => Promise<Result>, failed: (error: unknown) => Result): Promise<Result> {
+  /**
+   * Runs `work`, which may put another database in place. All changes are refused meanwhile. It calls `begin`
+   * once nothing is in the way any more, and only then the handout and the sound end.
+   */
+  async function swapCampaign(
+    work: (begin: () => void) => Promise<Result>, failed: (error: unknown) => Result,
+  ): Promise<Result> {
     restoring = true;
-    if (handouts.takeDown()) changed();
-    desk.interrupt('restore');
+    const begin = (): void => {
+      if (handouts.takeDown()) changed();
+      desk.interrupt('restore');
+    };
     const before = db.sql;
     let result: Result;
     try {
-      result = await work();
+      result = await work(begin);
     } catch (error) {
       if (error instanceof StorageLost) return lost(error);
       result = failed(error);
@@ -783,7 +793,7 @@ export function createSession(o: SessionOptions): Session {
       ...setup.dmPart(), sound: desk.dmPart(actor),
       lastHpChange: hpHistory.last, handouts: dmHandouts(),
       phones: phones.dmPart(), tables: phones.tables(),
-      portraitState: portraits.state, characters: extras.characters, importing,
+      portraitState: portraits.state, characters: extras.characters, importing, campaignKey,
       scenes: { list: scenes.dmScenes(extras.scenes, desk.library().sounds), started: sceneDesk.started() },
     });
   }

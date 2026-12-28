@@ -286,22 +286,24 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
     else show(now, view);
   }
 
-  /** What was deleted meanwhile leaves the form. A list that has not come yet says nothing about that. */
+  /** What was deleted meanwhile leaves the form. A list that is missing or older than the view says nothing about that. */
   function dropDeleted(view: DmView): void {
     if (mapId !== '' && !view.maps.some((map) => map.id === mapId)) {
       mapId = '';
       setText(mapError, 'This map was deleted. Choose another.');
     }
-    if (sounds.all()) {
+    if (sounds.isCurrent()) {
       const isIn = (id: string, group: 'music' | 'ambience'): boolean => soundOf(id)?.group === group;
       const musicId = mix.musicId !== null && isIn(mix.musicId, 'music') ? mix.musicId : null;
       mix = { ...mix, musicId, ambienceIds: mix.ambienceIds.filter((id) => isIn(id, 'ambience')) };
     }
-    if (handouts.all() && !handouts.get(handoutId)) handoutId = '';
+    if (handouts.isCurrent() && !handouts.get(handoutId)) handoutId = '';
   }
 
   function updateSound(view: DmView): void {
-    const all = sounds.all();
+    // A sound of the scene that is not in the list: a newer list is on its way.
+    const isOld = [mix.musicId, ...mix.ambienceIds].some((id) => id !== null && !soundOf(id));
+    const all = isOld ? null : sounds.all();
     const isPlaying = rowsOf(view.sound).length > 0;
     setOff(useNow, !isPlaying);
     if (isPlaying) useNow.removeAttribute('aria-describedby');
@@ -356,7 +358,7 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
     openMap.hidden = !map;
     mixBox.hidden = change.value() !== 'change';
     updateSound(view);
-    const all = handouts.all();
+    const all = handoutId !== '' && !handouts.get(handoutId) ? null : handouts.all(); // as for the sounds
     fill(handoutSelect, all ? [{ value: '', text: 'No handout' }, ...all.map((x) => ({ value: x.id, text: x.name }))]
       : [{ value: '', text: 'Loading handouts…' }], all ? handoutId : '');
     handoutSelect.disabled = all === null;

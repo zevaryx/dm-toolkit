@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import sharp from 'sharp';
-import { createCampaignExport } from '../../src/server/campaign-export.ts';
+import { createCampaignExport, TooManyPlayers } from '../../src/server/campaign-export.ts';
 import { FileRefused } from '../../src/server/campaign-file.ts';
 import type { FileHeader } from '../../src/server/campaign-file.ts';
 import { newId, readMaps, readState } from '../../src/server/campaign.ts';
@@ -14,6 +14,7 @@ import type { RestoreStep } from '../../src/server/db.ts';
 import { ImageFailure } from '../../src/server/images.ts';
 import { MIGRATIONS } from '../../src/server/schema.ts';
 import { addSound, readSounds, setGroupVolume, readSettings } from '../../src/server/sound-library.ts';
+import type { Result } from '../../src/shared/protocol.ts';
 import {
   busyCampaign, contentOf, dataFiles, firstMap, house, NEVER, openHouse, packFile, packHeader, picture, RAIN, unpackFile,
 } from './campaign-file-rig.ts';
@@ -140,7 +141,7 @@ test('the same sound is not added twice, and what does not fit in the library is
   assert.deepEqual(named.map((id) => known.has(id)), [true, false], 'the scene can say that one is missing');
 });
 
-test('a campaign from before the limit of 100 players still opens, is backed up and restored; only an import refuses it', async (t) => {
+test('a campaign from before the limit of 100 players still opens, is backed up and restored; only a file cannot hold it', async (t) => {
   const from = await house(t, busyCampaign);
   from.db.change((sql) => {
     const { campaign: { id, tableMapId } } = readState(sql, []);
@@ -152,9 +153,12 @@ test('a campaign from before the limit of 100 players still opens, is backed up 
     }
   });
   const before = contentOf(from.db.sql);
-  const file = await from.export();
+  const exporting = createCampaignExport({ dataDir: from.dataDir, db: from.db, soundFiles: from.soundFiles });
+  assert.equal((await exporting.info()).players, 121);
+  await assert.rejects(exporting.open(), TooManyPlayers);
   const { id } = await from.db.backup('made-by-you');
   from.db.change((sql) => sql.exec("DELETE FROM token WHERE name LIKE 'P %'"));
+  const parts = unpackFile(await from.export());
   await from.db.restore(id);
   assert.deepEqual(contentOf(from.db.sql), before);
   from.db.close();
@@ -163,7 +167,8 @@ test('a campaign from before the limit of 100 players still opens, is backed up 
   assert.deepEqual(contentOf(again.db.sql), before);
 
   const to = await house(t);
-  await assert.rejects(to.take(file), refusedAs('damaged'));
+  many('token', 100, PLAYER)[1](parts); // by another app
+  await assert.rejects(to.take(packFile(parts)), refusedAs('damaged'));
 });
 
 test('missing pictures stay out: a map with its fight and table view, a handout and a portrait only as pictures', async (t) => {
@@ -308,6 +313,9 @@ const many = (name: string, n: number, where?: [string, unknown]): Attack => [`$
 }];
 
 const ATTACKS: Attack[] = [
+  // Text that no check of its own would find.
+  put('token', 'conditions', `[]${' '.repeat(20_000)}`), put('map', 'revealed', 'A'.repeat(20_004), ['name', 'Cave']),
+  put('map', 'name', `Cave${'\u200b'.repeat(20_000)}`), put('token', 'label', '\u200b'.repeat(20_001), MONSTER),
   ['an unknown table', (p) => { p.header.tables.sound_settings = { columns: ['id'], rows: [] }; }],
   ['a table of SQLite', (p) => { p.header.tables.sqlite_schema = { columns: ['sql'], rows: [['x']] }; }],
   ['a table with SQL', (p) => { p.header.tables['note; DROP TABLE map'] = { columns: [], rows: [] }; }],
@@ -405,6 +413,23 @@ test('a hostile file is refused before anything of it is used', { timeout: 300_0
   assert.deepEqual(to.lines, []);
 });
 
+test('what nothing has checked does not come along: spaces around conditions, and a grid that a map does not have', async (t) => {
+  const parts = unpackFile(await (await house(t, busyCampaign)).export());
+  const cave: [string, unknown] = ['name', 'Cave'];
+  for (const [, change] of [
+    put('token', 'conditions', `[ "prone"${' '.repeat(19_000)}]`, MONSTER), put('token', 'conditions', ' '.repeat(19_000) + '[]', PLAYER),
+    put('map', 'revealed', 'A'.repeat(20_000), cave), ...['tile_px', 'x0', 'y0', 'cell_w', 'cell_h', 'cols', 'rows', 'centre_x', 'centre_y']
+      .map((column) => put('map', column, 7, cave)),
+  ]) change(parts);
+  const to = await house(t);
+  assert.ok((await to.imports.replace((await to.take(packFile(parts))).importId, quiet)).ok);
+  assert.deepEqual(to.db.sql.prepare('SELECT DISTINCT conditions FROM token ORDER BY conditions').all().map((row) => row.conditions), ['["prone"]', '[]']);
+  assert.deepEqual({ ...to.db.sql.prepare(`SELECT grid_id, tile_px, x0, y0, cell_w, cell_h, cols, rows, revealed, centre_x, centre_y
+    FROM map WHERE name = 'Cave'`).get() }, {
+    grid_id: null, tile_px: null, x0: null, y0: null, cell_w: null, cell_h: null, cols: null, rows: null, revealed: null, centre_x: null, centre_y: null,
+  });
+});
+
 test('names lose what cannot be seen, and unknown entries and sounds that are not in the file do not stop an import', async (t) => {
   const parts = unpackFile(await (await house(t, busyCampaign)).export());
   for (const [, change] of [put('map', 'name', 'The\u202e inn\u200b'), put('token', 'rules_id', 'm-from-the-future', MONSTER)]) change(parts);
@@ -497,32 +522,52 @@ test('a failure at any step leaves the old campaign, and none of the new files',
   assert.ok((await to.imports.replace((await to.take(file)).importId, quiet)).ok, 'and then it works');
 });
 
-test('no space and no backup have words of their own', async (t) => {
+test('after no space and no backup the file waits for another try, and nothing has begun without space', async (t) => {
   const file = await (await house(t, busyCampaign)).export();
   let free = 1e12;
   const to = await house(t, firstMap, { free: async () => free });
   const before: [unknown, string[]] = [contentOf(to.db.sql), await dataFiles(to.dataDir).then((n) => n.filter((x) => !x.startsWith('tmp')))];
+  let begun = 0;
+  const replace = (): Promise<Result> => to.imports.replace(importId, quiet, () => { begun += 1; });
   let { importId } = await to.take(file);
   free = file.length;
-  assert.deepEqual(await to.imports.replace(importId, quiet), { ok: false, error: 'no-space' });
+  assert.deepEqual(await replace(), { ok: false, error: 'no-space' });
+  assert.deepEqual([begun, to.imports.has(importId)], [0, true]);
   free = 1e12;
-  ({ importId } = await to.take(file));
   const backups = join(to.dataDir, 'backups');
   await rm(backups, { recursive: true, force: true });
   await writeFile(backups, 'not a folder');
-  assert.deepEqual(await to.imports.replace(importId, quiet), { ok: false, error: 'backup-failed' });
+  assert.deepEqual(await replace(), { ok: false, error: 'backup-failed' });
+  assert.deepEqual([begun, to.imports.has(importId)], [1, true]);
   await rm(backups);
-  await assertUntouched(to, before, 'after both');
   // The disk fills up on the way.
-  ({ importId } = await to.take(file));
   const { prepare } = to.images;
   to.images.prepare = async () => {
     free = 0;
     throw new ImageFailure('save-failed');
   };
-  assert.deepEqual(await to.imports.replace(importId, quiet), { ok: false, error: 'no-space' });
+  assert.deepEqual(await replace(), { ok: false, error: 'no-space' });
   to.images.prepare = prepare;
-  await assertUntouched(to, before, 'full');
+  await to.imports.forget(importId);
+  await assertUntouched(to, before, 'after all three');
+  // One that was stopped does not wait on.
+  free = 1e12;
+  ({ importId } = await to.take(file));
+  to.images.prepare = async () => {
+    void to.imports.forget(importId);
+    free = 0;
+    throw new ImageFailure('save-failed');
+  };
+  await replace();
+  to.images.prepare = prepare;
+  assert.equal(to.imports.has(importId), false);
+  await assertUntouched(to, before, 'stopped');
+  free = 1e12;
+  ({ importId } = await to.take(file));
+  free = 0;
+  assert.equal((await replace()).ok, false);
+  free = 1e12;
+  assert.ok((await replace()).ok, 'the second try');
 });
 
 test('a file waits for an hour or until the next one, and an import can be stopped', async (t) => {

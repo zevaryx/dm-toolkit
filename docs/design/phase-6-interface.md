@@ -200,7 +200,7 @@ Then a message at the top: `"Ambush" started. Kira and Tom came along.` **Undo**
 - **Start** is only in this list, never on the Map tab or in a message.
 - A second press within 0.6 s, also on another row, is ignored. A held Enter counts once.
 - **Undo** is in the message for 10 s, and at the top of the Scenes list until the table's map or the scene changes: `Started "Ambush" at 20:14.` **Undo**.
-- **Undo** brings back the map at the table and on this device, the sound and the handout from before. Players who came along leave the new map, unless they were moved since. Nothing else is undone, and players may have seen the map. Too late: `This can no longer be undone.`
+- **Undo** brings back the map at the table and on this device, the sound and the handout from before. Players who came along leave the new map, unless they were moved since. Nothing else is undone, and players may have seen the map. Too late: `This can no longer be undone.` If the sound cannot come back, the rest does, and the message says why: `The start of "Ambush" was undone. The sound did not change. …`
 
 **It asks first in one case:** a fight is running and the table's map would change. `A fight is running on "Cave". Start "Ambush" anyway? The fight stays as it is.` **Not yet** (default) / **Start**. The fight then behaves as phase 4 says for another map. A fight that is only prepared asks nothing.
 
@@ -243,7 +243,7 @@ A section in Setup, **Campaign file**: `One file with your maps, tokens, charact
 **Import campaign**, `This replaces your campaign. A backup is made first.`
 1. Choose a file. `Uploading… 40%` with **Cancel**; on a phone also `Keep this phone unlocked until the upload ends.` Then `Checking the file…` Nothing has changed yet.
 2. `Replace your campaign with this file from 3 May, 19:40? It has 12 maps, 30 tokens, 8 handouts and 5 scenes. Sound stops, and the table may show a different map. A backup of now is made first, so you can go back with Restore.` **Keep current** (default) / **Replace**.
-3. `Importing… 60%`, without Cancel. Every DM device shows `A campaign is being imported.`, and changes are off.
+3. `Importing… 60%` with **Cancel**, on the device that started it. `Cancelling…`, then `Import cancelled. Nothing was changed.`, or, when it was done already, `It was too late to cancel.` before the words of step 4. Every DM device shows `A campaign is being imported.`, and changes are off.
 4. `Campaign imported. To go back, restore the backup "Before import".`
 
 - Sounds in the file are added to the library. Your own stay, and the same sound is not added twice. No room: `Your sound library is full. 3 sounds were left out.`
@@ -257,6 +257,7 @@ A section in Setup, **Campaign file**: `One file with your maps, tokens, charact
 - `This file was made by a newer version of the app. Update the app on this computer, then try again.` An older file is updated without a word.
 - `Not enough free disk space on the computer running the app. The import needs 480 MB, and 90 MB is free.` This is checked before the upload, again before replacing.
 - `The backup could not be made, so nothing was imported. Free some disk space, then try again.`
+- After these two, when they come while replacing, **Try again** asks the question of step 2 again. The file need not be sent again.
 - `The upload stopped. Try again.`
 - `The import failed. Your campaign is as it was.`
 

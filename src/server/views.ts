@@ -248,7 +248,7 @@ function dmFight(
     return {
       id: t.id, kind: t.kind, art: picture(t, stateOf).art, conditions: [...t.conditions],
       hp: t.hp && hitPoints(t.hp), lastHpChange: last && hpChange(last), note: t.note,
-      unseen: whyUnseen(state, t), rules: t.rules && rulesRef(t.rules),
+      unseen: whyUnseen(state, t), rules: t.rules && rulesRef(t.rules), modifier: t.modifier,
     };
   };
   return {
@@ -277,7 +277,7 @@ export interface DmParts {
   /** From the phone desk, which builds both from named fields. */
   phones: DmPhones; tables: TableScreen[];
   portraitState(pictureId: string): 'ok' | 'missing';
-  characters: readonly DmCharacter[]; scenes: DmScenes; importing: DmView['importing'];
+  characters: readonly DmCharacter[]; scenes: DmScenes; importing: DmView['importing']; campaignKey: string;
 }
 
 export function dmView(p: DmParts): DmView {
@@ -324,6 +324,6 @@ export function dmView(p: DmParts): DmView {
     handouts: { list: p.handouts.list, up: up && { id: up.id, name: up.name, state: up.state } },
     phones: p.phones, tables: p.tables,
     characters: p.characters.map(character), scenes: scenes(p.scenes),
-    importing: p.importing && { percent: p.importing.percent },
+    importing: p.importing && { percent: p.importing.percent }, campaignKey: p.campaignKey,
   };
 }

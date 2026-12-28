@@ -15,6 +15,7 @@ import {
   errorLine, errorText, h, icon, isWide, LOCKED, MAP_DELETED, oneAtATime, pressButton, textField, uid,
 } from './panel-ui.ts';
 
+const REPLACED = 'The campaign was replaced, so the grid was not saved.';
 const BOX_SQUARES = 3;
 /** The share of the view that the 3 by 3 box fills at first. */
 const BOX_SHARE = 0.42;
@@ -62,6 +63,8 @@ export function createGridSteps(host: HTMLElement, ctx: DmContext, onEnd: (text:
   let picture: Size = { w: 1, h: 1 };
   let before: { grid: Grid; drawLines: boolean } | null = null;
   let seen = false;
+  /** Of the campaign that the map was in. */
+  let campaignKey = '';
   let saving = false;
 
   let marks: [Point, Point] = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
@@ -367,10 +370,13 @@ export function createGridSteps(host: HTMLElement, ctx: DmContext, onEnd: (text:
     const view = ctx.view();
     const map = currentMap();
     if (!view) return;
-    if (map) seen = true;
+    if (map) {
+      seen = true;
+      campaignKey = view.campaignKey;
+    }
     else if (seen) {
       saving = false;
-      end(MAP_DELETED);
+      end(view.campaignKey === campaignKey ? MAP_DELETED : REPLACED);
       return;
     }
     const isOpen = view.open.id === job.mapId;
