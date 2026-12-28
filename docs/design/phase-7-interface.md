@@ -146,7 +146,7 @@ Opening a form focuses its first field. A failed submit focuses the first wrong 
 
 **Version.** Above **Sign out this device**: `Version 1.2.0`, then a hint.
 - Installed: `To update, close the app and run the installer again. Your data is kept.`
-- Docker: `To update, get the new image and restart the container. Your data is kept.`
+- Docker: `To update, run docker compose pull, then docker compose up -d. Your data is kept.`
 - From source: `To update, see the README.`
 
 ## D. Terminal

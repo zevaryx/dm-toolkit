@@ -21,7 +21,7 @@ const NO_ANSWER = 'No answer from the app. Reload this page to check the passwor
 
 const UPDATE: Record<Install, string> = {
   installed: 'To update, close the app and run the installer again. Your data is kept.',
-  docker: 'To update, get the new image and restart the container. Your data is kept.',
+  docker: 'To update, run docker compose pull, then docker compose up -d. Your data is kept.',
   source: 'To update, see the README.',
 };
 

@@ -553,7 +553,7 @@ test('Setup: with a public address, and each kind of install', async (t) => {
     assert.equal(await off.page.locator('#password-setup button:visible').count(), 0);
     await seen(off.page, '482 913');
     await seen(off.page, `DM on another device: ${HOME.dm}`);
-    await seen(off.page, 'To update, get the new image and restart the container. Your data is kept.');
+    await seen(off.page, 'To update, run docker compose pull, then docker compose up -d. Your data is kept.');
 
     const on = await open(options, { signedIn: true, publicUrl: PUBLIC, password: PASSWORD, install: 'source' });
     await connected(on.page);
