@@ -596,4 +596,4 @@ npm run test:e2e                   # browser tests
 npm run test:kiosk   # Pi setup script tests (needs bash)
 ```
 
-Design notes are in [docs/design](docs/design/phase-5.md).
+Design notes are in [docs/design](docs/design/phase-7.md).
