@@ -167,9 +167,9 @@ header {
 #status[data-state="ok"] #status-icon { color: #8fd6a0; }
 #status[data-state="wait"], #status[data-state="off"] { color: var(--warn); }
 .page-notice { flex: none; margin: var(--s1) var(--s3); overflow-wrap: anywhere; }
-#notice-other, #notice-sound { display: flex; align-items: center; gap: var(--s1) var(--s3); padding-block: var(--s1); }
-#notice-other > span, #notice-sound > span { flex: 1; min-width: 0; }
-#notice-other button, #notice-sound button { flex: none; }
+#notice-other, #notice-sound, #notice-import { display: flex; align-items: center; gap: var(--s1) var(--s3); padding-block: var(--s1); }
+#notice-other > span, #notice-sound > span, #notice-import > span { flex: 1; min-width: 0; }
+#notice-other button, #notice-sound button, #notice-import button { flex: none; }
 
 #play { flex: 1; min-height: 0; display: grid; grid-template: "tabs" auto "panel" minmax(0, 1fr) / minmax(0, 1fr); }
 #map-panel { grid-area: map; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -417,8 +417,11 @@ button.token:hover:enabled { background: none; }
 @media (max-width: 899px) and (orientation: landscape) {
   header { min-height: 44px; padding-block: 0; }
   /* The tools share the header's row, and the action bar stands beside the map. */
-  #tools { position: absolute; top: 0; right: 0; height: 44px; padding: 0 var(--s2); }
-  #tools button { min-width: 92px; }
+  /* Left of the book, which keeps its place on every tab. Who asks for a phone stands beside the state then. */
+  #tools { position: absolute; top: 0; right: 60px; height: 44px; padding: 0; }
+  #tools button { min-width: 64px; }
+  #app[data-tab="map"] #phones-asking { margin-left: 0; }
+  #app[data-tab="map"] #rules-open { margin-left: auto; }
   #app:not([data-tab="map"]) #tools { display: none; }
   #map-panel { display: grid; grid-template: "turn bar" auto "notices bar" auto "view bar" minmax(0, 1fr) / minmax(0, 1fr) auto; }
   #map-top { grid-area: turn; }
@@ -438,6 +441,10 @@ button.token:hover:enabled { background: none; }
   #grid-steps :is(.pn-match, .pn-counts) { margin-top: var(--s1); }
   #fit { width: min(760px, 100%); padding: var(--s2) var(--s4); }
   .adjust { flex-direction: row; align-items: center; justify-content: space-between; }
+}
+/* Only the icons are left where the tools need the room, and screen readers still have the words. */
+@media (max-width: 819px) and (orientation: landscape) {
+  #app[data-tab="map"] header :is(#status[data-state="ok"], #table-locked) { width: 16px; overflow: hidden; white-space: nowrap; }
 }
 /* On a short map the zoom buttons take all of its right side, until they are a row (below). */
 @media (max-width: 899px) and (max-height: 620px) { #map-note { right: 68px; } }

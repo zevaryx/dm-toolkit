@@ -7,6 +7,9 @@ export type HandoutContent =
   | { kind: 'code'; code: QrCode }
   | { kind: 'picture'; w: number; h: number; turn: QuarterTurn; jpeg: Buffer };
 
+/** Ready to be put up without waiting. */
+export interface ReadyHandout { id: string; name: string; content: HandoutContent }
+
 export interface ShownHandout {
   /** Always with a new address. */
   put(handout: { id: string; name: string }, content: HandoutContent): void;
@@ -16,6 +19,8 @@ export interface ShownHandout {
   takeDown(): boolean;
   /** `view.id` is the address. The id and the name are for the DM only. */
   up(): { id: string; name: string; view: TableHandout } | null;
+  /** The one that is up, to put it up again later. */
+  now(): ReadyHandout | null;
   /** Null for unknown and dead addresses alike, and for a text. */
   picture(address: string): Buffer | null;
 }
@@ -51,6 +56,7 @@ export function createShownHandout(): ShownHandout {
       return wasUp;
     },
     up: () => shown && { id: shown.id, name: shown.name, view: view(shown.address, shown.content) },
+    now: () => shown && { id: shown.id, name: shown.name, content: shown.content },
     picture: (address) =>
       (shown?.address === address && shown.content.kind === 'picture' ? shown.content.jpeg : null),
   };

@@ -47,7 +47,7 @@ test('200 tokens in one change', async (t) => {
   for (let i = 0; i < 10; i += 1) {
     await ok(r.dm({
       name: 'token.add', mapId: r.mapId(), kind: 'monster', art: 'rat', text: `Rat ${i}`, label: '', size: 'tiny', count: 20,
-      near: { col: 5, row: 5 }, hp: 9,
+      near: { col: 5, row: 5 }, hp: 9, rules: null, player: null,
     }));
   }
   const { tokens } = r.view().open;

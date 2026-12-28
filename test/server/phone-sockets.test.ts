@@ -28,7 +28,7 @@ async function phones(t: TestContext, names: string[] = [], options?: Parameters
   for (const [i, text] of names.entries()) {
     const added = await dm.send({
       name: 'token.add', mapId: dm.dm.open.id, kind: 'player', art: 'fighter', text, label: '', size: 'medium', count: 1,
-      near: { col: 2 + (i % 12) * 3, row: 3 + Math.floor(i / 12) * 3 }, hp: null,
+      near: { col: 2 + (i % 12) * 3, row: 3 + Math.floor(i / 12) * 3 }, hp: null, rules: null, player: null,
     });
     assert.ok(added.ok, text);
   }
@@ -118,7 +118,7 @@ test('a view that did not change is not sent, and the numbers have no gaps', asy
   const mapId = p.dm.dm.open.id;
   assert.ok((await p.dm.send({ name: 'map.rename', mapId, text: 'Private' })).ok);
   const spy = await p.dm.send({
-    name: 'token.add', mapId, kind: 'monster', art: 'orc', text: 'spy', label: '', size: 'medium', count: 1, near: { col: 9, row: 9 }, hp: 5,
+    name: 'token.add', mapId, kind: 'monster', art: 'orc', text: 'spy', label: '', size: 'medium', count: 1, near: { col: 9, row: 9 }, hp: 5, rules: null, player: null,
   });
   assert.ok(spy.ok);
   await p.guest('10.0.0.2');
@@ -144,7 +144,7 @@ test('a player added in the dark is not told to guests, once another is known', 
   await sleep(200);
   const before = guest.messages.filter((m) => m.t !== 'beat').length;
   assert.ok((await p.dm.send({
-    name: 'token.add', mapId, kind: 'player', art: 'wizard', text: 'Secret', label: '', size: 'medium', count: 1, near: { col: 9, row: 9 }, hp: null,
+    name: 'token.add', mapId, kind: 'player', art: 'wizard', text: 'Secret', label: '', size: 'medium', count: 1, near: { col: 9, row: 9 }, hp: null, rules: null, player: null,
   })).ok);
   await sleep(200);
   assert.equal(guest.messages.filter((m) => m.t !== 'beat').length, before);

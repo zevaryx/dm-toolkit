@@ -129,7 +129,7 @@ for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
       switch (roll(24)) {
         case 0: case 1: {
           const kind = roll(3) ? 'player' : 'monster';
-          const result = await dm({ name: 'token.add', mapId, kind, art: 'goblin', text: kind === 'player' ? `P${names}x` : `Secret${names}x`, label: '', size: pick(['tiny', 'medium', 'large', 'huge'] as const) ?? 'medium', count: 1, near: any(), hp: 7 });
+          const result = await dm({ name: 'token.add', mapId, kind, art: 'goblin', text: kind === 'player' ? `P${names}x` : `Secret${names}x`, label: '', size: pick(['tiny', 'medium', 'large', 'huge'] as const) ?? 'medium', count: 1, near: any(), hp: 7, rules: null, player: null });
           if (kind === 'monster' && result.ok) secrets.add(`Secret${names}x`);
           names += 1;
           break;
@@ -253,7 +253,7 @@ for (const version of Array.from({ length: MIGRATIONS.length }, (_, i) => i + 1)
     const cookie = await join6(first.port);
     const dm = await openDm(first.port, cookie);
     const add = (text: string, near: Square): Promise<Result> => dm.send({
-      name: 'token.add', mapId: dm.dm.open.id, kind: 'player', art: 'fighter', text, label: '', size: 'medium', count: 1, near, hp: null,
+      name: 'token.add', mapId: dm.dm.open.id, kind: 'player', art: 'fighter', text, label: '', size: 'medium', count: 1, near, hp: null, rules: null, player: null,
     });
     assert.ok((await add('Kira', { col: 3, row: 3 })).ok);
     await first.close();
@@ -278,7 +278,7 @@ test('nonsense from a phone that plays: it moves nothing, and the app goes on', 
   const app = await startApp(t);
   const dm = await openDm(app.port, await join6(app.port));
   for (const [i, text] of ['Kira', 'Tom'].entries()) {
-    await dm.send({ name: 'token.add', mapId: dm.dm.open.id, kind: 'player', art: 'fighter', text, label: '', size: 'medium', count: 1, near: { col: 3 + i * 3, row: 3 }, hp: null });
+    await dm.send({ name: 'token.add', mapId: dm.dm.open.id, kind: 'player', art: 'fighter', text, label: '', size: 'medium', count: 1, near: { col: 3 + i * 3, row: 3 }, hp: null, rules: null, player: null });
   }
   let phone = await openPhone(app.port);
   await play(dm, phone, 'Kira');

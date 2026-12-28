@@ -8,7 +8,7 @@ import { newId } from './campaign.ts';
 import type { Db } from './db.ts';
 import type { Images } from './images.ts';
 import { createShownHandout } from './shown-handout.ts';
-import type { ShownHandout } from './shown-handout.ts';
+import type { HandoutContent, ReadyHandout, ShownHandout } from './shown-handout.ts';
 import { messageOf } from './store.ts';
 
 export type HandoutCommand = Extract<Command, { name: `handout.${string}` }>;
@@ -26,6 +26,15 @@ export interface HandoutDesk extends Pick<ShownHandout, 'up' | 'picture'> {
   refreshCode(): void;
   /** Reads the rows of another database. */
   reload(): void;
+  /** Reads the picture, so that `swap` need not wait. Shows nothing. */
+  prepare(handoutId: string): Promise<ReadyHandout | ErrorCode>;
+  /** As `swap` would put it up: how it is saved now. Null if it is gone. */
+  renewed(handout: ReadyHandout | null): ReadyHandout | null;
+  /**
+   * Puts this one up instead of what is up, and returns that, also if it is the code. Null, or one that is
+   * gone: nothing is up then. The same handout stays up as it is. The caller sends the views.
+   */
+  swap(next: ReadyHandout | null): ReadyHandout | null;
 }
 
 export interface HandoutDeskOptions {
@@ -85,15 +94,48 @@ export function createHandoutDesk(o: HandoutDeskOptions): HandoutDesk {
     if (o.isBusy()) return no('busy');
     const now = byId(handoutId);
     if (mine !== latest || !now) return no('stale');
-    if (now.text) {
-      shown.put(now, { kind: 'text', text: now.text.body });
-    } else {
-      if (!jpeg) return no('file-missing');
-      const { widthPx: w, heightPx: h } = now.picture;
-      shown.put(now, { kind: 'picture', w, h, turn: now.turn, jpeg });
-    }
+    const content = contentOf(now, jpeg);
+    if (!content) return no('file-missing');
+    shown.put(now, content);
     o.changed();
     return OK;
+  }
+
+  async function prepare(handoutId: string): Promise<ReadyHandout | ErrorCode> {
+    const row = byId(handoutId);
+    if (!row) return 'unknown-handout';
+    const { picture } = row;
+    const jpeg = picture && (await o.withJob(() => readPicture(picture.pictureId)));
+    const content = contentOf(row, jpeg);
+    return content ? { id: row.id, name: row.name, content } : 'file-missing';
+  }
+
+  function renewed(handout: ReadyHandout | null): ReadyHandout | null {
+    if (!handout) return null;
+    const { id, name, content } = handout;
+    if (content.kind === 'code') {
+      const code = o.code();
+      return code && { id, name, content: { kind: 'code', code } };
+    }
+    const row = byId(id);
+    const next = row && contentOf(row, content.kind === 'picture' ? content.jpeg : null);
+    return next ? { id, name: row.name, content: next } : null;
+  }
+
+  function swap(next: ReadyHandout | null): ReadyHandout | null {
+    latest += 1; // one that is still loading gives way
+    const before = shown.now();
+    const put = renewed(next);
+    if (!put) shown.takeDown();
+    else if (put.id !== before?.id) shown.put(put, put.content);
+    return before;
+  }
+
+  /** Null: the picture could not be read. */
+  function contentOf(row: HandoutRow, jpeg: Buffer | null): HandoutContent | null {
+    if (row.text) return { kind: 'text', text: row.text.body };
+    const { widthPx: w, heightPx: h } = row.picture;
+    return jpeg && { kind: 'picture', w, h, turn: row.turn, jpeg };
   }
 
   function putCode(code: QrCode): void {
@@ -117,7 +159,7 @@ export function createHandoutDesk(o: HandoutDeskOptions): HandoutDesk {
   }
 
   return {
-    up: shown.up, picture: shown.picture, takeDown,
+    up: shown.up, picture: shown.picture, takeDown, prepare, renewed, swap,
     all: () => ({ list, rows }),
     add: (handout) => save((sql) => addHandout(sql, handout)),
     refreshCode() {

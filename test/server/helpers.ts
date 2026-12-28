@@ -9,6 +9,7 @@ import { WebSocket } from 'ws';
 import { createApp } from '../../src/server/app.ts';
 import { deviceCookie } from '../../src/server/auth.ts';
 import type { App, AppOptions } from '../../src/server/app.ts';
+import { createNewPortraits } from '../../src/server/character-http.ts';
 import type { SessionOptions } from '../../src/server/session.ts';
 import type { PhoneRecord, PhonesFile } from '../../src/server/store.ts';
 import type {
@@ -27,6 +28,17 @@ export const testPhones = (saved: Partial<PhonesFile> = {}): SessionOptions['pho
   saved: { version: 1, table: TABLE_HASH, seen: false, phones: [], ...saved }, key: PHONE_KEY,
   store: { savePhonesNow: async (_file, commit) => commit(), savePhonesSoon: () => undefined },
   addresses: ['192.168.1.20'], port: () => 3000,
+});
+type Prep = Pick<SessionOptions, 'rules' | 'portraits' | 'newPortraits' | 'imports'>;
+/** For a session without an app: no rules, no portraits, and no campaign file that waits. */
+export const testPrep = (parts: Partial<Prep> = {}): Prep => ({
+  rules: { index: async () => null, entry: async () => null },
+  portraits: {
+    sync: async () => false, artFor: () => null, state: () => 'missing', get: () => null, forgetAll: () => undefined,
+  },
+  newPortraits: createNewPortraits(),
+  imports: { has: () => false, forget: async () => undefined, replace: async () => ({ ok: false, error: 'unknown-import' }) },
+  ...parts,
 });
 export const SCREEN: TableStatus = {
   screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready', handout: null,

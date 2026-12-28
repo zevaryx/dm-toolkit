@@ -25,6 +25,24 @@ export function focusMap(): void {
   el('map-focus').focus({ preventScroll: true });
 }
 
+/** The same after another map was opened, which takes no focus until its picture is there. */
+export function focusNewMap(): void {
+  const map = el('map-focus');
+  // A button that has just been hidden with its tab counts as focused until the next frame.
+  const isLost = (): boolean => {
+    const { activeElement } = document;
+    return activeElement === null || activeElement === document.body || activeElement.getClientRects().length === 0;
+  };
+  focusMap();
+  if (document.activeElement === map) return;
+  const observer = new MutationObserver(() => {
+    // Whatever the DM went to meanwhile keeps the focus.
+    if (isLost()) focusMap();
+    if (!isLost()) observer.disconnect();
+  });
+  observer.observe(el('viewport'), { attributes: true, attributeFilter: ['data-picture'] });
+}
+
 /** A held Enter presses a button again and again; this keeps the first press only. */
 export function ignoreHeldEnter(b: HTMLButtonElement): void {
   b.addEventListener('keydown', (e) => {

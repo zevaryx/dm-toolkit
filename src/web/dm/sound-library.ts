@@ -24,6 +24,8 @@ export interface SoundStore {
   /** What the server has just accepted, shown before the next list arrives. */
   patch(id: string, change: Partial<SoundInfo>): void;
   failed(): boolean;
+  /** The list is the one of the view, so what is not in it was deleted. */
+  isCurrent(): boolean;
   /** Fetches the list if it has changed. */
   load(again?: boolean): void;
 }
@@ -75,6 +77,7 @@ export function createSoundStore(ctx: DmContext, onChange: () => void): SoundSto
       onChange();
     },
     failed: () => hasFailed,
+    isCurrent: () => received !== undefined && received === ctx.view()?.sound.library,
     load(again = false) {
       if (loading || !ctx.live() || document.visibilityState === 'hidden') return;
       const now = ctx.view()?.sound.library;

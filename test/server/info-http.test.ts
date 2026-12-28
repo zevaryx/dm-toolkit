@@ -33,7 +33,7 @@ test('a note is saved on the version it started from, and a conflict writes noth
   const map = dm.dm.maps[0]?.id ?? '';
   const added = await dm.send({
     name: 'token.add', mapId: map, kind: 'monster', art: 'orc', text: 'boss', label: '', size: 'medium', count: 1,
-    near: { col: 1, row: 1 }, hp: null,
+    near: { col: 1, row: 1 }, hp: null, rules: null, player: null,
   });
   const token = (added.ok && added.id) || '';
   for (const [kind, id] of [['map', map], ['token', token]] as const) {

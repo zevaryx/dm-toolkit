@@ -416,7 +416,7 @@ async function largeMap(dm: DmClient): Promise<void> {
   for (let i = 0; i < 4; i += 1) {
     await dm.must({
       name: 'token.add', mapId, kind: 'monster', art: 'goblin', text: `Goblin ${i}`, label: `Gob ${i}`,
-      size: 'medium', count: 19, near: { col: 60 + i * 20, row: 80 }, hp: null,
+      size: 'medium', count: 19, near: { col: 60 + i * 20, row: 80 }, hp: null, rules: null, player: null,
     });
   }
   for (const { id } of dm.view().open.tokens) await dm.must({ name: 'token.shown', tokenId: id, shown: true });

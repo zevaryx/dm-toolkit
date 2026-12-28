@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
+import type { CharacterDetails } from '../../src/shared/character.ts';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import type { Command, Grid, TableView } from '../../src/shared/protocol.ts';
 import { SaveFailed, StorageLost } from '../../src/server/db.ts';
@@ -15,6 +16,11 @@ const starter = async (r: CampaignRig, starterId = 'cave'): Promise<string> =>
   ok(r.dm({ name: 'map.starter', starterId }));
 
 /** One of every command, with ids that suit the rig. */
+const NO_DETAILS: CharacterDetails = {
+  fullName: null, classLevel: null, ac: null, speed: null, passive: null,
+  abilities: { str: null, dex: null, con: null, int: null, wis: null, cha: null },
+};
+
 function everyCommand(r: CampaignRig): { [K in Command['name']]: Extract<Command, { name: K }> } {
   const mapId = r.mapId();
   const gridId = r.gridId();
@@ -39,8 +45,19 @@ function everyCommand(r: CampaignRig): { [K in Command['name']]: Extract<Command
     'map.grid': { name: 'map.grid', mapId, grid: HALF, drawLines: true },
     'map.delete': { name: 'map.delete', mapId },
     'token.add': {
-      name: 'token.add', mapId, kind: 'player', art: 'goblin', text: 'x', label: '', size: 'tiny', count: 1, near: at, hp: null,
+      name: 'token.add', mapId, kind: 'player', art: 'goblin', text: 'x', label: '', size: 'tiny', count: 1, near: at, hp: null, rules: null, player: null,
     },
+    'token.rules': { name: 'token.rules', tokenId, rules: { edition: '2024', id: 'm-goblin-warrior' } },
+    'token.portrait': { name: 'token.portrait', tokenId, portraitId: null, art: 'wizard' },
+    'character.save': { name: 'character.save', tokenId, details: NO_DETAILS, modifier: 0, hp: null },
+    'scene.add': { name: 'scene.add', text: 'x', mapId, handoutId: null, sound: null },
+    'scene.edit': { name: 'scene.edit', sceneId: 'none', text: 'x', mapId, handoutId: null, sound: null },
+    'scene.move': { name: 'scene.move', sceneId: 'none', beforeId: null },
+    'scene.delete': { name: 'scene.delete', sceneId: 'none' },
+    'scene.start': { name: 'scene.start', sceneId: 'none', leaveFight: null },
+    'scene.undo': { name: 'scene.undo', startId: 'none' },
+    'campaign.import': { name: 'campaign.import', importId: 'none' },
+    'campaign.import-forget': { name: 'campaign.import-forget', importId: 'none' },
     'token.edit': { name: 'token.edit', tokenId, text: 'x', label: '', size: 'tiny' },
     'token.shown': { name: 'token.shown', tokenId, shown: true },
     'token.condition': { name: 'token.condition', tokenId, condition: 'prone', on: true },

@@ -1,4 +1,5 @@
 /** Building blocks shared by the panels. */
+import { artUrl } from '../../shared/protocol.ts';
 import type { Condition, ErrorCode, TokenKind, TokenSize } from '../../shared/protocol.ts';
 import { announce, ignoreHeldEnter, setText } from './dom.ts';
 
@@ -36,6 +37,16 @@ const ERRORS: Errors = {
   'no-hp': 'No hit points yet. Set the maximum first.',
   'unknown-handout': 'This handout was deleted.',
   'bad-text': 'Enter a text.',
+  'unknown-rules': 'This entry is not in the rules of this app.',
+  'unknown-portrait': 'The portrait is not there any more. Choose it again.',
+  'unknown-scene': 'This scene was deleted.',
+  'two-videos': 'Only one YouTube video can play at a time.',
+  'fight-running': 'A fight is running on the map at the table.',
+  'unknown-import': 'The file is not there any more. Choose it again. Nothing was changed.',
+  'no-space': 'Not enough free disk space on the computer running the app. Nothing was changed.',
+  'backup-failed':
+    'The backup could not be made, so nothing was imported. Free some disk space, then try again. Nothing was changed.',
+  'import-failed': 'The import failed. Your campaign is as it was. Nothing was changed.',
 };
 
 export function errorText(error: ErrorCode | 'lost', special: Errors = {}): string {
@@ -76,6 +87,7 @@ const ICONS = {
   screen: 'M3 5h18v11H3zM8 20h8M12 16v4',
   here: 'M12 21s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12zM12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
   upload: 'M12 16V4M7 9l5-5 5 5M4 15v5h16v-5',
+  download: 'M12 4v12M7 11l5 5 5-5M4 15v5h16v-5',
   picture: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01',
   grid: 'M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16',
   edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3',
@@ -95,6 +107,7 @@ const ICONS = {
   road: 'M9 4L4 20M15 4l5 16M12 5v2M12 11v2.5M12 17.5V20',
   temple: 'M3 9l9-5 9 5zM5 9v9M10 9v9M14 9v9M19 9v9M3 20h18',
   note: 'M5 3h10l4 4v14H5zM15 3v4h4M8.5 12h7M8.5 16h5',
+  book: 'M12 6c-2-1.5-5-2-9-2v14c4 0 7 .5 9 2 2-1.5 5-2 9-2V4c-4 0-7 .5-9 2zM12 6v14',
   damage: 'M20 4L9 15M20 4h-4L7 13M20 4v4l-9 9M5 12l7 7M8.5 15.5L4 20',
   heal: 'M12 20C6 15.5 3 12.5 3 8.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 9 1.8c0 3.7-3 6.7-9 11.2zM12 9.5v5M9.5 12h5',
   erase: 'M8 5h13v14H8l-6-7zM11.5 9l6 6M17.5 9l-6 6',
@@ -347,7 +360,7 @@ export function tokenArt(): Art {
   return {
     element,
     set(art, kind, faded) {
-      const address = `/art/${art}.svg`;
+      const address = artUrl(art);
       if (image.getAttribute('src') !== address) image.src = address;
       element.dataset['kind'] = kind;
       element.toggleAttribute('data-faded', faded);

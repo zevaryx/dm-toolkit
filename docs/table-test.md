@@ -1,6 +1,6 @@
 # Table test
 
-Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase 2, steps 13 to 20 try phase 3 (sound), steps 21 to 27 try phase 4 (fights, handouts and notes), and steps 28 to 38 try phase 5 (player phones, and text for a TV). Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
+Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase 2, steps 13 to 20 try phase 3 (sound), steps 21 to 27 try phase 4 (fights, handouts and notes), steps 28 to 38 try phase 5 (player phones, and text for a TV), and steps 39 to 43 try phase 6 (characters, portraits, scenes and the campaign file). Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
 
 **Before you start**
 
@@ -13,6 +13,7 @@ Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase
 - For steps 13 to 20, also have internet access, a YouTube link added on the **Sound** tab (**Add sound**), and the speakers you play with, if you use any.
 - For steps 21 to 27, also have a revealed map at the table with two players and two monsters on it, and a YouTube link added on the **Sound** tab.
 - For steps 28 to 38, also have a revealed map at the table with a player token for each player, at least two players with their own phones, an iPhone on iOS 16 if someone has one, and a mouse on the table computer.
+- For steps 39 to 43, also have your own character on D&D Beyond (exported with **Manage**, then **Export to PDF**), two maps with grids, a player token, a music and an ambience sound, a handout, an approved player phone, and a second computer with the app installed.
 
 ## 1. Laptop and phones open the app
 
@@ -343,6 +344,46 @@ Nobody has yet judged by ear whether these are good enough.
 
 **If it fails, write down:** which text was wrong and what else was on screen.
 
+## 39. Your own D&D Beyond PDF
+
+**Do:** In **Tokens**, press **Add token**, then **Choose a PDF**, and choose your character's PDF. Compare every field with the character on D&D Beyond, then press **Add**. Give the token some damage. Change something on D&D Beyond that raises the maximum hit points, export again, open **Character** and use **Update from a PDF**.
+
+**Expect:** Every field matches, or is empty and says `Not found in the PDF.` A name over 12 characters is shortened. The update lists only what changed. After **Update** the same damage is still taken.
+
+**If it fails, write down:** each wrong or missing field, with what D&D Beyond shows and what the app shows, the class or classes and level, and any message. The PDF helps, if you may share it.
+
+## 40. A portrait on two phones
+
+**Do:** On an iPhone and on an Android phone, as DM, open a player in **Tokens**, press **Change picture**, then **Choose a portrait**. Take a photo, or choose one taken with the phone on its side. Drag and pinch it under the round window and press **Use this**. Look at the token at the table and on the player's phone.
+
+**Expect:** The picture moves and zooms with your fingers, and the page does not scroll instead. The table and the phone show the same part you chose, the right way up, within a few seconds.
+
+**If it fails, write down:** which phone and browser, how you held it, the file type, what each screen showed and any message.
+
+## 41. Start a scene
+
+**Do:** Prepare two scenes on your two maps, each with other music and ambience, and one with a handout (see [Scenes](../README.md#scenes)). Show the first map at the table with the player token on it. From a phone, press **Start** on the second scene. Watch the table and the player's phone, and listen.
+
+**Expect:** One tap changes the map within about a second, with no half-changed picture first. The player came along, to a sensible place. The sound fades from the old mix to the new one. The handout, if the scene has one, goes up. The player's phone follows, without showing the scene's name.
+
+**If it fails, write down:** what was slow or wrong on the table, the phone and the DM page, the message after the start, and what you heard.
+
+## 42. Undo a scene start
+
+**Do:** Start the other scene, then press **Undo** in the message. Do it once more, and this time wait until the message has gone, then use **Undo** at the top of the **Scenes** list.
+
+**Expect:** Both times the earlier map, sound and handout come back at the table, and the players who came along leave the new map.
+
+**If it fails, write down:** which **Undo** you pressed, what did not come back and any message.
+
+## 43. Export on one computer, import on another
+
+**Do:** On the laptop, open **Setup** and press **Export campaign**. Copy the file to the second computer, start the app there, open its DM page and press **Import campaign**, then **Replace**. Open each map, look at the characters, portraits, notes and handouts, and start a scene with a table page and a player phone connected to the second computer. Then restore the backup marked `Before import`.
+
+**Expect:** The counts in the question match your campaign. Everything listed above is there, and the scene plays its sounds. The phone has to join and be approved. After the restore, the second computer shows its own campaign again.
+
+**If it fails, write down:** both computers' systems, the size of the file, what was missing or different, and any message.
+
 ## Results
 
 Copy this and fill it in.
@@ -401,6 +442,11 @@ iPhone and browser:
 37. Large map on a slow phone:       pass / fail - seconds
     Pi after a power cut:            pass / fail -
 38. Text once, upright, for a TV:    pass / fail - TV or projector
+39. Your own D&D Beyond PDF:         pass / fail - fields wrong
+40. Portrait on two phones:          pass / fail - Android    iPhone
+41. Start a scene:                   pass / fail -
+42. Undo a scene start:              pass / fail -
+43. Export and import:               pass / fail - file size
 
 Notes:
 ```

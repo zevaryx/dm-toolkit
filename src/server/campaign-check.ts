@@ -4,13 +4,13 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { isGoodGrid } from '../shared/grid.ts';
 import { cleanTags, cleanText, isSavedName } from '../shared/parse.ts';
-import { INFO_LIMITS, LIMITS, SOUND_LIMITS } from '../shared/protocol.ts';
+import { INFO_LIMITS, LIMITS, RULES_ID, SOUND_LIMITS } from '../shared/protocol.ts';
 import { decodeSet, encodeSet } from '../shared/squares.ts';
 import { snapCentre } from '../shared/table-view.ts';
 import { readHandouts } from './campaign-handouts.ts';
 import { fitsOnMap, readCampaign, readMaps, readState, readTokenInfo, readTokens } from './campaign.ts';
 import type { MapRow, TokenInfo, TokenRow } from './campaign.ts';
-import { text } from './rows.ts';
+import { int, intOrNull, text, textOrNull } from './rows.ts';
 import { MAX_DURATION_MS } from './sound-format.ts';
 import { readSettings, readSounds } from './sound-library.ts';
 import type { SoundRow, SoundSource } from './sound-library.ts';
@@ -23,6 +23,7 @@ const ID_COLUMNS = [
   ['campaign', 'id'], ['map', 'id'], ['map', 'picture_id'], ['map', 'grid_id'], ['token', 'id'],
   ['fight', 'id'], ['fight_entry', 'id'], ['note', 'version'],
   ['handout', 'id'], ['handout', 'picture_id'], ['handout', 'version'],
+  ['token', 'portrait_id'], ['scene', 'id'], ['scene', 'music_id'],
 ] as const;
 
 /** True if the source names something that may be played or put into a path. */
@@ -55,19 +56,22 @@ function checkMap({ name, picture, play }: MapRow): void {
   must(snapped.x === centre.x && snapped.y === centre.y, 'a table view');
 }
 
-function checkToken(token: TokenRow, { play }: MapRow): void {
-  const isPlayer = token.kind === 'player';
-  must(isSavedName(token.name, isPlayer ? LIMITS.name : LIMITS.privateName), 'a token name');
-  must(isSavedName(token.label, LIMITS.name, 0), 'a token label');
-  must(!isPlayer || token.label === token.name, 'the label of a player');
-  must(ART.test(token.art), 'a token picture');
+function checkPlace(token: TokenRow, { play }: MapRow): void {
   must(play !== null && fitsOnMap(play.grid, token.at, token.size), 'the place of a token');
 }
 
 const isIn = (value: number, min: number, max: number): boolean => value >= min && value <= max;
 
-/** What a token has on every map, and on none. */
-function checkTokenInfo({ hp, modifier }: TokenInfo): void {
+/** What a token has on every map, and on none. Reading it has checked its size and conditions. */
+function checkToken({ kind, name, label, art, conditions, rules, hp, modifier }: TokenInfo): void {
+  const isPlayer = kind === 'player';
+  must(isSavedName(name, isPlayer ? LIMITS.name : LIMITS.privateName), 'a token name');
+  must(isSavedName(label, LIMITS.name, 0), 'a token label');
+  must(!isPlayer || label === name, 'the label of a player');
+  must(ART.test(art), 'a token picture');
+  must(new Set(conditions).size === conditions.length, 'the conditions of a token');
+  // An entry that the app does not know is fine: it says so.
+  must(rules === null || RULES_ID.test(rules.id), 'a stat block');
   must(isIn(modifier, INFO_LIMITS.minModifier, INFO_LIMITS.maxModifier), 'a modifier');
   if (!hp) return;
   must(isIn(hp.max, 1, INFO_LIMITS.hp) && isIn(hp.now, 0, hp.max) && isIn(hp.temp, 0, INFO_LIMITS.hp), 'hit points');
@@ -108,6 +112,37 @@ function checkTexts(sql: DatabaseSync): void {
   }
 }
 
+function checkCharacters(sql: DatabaseSync): void {
+  for (const row of sql.prepare(`SELECT character.*, token.kind
+      FROM character JOIN token ON token.id = character.token_id`).all()) {
+    must(row.kind === 'player', 'the details of a monster');
+    for (const [column, most] of [
+      ['full_name', LIMITS.fullName], ['class_level', LIMITS.classLevel], ['speed', LIMITS.speed],
+    ] as const) {
+      const words = textOrNull(row, column);
+      must(words === null || isSavedName(words, most), 'the details of a player');
+    }
+  }
+}
+
+/** The sounds of a scene need not be in the library: those that are not are left out and counted. */
+function checkAmbience(value: string): void {
+  const ids: unknown = JSON.parse(value);
+  must(Array.isArray(ids) && ids.length <= LIMITS.sceneAmbience && new Set(ids).size === ids.length &&
+    ids.every((id: unknown) => typeof id === 'string' && ID.test(id)), 'the sounds of a scene');
+}
+
+function checkScenes(sql: DatabaseSync): void {
+  const rows = sql.prepare('SELECT * FROM scene ORDER BY place').all();
+  must(rows.length <= LIMITS.scenes, 'too many scenes');
+  rows.forEach((row, i) => {
+    must(row.place === i, 'the order of the scenes');
+    must(isSavedName(text(row, 'name'), LIMITS.sceneName), 'the name of a scene');
+    checkAmbience(text(row, 'ambience'));
+    for (const column of ['music_volume', 'ambience_volume']) must((intOrNull(row, column) ?? 0) % 10 === 0, 'a volume');
+  });
+}
+
 function checkSound({ id, name, group, tags, source }: SoundRow): void {
   must(ID.test(id), 'an id');
   must(isSavedName(name, SOUND_LIMITS.name), 'a sound name');
@@ -134,8 +169,8 @@ async function checkFile(path: string): Promise<void> {
   must(info !== null && info.isFile() && info.size > 0, 'a picture file is missing');
 }
 
-/** Throws, with the reason, unless the app can work with everything in this database. */
-export async function checkCampaign(sql: DatabaseSync, dataDir: string): Promise<void> {
+/** Everything that needs no file. Also run on an import, before its files are unpacked. */
+export function checkRows(sql: DatabaseSync): void {
   must(quickCheck(sql), 'it is damaged');
   must(sql.prepare('PRAGMA foreign_key_check').get() === undefined, 'its parts do not match');
   must(sql.prepare('SELECT count(*) AS n FROM campaign').get()?.n === 1, 'it has no campaign');
@@ -144,13 +179,19 @@ export async function checkCampaign(sql: DatabaseSync, dataDir: string): Promise
       must(typeof row.id === 'string' && ID.test(row.id), 'an id');
     }
   }
+  // Before a map is read, since that makes room for all its squares.
+  for (const row of sql.prepare('SELECT cols, rows FROM map WHERE grid_id IS NOT NULL').all()) {
+    must(isIn(int(row, 'cols'), 1, LIMITS.squares) && isIn(int(row, 'rows'), 1, LIMITS.squares), 'the size of a map');
+  }
   checkSounds(sql);
   for (const { id } of sql.prepare('SELECT id FROM token').all()) {
     const token = typeof id === 'string' ? readTokenInfo(sql, id) : null;
-    if (token) checkTokenInfo(token);
+    if (token) checkToken(token);
   }
   checkFight(sql);
   checkTexts(sql);
+  checkCharacters(sql);
+  checkScenes(sql);
   const maps = readMaps(sql);
   const { tableMapId } = readCampaign(sql);
   must(maps.length <= LIMITS.maps, 'too many maps');
@@ -159,9 +200,21 @@ export async function checkCampaign(sql: DatabaseSync, dataDir: string): Promise
     checkMap(map);
     const tokens = readTokens(sql, map.id);
     must(tokens.length <= LIMITS.tokensOnMap, 'too many tokens');
-    for (const token of tokens) checkToken(token, map);
-    const folder = join(dataDir, 'pictures', map.picture.pictureId);
-    for (const file of ['original', 'picture.jpg', 'thumb.jpg']) await checkFile(join(folder, file));
-    if (map.play) await checkFile(join(folder, `${map.play.gridId}.tiles`));
+    for (const token of tokens) checkPlace(token, map);
   }
+}
+
+/** The pictures of the maps. Of all others the app can say that they are missing. */
+export async function checkFiles(sql: DatabaseSync, dataDir: string): Promise<void> {
+  for (const { picture, play } of readMaps(sql)) {
+    const folder = join(dataDir, 'pictures', picture.pictureId);
+    for (const file of ['original', 'picture.jpg', 'thumb.jpg']) await checkFile(join(folder, file));
+    if (play) await checkFile(join(folder, `${play.gridId}.tiles`));
+  }
+}
+
+/** Throws, with the reason, unless the app can work with everything in this database. */
+export async function checkCampaign(sql: DatabaseSync, dataDir: string): Promise<void> {
+  checkRows(sql);
+  await checkFiles(sql, dataDir);
 }

@@ -13,11 +13,15 @@ A two-screen toolkit for in-person D&D: the DM controls the game from a laptop o
 - Runs initiative and turns, and keeps track of hit points. See [Run a fight](#run-a-fight).
 - Keeps your notes on maps and tokens. See [Notes](#notes).
 - Shows handouts (a picture or a short text) at the table. See [Handouts](#handouts).
+- Looks up monsters, spells, conditions and items in the free rules, and adds monsters from them. See [Rules](#rules).
+- Reads a player's character from D&D Beyond's PDF export, and gives player tokens a portrait. See [Characters](#characters).
+- Starts a prepared scene (a map, its sound and a handout) with one tap. See [Scenes](#scenes).
+- Takes your campaign to another computer in one file. See [Campaign file](#campaign-file).
 - Saves every change, and makes backups you can go back to.
 - Fits the picture to your table (**Table fit**) and checks whether the table computer is fast enough (**Load test**). Both are in the **Setup** tab.
 - Reconnects by itself after a Wi-Fi drop or a sleeping phone.
 
-**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. Phase 4 (fights, notes and handouts) and phase 5 (player phones) have not been tried on real devices yet. The [table test](docs/table-test.md) is the checklist for trying these at your table.
+**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. Phase 4 (fights, notes and handouts) and phase 5 (player phones) have not been tried on real devices yet. The same goes for phase 6 (rules, characters, portraits, scenes and the campaign file). Reading a D&D Beyond PDF was tried with one real export from 2024. The [table test](docs/table-test.md) is the checklist for trying these at your table.
 
 ## What you need
 
@@ -90,7 +94,7 @@ A new install starts with the sample map at the table, fully revealed, with no t
 
 1. **Add a map.** In **Maps**, press **Add map**. Either press **Add** next to a starter map, or press **Upload a picture**, choose the file and press **Upload**.
 2. **Set the grid** (your own pictures only). The app asks `Does the picture have squares drawn on it?` Press **Yes, match them** or **No, or I know how many**, follow the steps, then press **Save**. A file name with the size in it, such as `cave 40x22.png`, can skip to the last step. To do this later, use **More**, then **Grid**.
-3. **Add tokens.** Press **Open** on the map if it is not already open. In **Tokens**, press **Add token**, choose **Player** or **Monster**, fill in the form and press **Add**. Drag each token into place. New monsters are hidden: tap one with the **Move** tool and press **Show to players** when the time comes.
+3. **Add tokens.** Press **Open** on the map if it is not already open. In **Tokens**, press **Add token**, choose **Player** or **Monster**, fill in the form and press **Add**. Drag each token into place. New monsters are hidden: tap one with the **Move** tool and press **Show to players** when the time comes. You can also add [monsters from the rules](#add-monsters) and [characters from D&D Beyond](#add-a-player).
 4. **Reveal the start area.** A new map is completely hidden. Choose **Areas**, drag a box over some squares and press **Reveal**. **Hide** covers them again.
 5. **Show it at the table.** In **Maps**, press **Show at table** next to the map, then **Show**.
 6. **Players move.** At the table computer, a player clicks their token and then clicks a square, or drags it. The first time, [allow the table's mouse](#the-tables-mouse). Players can also use [their phones](#player-phones). Monsters cannot be moved either way. To stop players moving, untick **Players can move their tokens** in **Tokens**.
@@ -98,6 +102,32 @@ A new install starts with the sample map at the table, fully revealed, with no t
 8. **Keep marker lines lined up.** Choose **Table** to move what the table shows or change its scale. Before drawing on the table with a marker, press **Lock table view**. It stops the map, position and scale at the table from changing until you unlock it.
 
 The table view moves in whole squares. If you move it away and back at the same scale, the squares land on your marker lines again.
+
+## Scenes
+
+A scene is a map, and if you like a sound mix and a handout, ready to start with one tap. Players do not see scene names.
+
+### Prepare a scene
+
+1. Make the map ready: tokens, hidden areas and, for the table view, show it at the table before the players come.
+2. Open **Maps**, choose **Scenes** at the top and press **Add scene**.
+3. Choose the **Map**. Type a **Name**, or keep the map's name.
+4. Under **Sound**, keep **Leave as it is**, or choose **Change it** and pick **Music**, **Ambience** and their volumes. For each ambience sound, choose it and press **Add**. **Use what is playing now** fills these in.
+5. Choose a **Handout** if you want one, and press **Save**.
+
+A scene does not copy its map. Tokens, notes, hidden areas and the table view belong to the map, so two scenes on one map share them.
+
+### Start a scene
+
+Press **Start** next to it. The map goes to the table and opens on your device, the sound changes, and the scene's handout goes up. Any other handout, or the code for phones, comes down. Effects are left alone.
+
+- **Players come along.** Those on the map at the table join the new map. If no player is there, all players come. A player who already has a place on the scene's map stays there, so you can set where they begin.
+- **Monsters are not reset.** Starting a scene again leaves them where they are, with their hit points.
+- **Undo** brings back the map, sound and handout from before. It is in the message after the start, and at the top of the **Scenes** list until another map goes to the table or the app restarts. If the same scene was started twice, it goes back to before the first start. Players may already have seen the new map.
+- **A fight is running** on the map that would leave the table: the app asks first. Press **Start** to go on. The fight is kept.
+- **Start is off** while the table view is locked, unless the scene's map is already at the table. Press **Unlock table view** at the top of the list. It is also off when the map has no grid or was deleted, and during **Table fit** and the load test.
+
+To change a scene, press **More**, then **Edit**, **Open map**, **Up**, **Down** or **Delete**. Deleting a scene keeps its map, tokens and sounds. You can have up to 100 scenes.
 
 ## Player phones
 
@@ -210,7 +240,7 @@ At the table, four arrowheads point at the token whose turn it is. Words such as
 
 ### Hit points
 
-Hit points are optional. Type them in **Hit points** when you add a token. For a token you already have, tap it with the **Move** tool, press **Hit points**, type the maximum and press **Set maximum**.
+Hit points are optional. Type them when you add a token (**Hit points** for a monster, **Maximum hit points** for a player). For a token you already have, tap it with the **Move** tool, press **Hit points**, type the maximum and press **Set maximum**.
 
 - **Damage or heal.** Press the creature's row in **Initiative**, or tap its token and press **Hit points**. Type the number, then press **Damage** or **Heal**. **Temporary** gives temporary hit points.
 - **Several at once.** Press **Several tokens** (in **Tokens** or **Initiative**). Tick who is hit, press **Half** for those who take half, then press **Hit points for …**.
@@ -218,6 +248,57 @@ Hit points are optional. Type them in **Hit points** when you add a token. For a
 - **At 0** nothing happens by itself. On the **Hit points** screen, **Take out** takes a creature out of the fight.
 
 Players never see the numbers. To let them see the word `Bloodied` on tokens at half their hit points or fewer, open **Setup** and switch on **Show Bloodied to players**. It is off to begin with.
+
+## Rules
+
+Press the **Rules** button (a book) at the top right of the DM page. It holds the monsters, spells, conditions and items of the [two free rules documents](#rules-texts), not everything from the books. It needs no internet. Only you see it.
+
+Type in **Find by name**, or pick a kind under **Show**, and tap an entry. **Close** takes you back to where you were.
+
+The app shows the 2024 rules. For 2014, open **Setup** and change **Rules edition**. Monsters you already added keep their edition.
+
+**During a fight:**
+
+- **Stat block:** tap the monster with the **Move** tool and press **Stat block**. Or press its row in **Initiative**, then **Stat block**. A note on the monster is at the top of the stat block.
+- **Conditions:** press the creature's row in **Initiative**, then the condition, such as **Prone**.
+
+### Add monsters
+
+1. Set the grid of the map first.
+2. Find the monster in **Rules** and press **Add to map**. Or, in **Add token**, choose **Monster** and press **Choose from the rules**.
+3. Set **How many** (up to 20) and press **Add**. The hit points are filled in with the average. You can change them.
+4. Drag the monsters into place. They are hidden from players.
+
+**A monster you added by hand** has no stat block. In **Tokens**, press it, then **Stat block**. Find the entry and press **Use this**. Monsters with the same name on that map, such as `Goblin 1` and `Goblin 2`, all get it. Their hit points do not change. To pick another, press **Change stat block** at the end of the stat block.
+
+## Characters
+
+A player token can hold the character's details: class and level, armor class, speed, initiative, passive Perception, abilities and maximum hit points. Only you see them. Players see the name and the picture.
+
+### Add a player
+
+1. On D&D Beyond, open the character and choose **Manage**, then **Export to PDF**.
+2. In **Tokens**, press **Add token**. Press **Choose a PDF** and choose that file.
+3. Check what was filled in. Type anything marked `Not found in the PDF.`, or leave it empty.
+4. Press **Add**.
+
+Only **Name** is required, and it can have 12 characters. A longer one is shortened, so check it: players see it. The app does not keep the PDF. You can also skip the PDF, type the name and open **More details**.
+
+### Look up or update a character
+
+In **Tokens**, press the player, then **Character**. From the **Hit points** screen, **Character** opens it too.
+
+- **Edit** changes the details. For a player without details, press **Type them** or **Choose a PDF**.
+- **After a level up,** export a new PDF and press **Update from a PDF**. Untick what you want to keep, then press **Update**. The damage taken stays: if the maximum rises by 8, the current hit points rise by 8 too. A player at 0 stays at 0. Name and picture do not change.
+
+### Portraits
+
+A portrait is your own picture in place of a starter picture. Players see it at the table and on their phones.
+
+- **For a new player,** press **Choose a portrait** in **Add token**. After a PDF, press **Change picture** first.
+- **For a player you have,** press the player in **Tokens**, then **Change picture**, then **Choose a portrait**.
+
+Drag the picture under the round window, zoom with **Zoom in**, **Zoom out** or two fingers, and press **Use this**. Only the part in the window is kept.
 
 ## Notes
 
@@ -441,7 +522,7 @@ If the laptop's address changes, make the certificate again.
 
 - The DM page needs the join code.
 - The table page needs **no code**. Anyone on your Wi-Fi can open it and see what players see. Only the screen you [allowed](#the-tables-mouse) can move player tokens. While an extra table page is open, table fit and the load test do not work.
-- The player page needs the code for phones and your **Approve**. Anyone who sees the code can ask to join, and is told the names and pictures of the characters on the list, and which of them have a phone. They see nothing of the map before you approve them.
+- The player page needs the code for phones and your **Approve**. Anyone who sees the code can ask to join, and is told the names and pictures (also portraits) of the characters on the list, and which of them have a phone. They see nothing of the map before you approve them.
 - An approved phone gets what the table page shows of the map, the tokens and the turn, for the whole revealed map. While a handout is up it is told only that, and gets no map.
 - Traffic to phones is **not encrypted**, also with HTTPS on. Someone with the skill, on your Wi-Fi, could copy a phone's sign-in, see what that phone sees and move its character. **Remove** the phone to stop them. It gives them no DM access.
 - Hidden areas and hidden tokens are never sent to the table page or to phones. A token standing even partly in a hidden area is not sent either. Players can still see the shape of the hidden areas and the map's size in squares, and hiding something does not make them forget it.
@@ -452,7 +533,9 @@ If the laptop's address changes, make the certificate again.
 - Hit points, initiative numbers, the order, the round and notes are never sent to the table page or to phones. The one exception is the word `Bloodied`, if you switch it on.
 - The table page and phones are not told about a hidden creature's turn. Players may still guess from a long wait, or when the turn mark goes and no new one appears. A player's token that they have seen before still gets the turn words if it moves out of sight, unless you hide it from players.
 - The table page gets only the handout that is up, never its name. Anyone who opens the table page can see it. The copy of a photo sent to the table does not include where or when it was taken. The original stays on the laptop.
-- Map names, sound names, handout names and monsters' private names are shown only on the DM page. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read them and other DM traffic, including notes and hidden things.
+- The table page and phones get a player's portrait only where they get that player's token or name. The copy they get does not include where or when a photo was taken. A screen or phone that was given a portrait can fetch it again until you change it, delete the player, restore a backup, import a campaign or restart the app.
+- Rules, stat blocks, character details, scene names and campaign files are never sent to the table page or to phones. A scene start shows them the map, sound and handout, as if you had changed each yourself.
+- Map names, scene names, sound names, handout names and monsters' private names are shown only on the DM page. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read them and other DM traffic, including notes, character details and hidden things.
 
 ## Your data
 
@@ -460,8 +543,8 @@ The app saves each change as you make it, in the `data` folder inside `dm-toolki
 
 | Name | Holds |
 |---|---|
-| `campaign.db` | Maps, tokens, hidden areas, hit points, the fight, notes, handouts, what the table shows, and the sound library |
-| `pictures` | Map and handout pictures |
+| `campaign.db` | Maps, tokens, hidden areas, hit points, the fight, notes, handouts, character details, scenes, what the table shows, and the sound library |
+| `pictures` | Map and handout pictures, and portraits |
 | `sounds` | Sound files you uploaded |
 | `backups` | Backups |
 | `state.json` | Table fit, the direction of the table's text, last load test result |
@@ -472,11 +555,11 @@ None of this is encrypted.
 
 ### Backups and restore
 
-A backup holds your maps, tokens, hidden areas, hit points, notes, the fight and your handouts at one moment, but not the handout pictures. The app makes one before a restore and before an update that changes saved data. To make one yourself, open **Setup** and press **Make backup now**. It does not make them on a timer.
+A backup holds your maps, tokens, hidden areas, hit points, notes, the fight, your handouts, character details and scenes at one moment, but not the handout pictures or portraits. The app makes one before a restore, before an import and before an update that changes saved data. To make one yourself, open **Setup** and press **Make backup now**. It does not make them on a timer.
 
 Sound files are not copied into backups. Restoring a backup stops all sound and keeps your current sound library. A sound you added since the backup stays, and a deleted one does not come back. (The one exception: if the current data is too damaged to read, you get the backup's library.)
 
-Backups use the map and handout pictures in `data/pictures` and are on the same laptop. Restoring takes down any handout. To protect against a lost or broken laptop, stop the app and copy the whole `data` folder somewhere else.
+Backups use the map and handout pictures and portraits in `data/pictures` and are on the same laptop. Restoring takes down any handout. To protect against a lost or broken laptop, stop the app and copy the whole `data` folder somewhere else.
 
 To go back, press **Restore** next to a backup in **Setup** (unlock the table view first). Table fit, the direction of the table's text, signed-in devices and approved phones do not change. A phone whose character is not in the backup picks again.
 
@@ -489,9 +572,35 @@ npm start -- --restore 2026-05-03T19-40-12-345Z.made-by-you.db
 
 `latest` means the newest backup, not counting those made before a restore. The second form takes a file name from `data/backups`. The command restores and stops, so run `npm start` afterwards. It keeps a copy of the current data first.
 
+### Campaign file
+
+One file takes your campaign to another computer. It is under **Campaign file** in **Setup**.
+
+| In the file | Not in the file |
+|---|---|
+| Maps, hidden areas, tokens and hit points | Sounds that no scene uses |
+| Characters and portraits | Backups |
+| Notes, handouts, scenes and the fight | Table fit and the direction of the table's text |
+| Sounds that your scenes use (YouTube sounds as links) | Signed-in devices, approved phones and the allowed table screen |
+
+**The file is private and not encrypted.** It holds your private names and notes, and photos of maps may say where they were taken. Give it only to someone who may read all that. Anyone signed in as DM can export it. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read the file while it is sent.
+
+**Export:** press **Export campaign**. Your browser saves a file named like `campaign-2026-12-28.dmtoolkit`. A map whose picture is missing is left out, and the page says so.
+
+**Import,** on the other computer (start the app there first):
+
+1. Unlock the table view. In **Setup**, press **Import campaign** and choose the file. On a phone, keep it unlocked until the upload ends.
+2. Read the question and press **Replace**. This replaces your whole campaign, stops sound, and may change the map at the table. **Keep current** changes nothing.
+3. Wait for `Campaign imported.` Changes are off meanwhile. **Cancel** stops it, also on another DM device. Unless it was too late, nothing is changed then.
+
+- **To go back,** press **Restore** next to the backup marked `Before import`.
+- **Your sounds stay.** Sounds in the file are added to them. If the library is full, the page says how many were left out.
+- **Players with phones** pick their character again and you approve them, unless the phone was approved for this same campaign on this computer.
+- **A file made by a newer version of the app** is refused. [Update the app](#update-from-an-earlier-phase) on this computer, then try again.
+
 ### Free up space
 
-The app never deletes backups. A deleted map's or handout's picture stays on disk while a backup still uses it. A deleted sound's file stays in `data/sounds` while a backup still names it. To free space, stop the app, delete the backups you no longer need from `data/backups`, and delete any `data/unreadable-…` folders. These hold copies of old or damaged data kept during a restore, and while one exists no old pictures or sounds are removed. Then start the app, which removes the unused files. What you delete cannot be brought back.
+The app never deletes backups. A deleted map's or handout's picture, an old portrait, and the pictures of a campaign that an import replaced stay on disk while a backup still uses them. A deleted sound's file stays in `data/sounds` while a backup still names it. To free space, stop the app, delete the backups you no longer need from `data/backups`, and delete any `data/unreadable-…` folders. These hold copies of old or damaged data kept during a restore, and while one exists no old pictures or sounds are removed. Then start the app, which removes the unused files. What you delete cannot be brought back.
 
 ### Reset
 
@@ -499,14 +608,17 @@ Stop the app (Ctrl+C), then delete the `data` folder. This removes everything, i
 
 If the app cannot read `state.json`, `devices.json` or `phones.json`, it renames it to end in `.bad`, says so in the terminal, and starts without it.
 
-## Picture limits
+## Limits
 
-- PNG, JPEG or WebP, up to 30 MB.
+- Map pictures, handout pictures and portraits: PNG, JPEG or WebP, up to 30 MB.
 - Up to 12000 pixels on the longest side, and 100 million pixels in total.
 - A grid can be up to 200 x 200 squares.
 - Up to 100 maps, and 200 tokens on one map.
 - Handout pictures have the same file types and size limits. Up to 200 handouts.
 - A note can have up to 5,000 characters.
+- Up to 100 players, and 100 scenes.
+- A character PDF: up to 20 MB.
+- A campaign file: up to 2 GB. To import it, the laptop needs about twice its size in free disk space, plus 500 MB.
 
 ## Troubleshooting
 
@@ -517,6 +629,10 @@ Nothing on it is revealed yet. New maps start hidden, and changing a map's grid 
 **"Changes cannot be saved."**
 
 Free some disk space on the laptop, then try the change again. The warning goes once a change is saved. Adding a map or setting a grid also needs at least 500 MB free.
+
+**"The upload stopped. Try again."** (importing a large campaign file)
+
+An upload must finish within 10 minutes. Open the DM page on the laptop itself and import the file there.
 
 **"The saved campaign is in use."**
 
@@ -585,6 +701,16 @@ An iPhone may warn about plain HTTP. Set up [HTTPS](#optional-https). If you alr
 **"Port 3000 is already in use"** (or 3001, 3443 or 3444)
 
 The app needs ports 3000 and 3001, and also 3443 and 3444 with HTTPS. It may already be running in another window. Close it, or use `--port 3010`. A new port means a new table address, so run the Pi script again.
+
+## Rules texts
+
+The rules in the app come from the two free rules documents of Wizards of the Coast. Each asks for this credit:
+
+This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+This work includes material taken from the System Reference Document 5.1 ("SRD 5.1") by Wizards of the Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+The app shows the text in its own layout.
 
 ## Development
 
