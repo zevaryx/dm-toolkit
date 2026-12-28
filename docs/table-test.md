@@ -1,16 +1,18 @@
 # Table test
 
-Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase 2, steps 13 to 20 try phase 3 (sound), and steps 21 to 27 try phase 4 (fights, handouts and notes). Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
+Run this on your real table. Steps 1 to 7 close phase 1, steps 8 to 12 try phase 2, steps 13 to 20 try phase 3 (sound), steps 21 to 27 try phase 4 (fights, handouts and notes), and steps 28 to 37 try phase 5 (player phones). Do the steps in order. If a step fails, write down what it asks for, then carry on if you can.
 
 **Before you start**
 
 - Set up the app and the Pi as the [README](../README.md) describes.
 - Have ready: the laptop, an Android phone and an iPhone, a tape measure, a dry-erase marker, and internet access.
 - Start the app with `npm start` and keep that window open.
+- Before step 10, and again before step 29, press **Allow** on the DM page if it says that the table's screen is new.
 - Steps 2 to 6 need a token. If the map has none, open **Tokens** on the DM page and add a player.
 - For steps 8 to 12, also have a mouse on the table computer, and a large map picture on the laptop and on a phone.
 - For steps 13 to 20, also have internet access, a YouTube link added on the **Sound** tab (**Add sound**), and the speakers you play with, if you use any.
 - For steps 21 to 27, also have a revealed map at the table with two players and two monsters on it, and a YouTube link added on the **Sound** tab.
+- For steps 28 to 37, also have a revealed map at the table with a player token for each player, at least two players with their own phones, an iPhone on iOS 16 if someone has one, and a mouse on the table computer.
 
 ## 1. Laptop and phones open the app
 
@@ -253,6 +255,86 @@ Nobody has yet judged by ear whether these are good enough.
 
 **If it fails, write down:** which device, what you typed, what each showed and what was lost.
 
+## 28. Allow the table's mouse
+
+**Do:** Open the table page on the Pi. If its mouse was allowed before, stop the app, delete `data/phones.json` and start again. Try to move a player token with the table's mouse. Then press **Allow** on the DM page, check the number at the table and press **Allow** again. Move the token. Restart the app, then the Pi, and move it once more.
+
+**Expect:** At first the table shows its number and `the mouse is off until the DM allows it`, and the token does not move. After **Allow** the words go and the token moves. It still moves after both restarts, without asking.
+
+**If it fails, write down:** what the table and the DM page showed, the two numbers, and which restart lost the permission.
+
+## 29. Scan the code from every seat
+
+**Do:** Open **Setup**, press **Phones**, then **Show at table**. From each seat, scan the code with an Android phone and with an iPhone. Do it once with the room as you play, and once with the lights down.
+
+**Expect:** Each phone reads the code from its seat within a few seconds and opens the list of characters. Nobody has to stand up, and glare or marker lines do not stop it.
+
+**If it fails, write down:** which seat and phone, the light in the room, and whether the other copy of the code worked.
+
+## 30. Join and approve
+
+**Do:** Let two players each pick a character. On the DM page, press the button at the top that says how many are asking. Press **Refuse** for one and **Approve** for the other. After 30 seconds, let the refused one ask again and approve it. Then press **Take down**.
+
+**Expect:** Nobody types or installs anything. The numbers on the phones match those on the DM page. The refused phone says so and counts down. After **Approve** the map opens on the phone, centred on the character.
+
+**If it fails, write down:** which phone and browser, the exact words on it, and what the DM page showed.
+
+## 31. Move from a phone
+
+**Do:** Let each player move with **Move**, a tap on a square and **Move here**, then by dragging the outline, then with the arrows. Let one try a hidden square. Drag and pinch the map. Then untick **Players can move their tokens** and let them try again.
+
+**Expect:** Players manage it without help, with one hand. The token moves on the table, the DM page and the other phone at once. The hidden square is refused. With moves off, the phone says so.
+
+**If it fails, write down:** which phone, what the player tried, what they expected, and any message.
+
+## 32. The phone locks and wakes
+
+**Do:** Lock a player's phone for two minutes. Meanwhile move its token from the laptop. Unlock it. Do this with an Android phone and an iPhone. Then close the page and open it again from the browser's history.
+
+**Expect:** The phone shows the map with the new place within about 2 seconds, without a scan, a tap or an approval.
+
+**If it fails, write down:** which phone and browser, what it showed, and how long it took.
+
+## 33. The next session
+
+**Do:** Stop the app and start it again the next day, or later. Let the players open the page on their phones without scanning.
+
+**Expect:** Each phone goes straight to its character. The DM approves nothing.
+
+**If it fails, write down:** which phone and browser, how many days had passed, whether the laptop's address had changed, and what the phone showed.
+
+## 34. Remove a phone
+
+**Do:** While a player watches the map, open **Phones** and press **Remove** next to that phone. Then let them ask again after the wait. Let another player pick the same character on a second phone, and press **Move here**.
+
+**Expect:** The map goes from the removed phone at once. After **Move here**, the second phone plays and the first says that the character is on another phone.
+
+**If it fails, write down:** which phone still showed the map or could move, and for how long.
+
+## 35. A handout and a hidden creature on phones
+
+**Do:** Show a handout, then take it down. Run a fight with a hidden monster in the order, and go through one round while players watch their phones.
+
+**Expect:** During the handout, phones show no map and say to look at the table. On a player's turn their phone says `Your turn`. On the hidden monster's turn nothing changes on any phone.
+
+**If it fails, write down:** which phone, the step, and what it showed.
+
+## 36. Private tabs, old iPhones and secure connections
+
+**Do:** Open the code's address in a private tab. If you have an iPhone on iOS 16, join with it, move and zoom. In Chrome on Android, switch on **Always use secure connections** and scan the code.
+
+**Expect:** The private tab can ask to join. The old iPhone works like the others. Chrome asks first, and the page works after the player chooses to continue.
+
+**If it fails, write down:** the phone, its system version and browser, and the exact words on screen.
+
+## 37. A large map on a slow phone, and a power cut
+
+**Do:** Show the largest map you have, fully revealed. On the oldest phone, press **Whole map**, zoom in and out, and pan. Then switch the Pi off at the plug, wait 10 seconds and switch it on. Move a token with the table's mouse.
+
+**Expect:** The phone draws the whole map within a few seconds, and does not reload or freeze. The Pi comes back to the map, and its mouse still works without **Allow**.
+
+**If it fails, write down:** the phone, the map's size in squares, what was slow and for how long, and what the table and the DM page showed after the power cut.
+
 ## Results
 
 Copy this and fill it in.
@@ -297,6 +379,19 @@ iPhone and browser:
 25. Photo from a phone:              pass / fail - Android    iPhone
 26. Handout with a video up:         pass / fail -
 27. Notes from two devices:          pass / fail -
+28. Table's mouse allowed once:      pass / fail -
+29. Code scans from every seat:      pass / fail - Android    iPhone
+30. Join, refuse, approve:           pass / fail -
+31. Move from a phone:               pass / fail - Android    iPhone
+32. Player's phone locks and wakes:  pass / fail - Android    iPhone
+33. Next session, no approval:       pass / fail - days
+34. Remove and move to a new phone:  pass / fail -
+35. Handout, hidden turn on phones:  pass / fail -
+36. Private tab:                     pass / fail -
+    iPhone on iOS 16:                pass / fail / none -
+    Chrome, secure connections:      pass / fail -
+37. Large map on a slow phone:       pass / fail - seconds
+    Pi after a power cut:            pass / fail -
 
 Notes:
 ```

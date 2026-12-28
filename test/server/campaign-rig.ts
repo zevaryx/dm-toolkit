@@ -5,7 +5,7 @@ import type { TestContext } from 'node:test';
 import { createCampaign } from '../../src/server/campaign-maps.ts';
 import { openDb } from '../../src/server/db.ts';
 import type { Db } from '../../src/server/db.ts';
-import type { Actor, Session, Urgency } from '../../src/server/session.ts';
+import type { Actor, Session, SessionOptions, Urgency } from '../../src/server/session.ts';
 import { createSession } from '../../src/server/session.ts';
 import { createSetup } from '../../src/server/setup.ts';
 import type { Setup } from '../../src/server/setup.ts';
@@ -18,11 +18,13 @@ import type {
 import { emptySet, encodeSet, putSquare } from '../../src/shared/squares.ts';
 import { fakeImages } from './fake-images.ts';
 import type { FakeImages } from './fake-images.ts';
-import { tempDir } from './helpers.ts';
+import { TABLE_HASH, tempDir, testPhones } from './helpers.ts';
 
 export const DM: Actor = { kind: 'screen', role: 'dm', connId: 'd1', clientId: 'laptop' };
 export const DM2: Actor = { kind: 'screen', role: 'dm', connId: 'd2', clientId: 'phone' };
 export const TABLE: Actor = { kind: 'screen', role: 'table', connId: 't1', clientId: 'pi' };
+/** A phone that has scanned the code: see `admit` of the rig. */
+export const phoneActor = (id: string, connId = `p-${id}`): Actor => ({ kind: 'screen', role: 'player', connId, clientId: id });
 export const FULL_HD: TableStatus = {
   screen: { w: 1920, h: 1080, dpr: 1 }, audioReady: true, map: 'ready', handout: null,
 };
@@ -78,7 +80,9 @@ export async function firstCampaign(dataDir: string, token: Square | null = null
   return db;
 }
 
-export async function campaignRig(t: TestContext, dir?: string): Promise<CampaignRig> {
+export async function campaignRig(
+  t: TestContext, dir?: string, phones: Partial<SessionOptions['phones']> = {},
+): Promise<CampaignRig> {
   const dataDir = dir ?? join(await tempDir(t), 'data');
   const db = await firstCampaign(dataDir);
   const images = fakeImages(dataDir);
@@ -97,13 +101,14 @@ export async function campaignRig(t: TestContext, dir?: string): Promise<Campaig
   const session = createSession({
     roll: () => dice.shift() ?? 10,
     db, images, setup, soundFiles, checkVideo: async () => video.verdict, now: () => Math.round(performance.now()), tiles: createTiles(images), joinCode: '918273',
+    phones: { ...testPhones(), ...phones },
     tableUrl: () => 'http://192.168.1.20:3000/table',
     starterFile: (id) => `${id}.png`, log: (line) => lines.push(line),
     onStorageLost: (error) => lost.push(error),
   });
   session.onChange((urgency) => heard.push(urgency));
   session.dmJoined(DM.connId, DM.clientId);
-  session.tableJoined(TABLE.connId, TABLE.clientId, '192.168.1.30');
+  session.tableJoined(TABLE.connId, TABLE.clientId, '192.168.1.30', TABLE_HASH);
   await session.handle(TABLE, { name: 'table.status', status: FULL_HD });
   t.after(async () => {
     await session.close();

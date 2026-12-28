@@ -19,6 +19,8 @@ import type { Images } from './images.ts';
 import { createConnectionLimit, lanAddresses } from './network.ts';
 import { createNoteRoutes } from './notes-http.ts';
 import { createPictureRoutes, loadArt } from './pictures-http.ts';
+import { newPhoneKey } from './phones.ts';
+import { createPlayRoutes } from './play-http.ts';
 import { createPlayerHttp } from './player-http.ts';
 import { createSession } from './session.ts';
 import { createSetup } from './setup.ts';
@@ -54,6 +56,8 @@ export interface AppOptions {
   /** Uses the next port too. */
   tls?: { cert: Buffer; key: Buffer; port: number };
   joinCode?: string; // tests only
+  /** The key in the code for phones. Tests only. */
+  phoneKey?: string;
   /** Built pages. Default: dist/web. */
   webDir?: string;
   /** Holds maps/<id>.png, tokens/<id>.svg and sounds/<id>.<format>. Default: assets. */
@@ -70,6 +74,8 @@ export interface App {
   /** Null without HTTPS. */
   tlsPort: number | null;
   joinCode: string;
+  /** The first one. A DM can make a new one. */
+  phoneKey: string;
   close(): Promise<void>;
 }
 
@@ -205,11 +211,14 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   await openCampaign(db, parts.isNew, images, soundFiles, starterFile(SAMPLE_MAP.id), saved, o.log);
   await soundFiles.look();
   const joinCode = o.joinCode ?? newJoinCode();
+  const phoneKey = o.phoneKey ?? newPhoneKey();
   const auth = createAuth(joinCode, await store.loadDevices());
+  const savedPhones = await store.loadPhones();
 
   let port = o.port;
   let tlsPort = o.tls?.port ?? null;
-  const tableHost = host === ANY_ADDRESS ? (lanAddresses()[0] ?? 'localhost') : host;
+  const addresses = host === ANY_ADDRESS ? lanAddresses() : [host];
+  const tableHost = addresses[0] ?? 'localhost';
 
   const state: SetupState = { fit: saved?.fit ?? null, lastTest: saved?.lastTest ?? null };
   const toFile = (fit = state.fit): StateFile =>
@@ -224,6 +233,7 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   const session = createSession({
     db, images, tiles, soundFiles, setup, joinCode, now: serverNow, checkVideo: o.checkVideo ?? videos.check,
     starterFile, log: o.log,
+    phones: { saved: savedPhones, key: phoneKey, store, addresses, port: () => port },
     tableUrl: () => `http://${tableHost}:${port}/table`,
     onStorageLost: o.onFatal ?? ((error) => {
       throw error;
@@ -244,6 +254,8 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
     canAddHandout: session.canAddHandout, handoutPicture: session.handoutPicture,
   });
 
+  const playRoutes = createPlayRoutes(session.phones);
+
   const connections = createConnectionLimit(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
 
   function createServers(): Server[] {
@@ -261,7 +273,7 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   const playerServers = createServers();
   const sockets = createSockets({ session, auth, build, tlsOn: o.tls !== undefined, log: o.log });
   const http = createHttp({
-    files, auth, routes: [pictures, soundRoutes, noteRoutes, handoutRoutes], log: o.log,
+    files, auth, routes: [pictures, soundRoutes, noteRoutes, handoutRoutes, playRoutes], log: o.log,
     saveDevices: () => store.saveDevices(() => auth.toFile()),
     closeDevice: sockets.closeDevice,
     tlsPort: () => tlsPort,
@@ -310,5 +322,5 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   }
 
   let closing: Promise<void> | null = null;
-  return { port, tlsPort, joinCode, close: () => (closing ??= close()) };
+  return { port, tlsPort, joinCode, phoneKey, close: () => (closing ??= close()) };
 }

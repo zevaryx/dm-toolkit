@@ -25,6 +25,8 @@ import { createHandoutDesk, isHandoutCommand } from './handout-desk.ts';
 import type { HandoutCommand } from './handout-desk.ts';
 import { ImageFailure } from './images.ts';
 import type { Images, PreparedPicture } from './images.ts';
+import { createPhoneDesk, isPhoneCommand } from './phone-desk.ts';
+import type { PhoneCommand, PhoneDesk, PhoneDeskOptions } from './phone-desk.ts';
 import { createPresence } from './presence.ts';
 import { isSetupCommand } from './setup.ts';
 import type { Setup, SetupCommand, Urgency } from './setup.ts';
@@ -35,7 +37,7 @@ import type { NewSound } from './sound-library.ts';
 import { messageOf } from './store.ts';
 import { createTableFeed } from './table-feed.ts';
 import type { Tiles } from './tiles.ts';
-import { dmView } from './views.ts';
+import { coverOf, dmView } from './views.ts';
 
 export type { Actor } from './campaign.ts';
 export type { Urgency } from './setup.ts';
@@ -49,8 +51,13 @@ export interface Session {
   handle(actor: Actor, cmd: Command): Promise<Result>;
   dmJoined(connId: string, clientId: string): void;
   dmLeft(connId: string): void;
-  tableJoined(connId: string, clientId: string, address: string): void;
+  /** `tableHash`: of the table's cookie. Returns the number of the screen. */
+  tableJoined(connId: string, clientId: string, address: string, tableHash: string | null): number;
   tableLeft(connId: string): void;
+  /** `own`: the DM's own computer. */
+  playerJoined(connId: string, phoneId: string, address: string, own: boolean): void;
+  playerLeft(connId: string, phoneId: string): void;
+  /** For a player, `clientId` is the phone's id, never what the page sent. Its `rev` is 0: the connection counts. */
   viewFor(actor: Actor): View;
   onChange(listener: (urgency: Urgency) => void): void;
   /** Adds an uploaded picture. Throws SaveFailed or Refused. */
@@ -77,6 +84,9 @@ export interface Session {
   isLivePicture(pictureId: string): boolean;
   /** Call before an upload; the result ends it. Null while a backup is being restored. */
   beginUpload(): (() => void) | null;
+  readonly phones: Pick<PhoneDesk, 'admit' | 'check' | 'isKnown' | 'isApproved' | 'hasAsked'>;
+  /** The table that may move tokens. */
+  readonly tablePass: Pick<PhoneDesk['pass'], 'mayMove' | 'isAllowed'>;
   /** Clears timers, and waits for work that has started. */
   close(): Promise<void>;
 }
@@ -91,6 +101,7 @@ export interface SessionOptions {
   /** The clock that clients are told, in ms. */
   now(): number;
   setup: Setup;
+  phones: Pick<PhoneDeskOptions, 'saved' | 'key' | 'store' | 'addresses' | 'port'>;
   joinCode: string;
   /** A function, because the port is known only once the server listens. */
   tableUrl(): string;
@@ -103,7 +114,7 @@ export interface SessionOptions {
   onStorageLost(error: Error): void;
 }
 
-type DmCommand = Exclude<Command, SetupCommand | SoundCommand | HandoutCommand>;
+type DmCommand = Exclude<Command, SetupCommand | SoundCommand | HandoutCommand | PhoneCommand>;
 type Named<K extends DmCommand['name']> = Extract<DmCommand, { name: K }>;
 
 const OK: Result = { ok: true };
@@ -118,6 +129,10 @@ export function createSession(o: SessionOptions): Session {
   const hpHistory = createHpHistory();
   /** Connected tables. What is visible counts as seen only while there is one. */
   const tables = new Set<string>();
+  /** Phone ids by connection. */
+  const players = new Map<string, string>();
+  /** Somebody could see the map at the last change of the campaign. */
+  let wasSeen = false;
   const presence = createPresence(() => changed('soon'));
   const running = new Set<Promise<unknown>>();
   let backups = db.backups();
@@ -144,10 +159,11 @@ export function createSession(o: SessionOptions): Session {
         const count = (): unknown => sql.prepare('SELECT total_changes() AS n').get()?.n;
         const before = count();
         const result = work(sql);
-        const next = keepTableTurn(sql, readState(sql, presence.openMaps()), tables.size > 0);
+        const next = keepTableTurn(sql, readState(sql, presence.openMaps()), isSeen());
         return { result, wrote: count() !== before, state: next };
       });
       state = written.state;
+      wasSeen = isSeen();
       store.wrote = written.wrote;
       return written.result;
     },
@@ -155,7 +171,18 @@ export function createSession(o: SessionOptions): Session {
 
   const handouts = createHandoutDesk({
     db: store, images, withJob, changed: () => changed(), isBusy: () => setup.isOpen, log: o.log,
+    code: () => phones.code(),
   });
+  const phones = createPhoneDesk({
+    ...o.phones, now: o.now, characters: () => state.players, withJob, codeChanged: handouts.refreshCode, log: o.log,
+  });
+
+  const cover = (): ReturnType<typeof coverOf> => coverOf(setup.tableActivity(), handouts.up()?.view ?? null);
+  /** A table always counts, a phone only while it shows the map. */
+  function isSeen(): boolean {
+    if (tables.size > 0) return true;
+    return players.size > 0 && cover() === null && [...players.values()].some(phones.isApproved);
+  }
 
   const mapById = (id: string): MapRow | undefined => state.maps.find((map) => map.id === id);
 
@@ -172,6 +199,10 @@ export function createSession(o: SessionOptions): Session {
     for (const listener of listeners) listener(urgency);
   }
   function changed(urgency: Urgency = 'now'): void {
+    if (!restoring) {
+      phones.tidy();
+      if (!wasSeen && isSeen()) look(); // a phone was approved, or what covered the map has gone
+    }
     updateTable();
     tell(urgency);
   }
@@ -421,6 +452,7 @@ export function createSession(o: SessionOptions): Session {
     lastStep = null;
     presence.follow(null);
     presence.dropMeasure();
+    phones.forgetSeen();
     handouts.reload(); // reads the state too
     desk.reload();
     presence.leaveMissing((mapId) => mapById(mapId) !== undefined, state.campaign.tableMapId);
@@ -471,6 +503,7 @@ export function createSession(o: SessionOptions): Session {
   /** A move by a table names the token by its public id, and never says which map it means. */
   function move(actor: Actor, cmd: Named<'token.move'>): Result {
     const isDm = actor.role === 'dm';
+    if (!isDm && !phones.pass.mayMove(actor.connId)) return no('mouse-off');
     if (isDm && cmd.mapId === undefined) return no('stale');
     const tableMapId = state.campaign.tableMapId;
     const mapId = isDm ? openMap(actor, cmd.mapId) : tableMapId;
@@ -478,6 +511,17 @@ export function createSession(o: SessionOptions): Session {
     const tokenId = isDm ? cmd.tokenId
       : (cmd.mapId === undefined ? feed.tokenIdOf(cmd.tokenId) : null) ?? '';
     const result = applyMove(store, { actor, input: cmd.input, tokenId, to: cmd.to, mapId });
+    if (result.ok && store.wrote) changed();
+    return result;
+  }
+
+  /** The token is always the phone's own. */
+  function movePlayer(actor: Actor, { key, from, to, input }: Named<'player.move'>): Result {
+    const tokenId = phones.tokenOf(actor.clientId);
+    if (tokenId === null) return no('not-allowed');
+    if (cover() !== null) return no('cannot-move');
+    if (key !== feed.mapKey()) return no('stale');
+    const result = applyMove(store, { actor, input, tokenId, from, to, mapId: state.campaign.tableMapId });
     if (result.ok && store.wrote) changed();
     return result;
   }
@@ -536,9 +580,7 @@ export function createSession(o: SessionOptions): Session {
       case 'hp.undo': return undoHitPoints(cmd.changeId);
       case 'backup.make': return makeBackup();
       case 'backup.restore': return restore(cmd.backupId);
-      case 'player.ask': case 'player.cancel': case 'player.release': case 'player.move':
-      case 'phone.approve': case 'phone.refuse': case 'phone.remove': case 'phone.address': case 'phone.newCode':
-      case 'table.allow': return no('not-allowed');
+      case 'player.move': return movePlayer(actor, cmd);
     }
   }
 
@@ -574,6 +616,7 @@ export function createSession(o: SessionOptions): Session {
     try {
       if (isSoundCommand(cmd)) return await runSound(actor, cmd);
       if (isHandoutCommand(cmd)) return await handouts.run(cmd);
+      if (isPhoneCommand(cmd)) return await phones.run(actor, cmd);
       return await (isSetupCommand(cmd) ? runSetup(actor, cmd) : run(actor, cmd));
     } catch (error) {
       if (error instanceof Refused) return no(error.code);
@@ -584,14 +627,13 @@ export function createSession(o: SessionOptions): Session {
     }
   }
 
-  /** The players in sight are known from now on, before this table's first view. */
-  function tableSees(connId: string): void {
-    tables.add(connId);
+  /** The players in sight are known from now on. */
+  function look(): void {
     if (restoring) return; // the end of the restore does this
     try {
       store.change(() => undefined);
     } catch (error) {
-      if (!(error instanceof SaveFailed)) throw error; // the table is welcome all the same
+      if (!(error instanceof SaveFailed)) throw error; // the screen is welcome all the same
     }
   }
 
@@ -601,6 +643,23 @@ export function createSession(o: SessionOptions): Session {
       list: handouts.all().list,
       up: up && { id: up.id, name: up.name, state: setup.handoutState(up.view.id) ?? 'waiting' },
     };
+  }
+
+  function viewForDm(actor: Actor): View {
+    const tableMap = tableMapOf(state);
+    const open = mapById(presence.openMapOf(actor.connId) ?? '') ?? tableMap;
+    return dmView({
+      rev, state, open, tableMap,
+      lastAreaChange: history.last(open.id),
+      following: presence.followingFor(actor.clientId),
+      measure: presence.measureOn(tableMap.id),
+      backups: backups.slice(0, BACKUPS_LISTED), storageFailed: db.storageFailed,
+      joinCode: o.joinCode, tableUrl: o.tableUrl(),
+      otherDmCount: Math.max(0, presence.count() - 1),
+      ...setup.dmPart(), sound: desk.dmPart(actor),
+      lastHpChange: hpHistory.last, handouts: dmHandouts(),
+      phones: phones.dmPart(), tables: phones.tables(),
+    });
   }
 
   function notDuringRestore(): void {
@@ -613,6 +672,8 @@ export function createSession(o: SessionOptions): Session {
   setup.onOpen(desk.interrupt);
   setup.onOpen(handouts.takeDown);
   desk.onChange(changed);
+  phones.onChange(changed);
+  phones.tidy(); // the campaign may be another one than when they were saved
   updateTable();
 
   return {
@@ -631,34 +692,41 @@ export function createSession(o: SessionOptions): Session {
       desk.left(connId);
       if (presence.leave(connId)) changed('soon');
     },
-    tableJoined(connId, clientId, address) {
-      tableSees(connId);
+    tableJoined(connId, clientId, address, tableHash) {
+      tables.add(connId);
+      look(); // before its first view
+      const { number } = phones.pass.joined(connId, tableHash);
       desk.joined(screen('table', connId, clientId), address);
       setup.tableJoined(connId);
+      return number;
     },
     tableLeft(connId) {
       tables.delete(connId);
       desk.left(connId);
+      phones.pass.left(connId);
       setup.tableLeft(connId);
     },
+    playerJoined(connId, phoneId, address, own) {
+      phones.joined(phoneId, address, own);
+      players.set(connId, phoneId);
+      changed('soon');
+    },
+    playerLeft(connId, phoneId) {
+      players.delete(connId);
+      phones.left(phoneId);
+      tell('soon');
+    },
     viewFor(actor) {
-      if (actor.role === 'player') throw new Error('No phone can be connected yet.');
-      if (actor.role === 'table') {
-        return feed.view(setup.tableActivity(), desk.isTableOutput(actor.connId) ? desk.outFor(actor) : null);
+      switch (actor.role) {
+        case 'dm': return viewForDm(actor);
+        case 'table':
+          return feed.view(setup.tableActivity(), desk.isTableOutput(actor.connId) ? desk.outFor(actor) : null);
+        case 'player': {
+          const own = state.players.find(({ id }) => id === phones.tokenOf(actor.clientId));
+          if (!own) return { ...phones.guest(actor.clientId), rev: 0 };
+          return { ...feed.player({ tokenId: own.id, name: own.name, art: own.art }), rev: 0 };
+        }
       }
-      const tableMap = tableMapOf(state);
-      const open = mapById(presence.openMapOf(actor.connId) ?? '') ?? tableMap;
-      return dmView({
-        rev, state, open, tableMap,
-        lastAreaChange: history.last(open.id),
-        following: presence.followingFor(actor.clientId),
-        measure: presence.measureOn(tableMap.id),
-        backups: backups.slice(0, BACKUPS_LISTED), storageFailed: db.storageFailed,
-        joinCode: o.joinCode, tableUrl: o.tableUrl(),
-        otherDmCount: Math.max(0, presence.count() - 1),
-        ...setup.dmPart(), sound: desk.dmPart(actor),
-        lastHpChange: hpHistory.last, handouts: dmHandouts(),
-      });
     },
     onChange(listener) {
       listeners.push(listener);
@@ -711,6 +779,7 @@ export function createSession(o: SessionOptions): Session {
     },
     canAddHandout: () => handouts.all().rows.length < INFO_LIMITS.handouts,
     handoutPicture: handouts.picture,
+    phones, tablePass: phones.pass,
     isLivePicture: (id) => state.maps.some(({ picture }) => picture.pictureId === id) ||
       handouts.all().rows.some(({ picture }) => picture?.pictureId === id),
     beginUpload() {
@@ -726,6 +795,7 @@ export function createSession(o: SessionOptions): Session {
       setup.close();
       presence.close();
       desk.close();
+      phones.close();
       while (running.size > 0) await Promise.all(running);
     },
   };

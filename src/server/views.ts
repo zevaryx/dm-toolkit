@@ -3,9 +3,9 @@
  * field added to the state later stays private until someone names it here.
  */
 import type {
-  BackupInfo, Corners, DmActivity, DmFight, DmHandouts, DmSound, DmToken, DmView, FightEntry, Fit, FitDraft, Grid,
-  Hp, HpChange, MapSummary, Measure, OpenMap, Point, SoundOut, Square, TableActivity, TableHandout, TableStatus,
-  TableToken, TableTurn, TableView, TestResult,
+  BackupInfo, Corners, DmActivity, DmFight, DmHandouts, DmPhones, DmSound, DmToken, DmView, FightEntry, Fit,
+  FitDraft, GameView, Grid, Hp, HpChange, MapSummary, Measure, OpenMap, Point, PlayerToken, SoundOut, Square, TableActivity,
+  TableHandout, TableScreen, TableStatus, TableToken, TableTurn, TableView, TestResult,
 } from '../shared/protocol.ts';
 import { isBloodied } from '../shared/hit-points.ts';
 import { countSquares, encodeSet, hasSquare } from '../shared/squares.ts';
@@ -138,6 +138,44 @@ export function tableView(p: TableParts): TableView {
   };
 }
 
+// ---- A phone
+
+const playerToken = (id: string, t: TokenRow, showBloodied: boolean): PlayerToken => ({
+  id, kind: t.kind, label: t.label, art: t.art, size: t.size, conditions: [...t.conditions],
+  col: t.at.col, row: t.at.row, bloodied: showBloodied && isBloodied(t.hp),
+});
+
+/** What hides the map from phones. The code does not: whoever plays has scanned it. */
+export function coverOf(activity: TableActivity, up: TableHandout | null): GameView['cover'] {
+  if (activity.kind !== 'play') return 'setup';
+  return up && up.kind !== 'code' ? 'handout' : null;
+}
+
+export function gameView(
+  p: Omit<TableParts, 'rev' | 'sound'>, own: { publicId: string | null; name: string; art: string },
+): Omit<GameView, 'rev'> {
+  const { play } = p.map;
+  if (!play) throw new Error('The map at the table has no grid.');
+  const cover = coverOf(p.activity, p.handout);
+  const { name, art } = own;
+  if (cover) {
+    return {
+      role: 'player', stage: 'playing', me: { name, art, tokenId: null }, cover,
+      map: null, tokens: [], turn: null, playersMayMove: p.playersMayMove,
+    };
+  }
+  return {
+    role: 'player', stage: 'playing', me: { name, art, tokenId: own.publicId }, cover,
+    map: {
+      key: p.key, cols: play.grid.cols, rows: play.grid.rows, tilePx: play.tilePx,
+      tiles: [...p.tiles], revealed: encodeSet(play.revealed), gridLines: play.drawLines,
+    },
+    tokens: p.tokens.map(({ publicId, token }) => playerToken(publicId, token, p.showBloodied))
+      .sort((a, b) => (a.id < b.id ? -1 : 1)),
+    turn: p.turn && turn(p.turn), playersMayMove: p.playersMayMove,
+  };
+}
+
 // ---- The DM
 
 const summary = ({ id, name, picture, play, note }: MapRow): MapSummary => ({
@@ -199,6 +237,8 @@ export interface DmParts {
   sound: DmSound;
   lastHpChange(tokenId: string): HpChange | null;
   handouts: DmHandouts;
+  /** From the phone desk, which builds both from named fields. */
+  phones: DmPhones; tables: TableScreen[];
 }
 
 export function dmView(p: DmParts): DmView {
@@ -242,6 +282,6 @@ export function dmView(p: DmParts): DmView {
     sound: p.sound,
     fight: dmFight(p.state, p.lastHpChange),
     handouts: { list: p.handouts.list, up: up && { id: up.id, name: up.name, state: up.state } },
-    phones: { waiting: [], playing: [], offered: [], code: null }, tables: [],
+    phones: p.phones, tables: p.tables,
   };
 }

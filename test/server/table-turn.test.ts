@@ -6,6 +6,7 @@ import type { TestContext } from 'node:test';
 import type { DmFight, FightEntry, FightGroup } from '../../src/shared/protocol.ts';
 import { campaignRig, DM2, fails, ok, TABLE } from './campaign-rig.ts';
 import type { CampaignRig } from './campaign-rig.ts';
+import { TABLE_HASH } from './helpers.ts';
 
 const group = (tokenIds: string[], score: number | null, modifier: number | null = null): FightGroup =>
   ({ tokenIds, score, modifier });
@@ -277,7 +278,7 @@ test('a player nobody could see yet counts as hidden', async (t) => {
   r.session.tableLeft(TABLE.connId);
   const late = await r.add({ name: 'Late', near: { col: 12, row: 3 } }); // in the light, but there is no table
   await ok(r.dm({ name: 'token.move', mapId: r.mapId(), tokenId: late.id, to: { col: 3, row: 12 }, input: 'drag' }));
-  r.session.tableJoined(TABLE.connId, TABLE.clientId, '192.168.1.30');
+  r.session.tableJoined(TABLE.connId, TABLE.clientId, '192.168.1.30', TABLE_HASH);
   await ok(r.dm({
     name: 'fight.make', mapId: r.mapId(), lines: [], groups: [group([r.ids.kira], 9), group([ally.id], 8), group([late.id], 7)],
   }));
@@ -294,7 +295,7 @@ test('a table that connects makes the players in sight known before its first vi
   const r = await fightRig(t, { make: false });
   r.session.tableLeft(TABLE.connId);
   const late = await r.add({ name: 'Late', near: { col: 12, row: 3 } });
-  r.session.tableJoined(TABLE.connId, TABLE.clientId, '192.168.1.30');
+  r.session.tableJoined(TABLE.connId, TABLE.clientId, '192.168.1.30', TABLE_HASH);
   r.session.tableLeft(TABLE.connId);
   await ok(r.dm({ name: 'token.takeOff', mapId: r.mapId(), tokenId: late.id }));
   await ok(r.dm({ name: 'token.place', mapId: r.mapId(), near: { col: 12, row: 3 } }));
@@ -305,7 +306,7 @@ test('a table that connects makes the players in sight known before its first vi
   // A disk that does not take this does not keep the table out.
   await ok(r.dm({ name: 'token.edit', tokenId: r.ids.tom, text: 'Tim', label: '', size: 'medium' }));
   r.db.sql.exec('PRAGMA query_only = ON');
-  r.session.tableJoined(TABLE.connId, TABLE.clientId, '192.168.1.30');
+  r.session.tableJoined(TABLE.connId, TABLE.clientId, '192.168.1.30', TABLE_HASH);
   assert.equal(r.view().storageFailed, true);
   r.db.sql.exec('PRAGMA query_only = OFF');
   assert.equal(r.mark(), 'name Late');

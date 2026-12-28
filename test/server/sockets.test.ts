@@ -1,77 +1,10 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { createServer } from 'node:http';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import type { TestContext } from 'node:test';
 import { WebSocket } from 'ws';
-import { createAuth } from '../../src/server/auth.ts';
-import type { Db } from '../../src/server/db.ts';
-import { createSession } from '../../src/server/session.ts';
-import type { Session } from '../../src/server/session.ts';
-import { createSetup } from '../../src/server/setup.ts';
-import { createSockets, serverNow } from '../../src/server/sockets.ts';
-import { createSoundFiles } from '../../src/server/sound-files.ts';
-import type { Sockets } from '../../src/server/sockets.ts';
 import { TIMING } from '../../src/shared/protocol.ts';
-import { createTiles } from '../../src/server/tiles.ts';
-import { firstCampaign } from './campaign-rig.ts';
-import { fakeImages } from './fake-images.ts';
-import { CODE, Client, SCREEN, tempDir, until } from './helpers.ts';
-
-const PHONE = '192.168.1.31';
-const OWN = '127.0.0.1';
-
-interface Rig {
-  port: number; cookie: string; session: Session; db: Db; sockets: Sockets;
-  /** Where the next connections seem to come from. */
-  from: string;
-  /** Moves the server's clock forward. */
-  skip(ms: number): void;
-}
-
-async function rig(t: TestContext): Promise<Rig> {
-  const auth = createAuth(CODE, null);
-  const joined = auth.join({ address: 'x', own: true, code: CODE, remember: true, secure: false });
-  assert.ok(joined.ok);
-  const dataDir = join(await tempDir(t), 'data');
-  const db = await firstCampaign(dataDir, { col: 1, row: 1 });
-  const images = fakeImages(dataDir);
-  const session = createSession({
-    db, images, soundFiles: createSoundFiles(dataDir, dataDir), checkVideo: async () => 'ok', now: serverNow,
-    tiles: createTiles(images), joinCode: CODE, tableUrl: () => '', starterFile: (id) => id,
-    log: () => undefined, onStorageLost: () => undefined,
-    setup: createSetup({
-      state: { fit: null, lastTest: null }, saveSoon: () => undefined, saveNow: () => Promise.resolve(),
-    }),
-  });
-  const sockets = createSockets({ session, auth, build: 'b', tlsOn: false, log: () => undefined });
-  const server = createServer();
-  let skipped = 0;
-  const realNow = performance.now.bind(performance);
-  t.mock.method(performance, 'now', () => realNow() + skipped);
-  const r: Rig = {
-    session, db, sockets, port: 0, cookie: joined.cookie.split(';')[0] ?? '', from: PHONE,
-    skip: (ms) => { skipped += ms; },
-  };
-  server.on('upgrade', (req, socket, head) => {
-    Object.defineProperty(req.socket, 'remoteAddress', { value: r.from });
-    sockets.upgrade(req, socket, head, false);
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
-  r.port = address.port;
-  t.after(async () => {
-    sockets.close();
-    await session.close();
-    server.close();
-    server.closeAllConnections();
-    db.close();
-  });
-  return r;
-}
+import { Client, SCREEN, until } from './helpers.ts';
+import { OWN, PHONE, rig } from './sockets-rig.ts';
+import type { Rig } from './sockets-rig.ts';
 
 /** Without a cookie a DM socket is accepted and then closed, so it takes no place. */
 const accepted = async (r: Rig): Promise<void> =>
@@ -121,7 +54,7 @@ test('joins, leaves and table status are grouped; a new screen gets its view at 
   for (let i = 0; i < 40; i += 1) {
     const table = new Client(r.port, 'table');
     await table.ready();
-    assert.deepEqual(table.messages.slice(0, 2).map((m) => m.t), ['welcome', 'view']);
+    assert.deepEqual(table.messages.slice(0, 3).map((m) => m.t), ['welcome', 'mouse', 'view']);
     await table.send({ name: 'table.status', status: SCREEN });
     table.ws.close();
     await table.closed();

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { buildWeb } from '../../scripts/build.ts';
 
 async function project(t: TestContext): Promise<string> {
@@ -62,4 +63,12 @@ test('names every missing page file', async (t) => {
   const root = await project(t);
   for (const folder of ['table', 'common']) await rm(join(root, 'src', 'web', folder), { recursive: true });
   await assert.rejects(buildWeb(root), /Missing files[\s\S]*index\.html[\s\S]*main\.ts[\s\S]*style\.css[\s\S]*map\.css/);
+});
+
+test('the page for phones has no look-behind, which older iPhones cannot read', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'dmtk-build-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await cp(fileURLToPath(new URL('../../src', import.meta.url)), join(root, 'src'), { recursive: true });
+  await buildWeb(root);
+  assert.doesNotMatch(await readFile(join(root, 'dist', 'web', 'phone.js'), 'utf8'), /\(\?<[=!]/);
 });

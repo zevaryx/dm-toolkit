@@ -1,4 +1,4 @@
-/** Join code, limits on wrong tries, and signed-in devices. */
+/** Join code, limits on wrong tries, signed-in devices, and the cookies of all kinds of screens. */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { DevicesFile } from './store.ts';
 
@@ -50,19 +50,19 @@ export function newJoinCode(): string {
 }
 
 /** Different names, because cookies ignore ports and would overwrite each other. */
-function cookieName(secure: boolean): string {
-  return secure ? '__Host-dmtk' : 'dmtk';
+function cookieName(secure: boolean, kind: '' | '-player' | '-table' = ''): string {
+  return `${secure ? '__Host-' : ''}dmtk${kind}`;
 }
 
-function setCookie(secure: boolean, value: string, maxAgeSec: number | null): string {
-  const parts = [`${cookieName(secure)}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Strict'];
+function setCookie(name: string, secure: boolean, value: string, maxAgeSec: number | null): string {
+  const parts = [`${name}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Strict'];
   if (secure) parts.push('Secure');
   if (maxAgeSec !== null) parts.push(`Max-Age=${maxAgeSec}`);
   return parts.join('; ');
 }
 
 export function clearedCookie(secure: boolean): string {
-  return setCookie(secure, '', 0);
+  return setCookie(cookieName(secure), secure, '', 0);
 }
 
 /** Another port of this host can set cookies with the same name, so there may be several. */
@@ -77,6 +77,24 @@ function readCookies(header: string | undefined, name: string): string[] {
 }
 
 const hashOf = (token: string): string => createHash('sha256').update(token).digest('hex');
+const newToken = (): string => randomBytes(32).toString('base64url');
+
+/** The cookies that a phone and a table are known by. Neither is ever looked up among the DM's devices. */
+export function deviceCookie(kind: 'player' | 'table', secure: boolean): {
+  /** Hashes of the well-formed values. */
+  read(header: string | undefined): string[];
+  /** `header`: for Set-Cookie. */
+  make(): { hash: string; header: string };
+} {
+  const name = cookieName(secure, `-${kind}`);
+  return {
+    read: (header) => readCookies(header, name).filter((token) => TOKEN.test(token)).map(hashOf),
+    make() {
+      const token = newToken();
+      return { hash: hashOf(token), header: setCookie(name, secure, token, (COOKIE_DAYS * DAY_MS) / 1000) };
+    },
+  };
+}
 
 export function createAuth(joinCode: string, saved: DevicesFile | null): Auth {
   if (!CODE.test(joinCode)) throw new Error('The join code must be 6 digits.');
@@ -114,13 +132,13 @@ export function createAuth(joinCode: string, saved: DevicesFile | null): Auth {
 
   function addCredential(remember: boolean, secure: boolean): string {
     dropExpired();
-    const token = randomBytes(32).toString('base64url');
+    const token = newToken();
     const tokenHash = hashOf(token);
     byHash.set(tokenHash, {
       id: randomBytes(16).toString('hex'), tokenHash, secure,
       expiresAt: Date.now() + CREDENTIAL_DAYS * DAY_MS, remember,
     });
-    return setCookie(secure, token, remember ? (COOKIE_DAYS * DAY_MS) / 1000 : null);
+    return setCookie(cookieName(secure), secure, token, remember ? (COOKIE_DAYS * DAY_MS) / 1000 : null);
   }
 
   return {

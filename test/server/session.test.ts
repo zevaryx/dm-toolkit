@@ -710,7 +710,7 @@ test('only the table that plays gets a new view when sound changes, and its numb
     return view;
   };
   await ok(r.table(HEARS));
-  r.session.tableJoined(guest.connId, guest.clientId, '192.168.1.31');
+  r.session.tableJoined(guest.connId, guest.clientId, '192.168.1.31', null);
   const video = await addVideo(r);
   const [first, other] = [r.tableView().rev, JSON.stringify(viewOf(guest))];
   await ok(r.dm({ name: 'sound.play', soundId: video, at: performance.now() }));

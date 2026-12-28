@@ -15,12 +15,13 @@ import type { AppOptions } from '../../src/server/app.ts';
 import { createAuth } from '../../src/server/auth.ts';
 import { createHttp, staticFile } from '../../src/server/http.ts';
 import type { HttpOptions } from '../../src/server/http.ts';
+import { createPlayRoutes } from '../../src/server/play-http.ts';
 import { createSockets } from '../../src/server/sockets.ts';
 import type { Command } from '../../src/shared/protocol.ts';
-import { campaignRig } from './campaign-rig.ts';
+import { campaignRig, ok } from './campaign-rig.ts';
 import { fakeImages } from './fake-images.ts';
 import {
-  CODE, Client, SCREEN, cookieOf, fakePages, http, join6, openDm, openTable, post, startApp, tempDir, until,
+  CODE, Client, PHONE_KEY, SCREEN, cookieOf, fakePages, http, join6, openDm, openPhone, openTable, post, startApp, tempDir, until,
 } from './helpers.ts';
 import type { TestApp } from './helpers.ts';
 
@@ -484,6 +485,15 @@ test('with HTTPS, each listener keeps its own cookie and credential', async (t) 
   const cookie = joined.cookie.split(';')[0] ?? '';
   assert.deepEqual(JSON.parse((await https('GET', '/api/session', { cookie })).body), { signedIn: true });
 
+  // A phone and a table get cookies for HTTPS only there.
+  for (const [path, sent, name] of [['/api/play', { key: PHONE_KEY }, 'player'], ['/api/table', {}, 'table']] as const) {
+    const reply = await https('POST', path, { ...json, origin: `https://127.0.0.1:${tlsPort}` }, JSON.stringify(sent));
+    assert.equal(reply.status, 200);
+    assert.match(reply.cookie, new RegExp(`^__Host-dmtk-${name}=.*; Secure`));
+    const [secret = ''] = reply.cookie.split(';');
+    if (name === 'player') assert.equal(await new Client(port, 'player', { cookie: secret.replace('__Host-', '') }).closed(), 4401);
+  }
+
   // The same secret does not work on plain HTTP, under either name.
   for (const reused of [cookie, cookie.replace('__Host-', '')]) {
     assert.equal(await new Client(port, 'dm', { cookie: reused }).closed(), 4401);
@@ -501,10 +511,11 @@ test('with HTTPS, plain HTTP serves no DM functions to other computers', async (
   assert.ok(joined.ok);
   const cookie = joined.cookie.split(';')[0] ?? '';
   const log = (): void => undefined;
-  const { session } = await campaignRig(t);
+  const rig = await campaignRig(t);
+  const { session } = rig;
   const sockets = createSockets({ session, auth, build: 'b', tlsOn: true, log });
   const options: HttpOptions = {
-    routes: [],
+    routes: [createPlayRoutes(session.phones)],
     files: new Map([['/', staticFile('text/html', Buffer.from('dm'))], ['/table', staticFile('text/html', Buffer.from('table'))]]),
     auth, saveDevices: () => Promise.resolve(), closeDevice: log, tlsPort: () => 3443, log,
   };
@@ -540,6 +551,19 @@ test('with HTTPS, plain HTTP serves no DM functions to other computers', async (
   await table.ready();
   table.ws.close();
   await table.closed();
+
+  // A phone joins and moves there.
+  const kira = await rig.add({ name: 'Kira', near: { col: 4, row: 4 } });
+  const phone = await openPhone(port);
+  assert.match(phone.cookie, /^dmtk-player=/);
+  assert.deepEqual(await phone.send({ name: 'player.ask', characterId: phone.guest.characters[0]?.id ?? '' }), { ok: true });
+  await ok(rig.dm({ name: 'phone.approve', requestId: rig.view().phones.waiting[0]?.id ?? '', replaces: null }));
+  await until(() => phone.raw.some((text) => text.includes('"playing"')), 'the map');
+  const move = { name: 'player.move', key: phone.game.map?.key ?? '', from: { col: 4, row: 4 }, to: { col: 5, row: 4 }, input: 'tap' };
+  assert.deepEqual(await phone.send(move), { ok: true });
+  assert.equal(rig.token(kira.id).col, 5);
+  // Its cookie is no key to the DM page.
+  assert.equal(await new Client(port, 'dm', { cookie: phone.cookie }).closed(), 4401);
 });
 
 test('signing out and joining neither wait for a restore nor stop one', async (t) => {

@@ -1,11 +1,11 @@
-/** What the table was last told: tile addresses, public token ids, and whether anything changed. */
-import type { Fit, Measure, SoundOut, TableActivity, TableHandout, TableView } from '../shared/protocol.ts';
+/** What the table and the phones were last told: tile addresses, public token ids, and whether anything changed. */
+import type { Fit, GameView, Measure, SoundOut, TableActivity, TableHandout, TableView } from '../shared/protocol.ts';
 import { emptySet } from '../shared/squares.ts';
 import { tableTurn } from './campaign-fight.ts';
 import { isVisible, newId, tableMapOf } from './campaign.ts';
 import type { CampaignState, MapRow } from './campaign.ts';
 import type { ShownMap, Tiles } from './tiles.ts';
-import { silentOut, tableView } from './views.ts';
+import { gameView, silentOut, tableView } from './views.ts';
 import type { TableParts } from './views.ts';
 
 export interface TableInput {
@@ -23,6 +23,10 @@ export interface TableFeed {
    * of table changes, passing time not counted.
    */
   view(activity: TableActivity, sound: SoundOut | null): TableView;
+  /** For the phone that plays this token. */
+  player(own: { tokenId: string; name: string; art: string }): Omit<GameView, 'rev'>;
+  /** Of the map in the latest view. */
+  mapKey(): string;
   /** Only ids in the latest view are known. */
   tokenIdOf(publicId: string): string | null;
   /** Makes the next update a map switch, even for the same map. */
@@ -116,6 +120,11 @@ export function createTableFeed(tiles: Tiles): TableFeed {
       const { rev } = sound ? versions.sounding : versions.silent;
       return tableView({ ...parts, rev, activity, sound: sound ?? silentOut() });
     },
+    player({ tokenId, name, art }) {
+      if (!parts) throw new Error('Nothing is at the table yet.');
+      return gameView(parts, { publicId: publicIds.get(tokenId) ?? null, name, art });
+    },
+    mapKey: () => shown.key,
     tokenIdOf(publicId) {
       for (const [id, known] of publicIds) if (known === publicId) return id;
       return null;

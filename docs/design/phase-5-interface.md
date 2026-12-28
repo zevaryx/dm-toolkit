@@ -70,7 +70,7 @@ A removed or refused phone may ask again after 30 seconds. One phone has one req
 
 **Approved.** The map opens, centred on the character. A line for 3 s: `You are playing Kira.`
 
-**App restarted while not approved.** `The app was restarted. Scan the new code.`
+**App restarted, or a new code made, while not approved.** `The code has changed. Scan the new one.`
 
 **App restarted while approved.** Only the offline state, then the map again.
 

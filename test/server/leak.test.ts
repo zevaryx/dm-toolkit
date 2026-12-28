@@ -1,9 +1,9 @@
 /**
- * The leak test (docs/design/phase-2.md and phase-3.md, section 13, and phase-4.md, section 12). One script of
- * commands runs on two real servers
- * whose campaigns differ only in what is hidden: pixels, tokens, names, other maps, titles in sound
- * files, videos on the laptop, turns, hit points, notes, handouts, and everything the DM does in private. Everything a table client receives is recorded, and the two records must be equal
- * byte for byte, in play, table fit and load test modes.
+ * The leak test (docs/design/phase-2.md and phase-3.md, section 13, and phase-4.md and phase-5.md, section 12).
+ * One script of commands runs on two real servers whose campaigns differ only in what is hidden: pixels, tokens,
+ * names, other maps, titles in sound files, videos on the laptop, turns, hit points, notes, handouts, and everything
+ * the DM does in private. Everything that a table, a phone that plays and a phone that waits receive is recorded, and
+ * the two records of each must be equal byte for byte, in play, table fit and load test modes.
  */
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -15,13 +15,13 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createApp } from '../../src/server/app.ts';
 import { serverNow } from '../../src/server/sockets.ts';
 import type {
-  Command, CommandName, DmToken, FightGroup, Grid, HpAction, SoundGroup, SoundOut, SoundStatus, TableView,
+  Command, CommandName, DmToken, FightGroup, Grid, HpAction, PlayerView, SoundGroup, SoundOut, SoundStatus, Square, TableView,
 } from '../../src/shared/protocol.ts';
 import { COMMAND_ROLES } from '../../src/shared/protocol.ts';
 import { STARTER_TOKENS } from '../../src/shared/starters.ts';
 import { joinAsClient } from '../e2e/dm-client.ts';
 import type { Box, DmClient } from '../e2e/dm-client.ts';
-import { atEnd, Client, CODE, fakePages, SCREEN, tempDir } from './helpers.ts';
+import { allowTable, atEnd, Client, CODE, fakePages, PHONE_KEY, post, scan, SCREEN, tempDir } from './helpers.ts';
 import { paint, squareOf } from './pictures-helpers.ts';
 import type { Colour } from './pictures-helpers.ts';
 import { chunk, format, riff } from './sound-samples.ts';
@@ -91,7 +91,103 @@ interface Table {
   playIds: Set<string>;
   /** Addresses of handouts. The DM page may learn them from the table's status. */
   handouts: Set<string>;
+  /** They settle with the table. */
+  phones: Phone[];
   close(): void;
+}
+
+/** Gives random values the number of their first appearance. */
+function createNames(): { name(value: string): void; normal(text: string): string } {
+  const names = new Map<string, string>();
+  return {
+    name(value) {
+      if (!names.has(value)) names.set(value, `<id ${names.size + 1}>`);
+    },
+    normal(text) {
+      let result = text;
+      for (const [value, word] of names) result = result.replaceAll(value, word);
+      return result;
+    },
+  };
+}
+
+interface Phone {
+  /** As those of a table. */
+  record: string[]; raw: string[];
+  client: Client;
+  view(): PlayerView;
+  settle(step: string): Promise<void>;
+  /** Moves its own token, and returns the answer. `from`: default, where the phone sees it. */
+  move(to: Square, o?: { from?: Square; key?: string }): Promise<string>;
+}
+
+/** While it sees no map, its moves have the key of the last one. `onSettle` gets the view at the end of each step. */
+async function openPhoneRecord(port: number, cookie: string, onSettle?: (view: PlayerView, step: string) => void): Promise<Phone> {
+  const record: string[] = [];
+  const raw: string[] = [];
+  const { name, normal } = createNames();
+  const client = new Client(port, 'player', { cookie });
+  client.ws.on('upgrade', (res) => record.push(`upgrade ${headersOf(res.rawHeaders)}`));
+  let read = 0;
+  let mapKey = '';
+
+  function note(text: string): void {
+    raw.push(text);
+    const message = JSON.parse(text);
+    assert.equal(JSON.stringify(message), text, 'parsing loses nothing');
+    if ('now' in message) {
+      assert.ok(Number.isSafeInteger(message.now));
+      message.now = '<now>';
+    }
+    if (message.t === 'beat') return assert.deepEqual(message, { t: 'beat', now: '<now>' });
+    if (message.t === 'view') {
+      const view = message.view as PlayerView;
+      if (view.stage === 'guest') {
+        for (const { id } of view.characters) name(id);
+        if (view.news) Object.assign(view.news, { id: '<news>' });
+        if (view.mayAskAt > 0) Object.assign(view, { mayAskAt: '<now>' });
+      } else {
+        const { map, tokens, me, cover, turn } = view;
+        if (cover) assert.deepEqual([map, tokens, turn, me.tokenId], [null, [], null, null], 'nothing behind a cover');
+        assert.ok(tokens.every((t, i) => i === 0 || (tokens[i - 1]?.id ?? '') < t.id), 'tokens come in order of public id');
+        tokens.sort((a, b) => a.row - b.row || a.col - b.col || (a.label < b.label ? -1 : 1));
+        mapKey = map?.key ?? mapKey;
+        for (const id of [...(map ? [map.key, ...map.tiles] : []), ...tokens.map((t) => t.id)]) if (id) name(id);
+      }
+    }
+    record.push(`message ${normal(JSON.stringify(message))}`);
+  }
+  function readAll(): void {
+    for (const text of client.raw.slice(read)) note(text);
+    read = client.raw.length;
+  }
+  const view = (): PlayerView => {
+    const last = client.messages.findLast((m) => m.t === 'view');
+    assert.ok(last?.t === 'view' && last.view.role === 'player');
+    return last.view;
+  };
+  await client.ready();
+  return {
+    record, raw, client, view,
+    async settle(step) {
+      record.push(`step ${step}`);
+      // The pong comes after all that was sent before it, and is no command, which are few.
+      const pong = once(client.ws, 'pong');
+      client.ws.ping();
+      await pong;
+      readAll();
+      onSettle?.(view(), step);
+    },
+    async move(to, o = {}) {
+      await sleep(MOVE_GAP_MS);
+      const now = view();
+      const at = now.stage === 'playing' ? now.tokens.find((x) => x.id === now.me.tokenId) : undefined;
+      const from = o.from ?? { col: at?.col ?? 0, row: at?.row ?? 0 };
+      const result = await client.send({ name: 'player.move', key: o.key ?? mapKey, from, to, input: 'tap' });
+      readAll();
+      return JSON.stringify(result);
+    },
+  };
 }
 
 const itemsOf = (sound: SoundOut): { playId: string; url: string }[] =>
@@ -104,22 +200,13 @@ const PRIVATE_VIDEO = 'qqBusyqq_-9';
 async function openTable(port: number, clientId: string): Promise<Table> {
   const record: string[] = [];
   const raw: string[] = [];
-  const names = new Map<string, string>();
+  const { name, normal } = createNames();
   const asked: string[] = [];
   const playIds = new Set<string>();
   const handouts = new Set<string>();
   const client = new Client(port, 'table', { client: clientId });
   client.ws.on('upgrade', (res) => record.push(`upgrade ${headersOf(res.rawHeaders)}`));
   let read = 0;
-
-  const name = (id: string): void => {
-    if (!names.has(id)) names.set(id, `<id ${names.size + 1}>`);
-  };
-  const normal = (text: string): string => {
-    let result = text;
-    for (const [id, word] of names) result = result.replaceAll(id, word);
-    return result;
-  };
 
   function note(text: string): void {
     raw.push(text);
@@ -133,6 +220,10 @@ async function openTable(port: number, clientId: string): Promise<Table> {
       assert.deepEqual(message, { t: 'beat', now: '<now>' });
       return; // sent by the clock, in no fixed number
     }
+    if (message.t === 'welcome') {
+      assert.ok(message.screen >= 10 && message.screen <= 99);
+      message.screen = '<screen>';
+    }
     if (message.t === 'view') {
       const { map, tokens, sound, handout } = message.view as TableView;
       assert.ok(tokens.every((t, i) => i === 0 || (tokens[i - 1]?.id ?? '') < t.id), 'tokens come in order of public id');
@@ -141,6 +232,7 @@ async function openTable(port: number, clientId: string): Promise<Table> {
       if (handout) {
         handouts.add(handout.id);
         name(handout.id);
+        if (handout.kind === 'code') name(handout.code.modules); // the ports differ
       }
       for (const item of itemsOf(sound)) {
         playIds.add(item.playId);
@@ -180,7 +272,7 @@ async function openTable(port: number, clientId: string): Promise<Table> {
   }
 
   const table: Table = {
-    record, raw, deadTiles: [], playIds, handouts,
+    record, raw, deadTiles: [], playIds, handouts, phones: [],
     close: () => client.ws.close(),
     view: () => client.table,
     async settle(step) {
@@ -208,6 +300,7 @@ async function openTable(port: number, clientId: string): Promise<Table> {
         table.deadTiles.push(id);
         await table.get(`/tiles/${id}`);
       }
+      for (const phone of table.phones) await phone.settle(step);
     },
     async send(cmd) {
       if (cmd.name === 'token.move') await sleep(MOVE_GAP_MS);
@@ -396,7 +489,9 @@ async function papersInPrivate(dm: DmClient, { word, busy: isBusy, pictures }: S
 }
 
 /** What phase-4.md, section 12 lists, but for the restart. The open map is the one at the table. */
-async function fightSteps(table: Table, dm: DmClient, hidden: Secrets, road: string, port: number): Promise<void> {
+async function fightSteps(
+  table: Table, { kira: phone, answers, guestCookie }: Players, dm: DmClient, hidden: Secrets, road: string, port: number,
+): Promise<void> {
   const { word, busy: isBusy } = hidden;
   const cave = dm.view().open.id;
   const rat = dm.tokenId(`${word} rat`);
@@ -481,6 +576,10 @@ async function fightSteps(table: Table, dm: DmClient, hidden: Secrets, road: str
   await intoTheDark(7);
   await table.settle('Kira is out of sight');
   assert.equal(mark(), 'name Kira');
+  // In the dark, or off the map: right or wrong, the phone hears the same.
+  await dm.must({ name: 'campaign.moves', allowed: true });
+  for (const from of [{ col: 7, row: 11 }, { col: 2, row: 3 }]) answers.push(await phone.move({ col: 3, row: 3 }, { from }));
+  await dm.must({ name: 'campaign.moves', allowed: false });
   await intoTheDark(6);
   await hiddenTurns(dm, hidden);
   await table.settle('Kira moves about there');
@@ -521,13 +620,30 @@ async function fightSteps(table: Table, dm: DmClient, hidden: Secrets, road: str
   await dm.moveToken(kira, { col: 6, row: 11 });
   await table.settle('and in the dark');
   assert.equal(mark(), 'name Kira');
-  if (isBusy) await show(kira, false);
-  await dm.must({ name: 'token.edit', tokenId: kira, text: 'Mira', label: '', size: 'medium' });
-  if (isBusy) await show(kira, true);
+  const rename = (text: string): Promise<string> =>
+    dm.must({ name: 'token.edit', tokenId: kira, text, label: '', size: 'medium' });
+  await rename('Mira');
+  if (isBusy) for (const shown of [false, true]) await show(kira, shown); // nobody knows Mira yet
   await table.settle('a new name in the dark');
   assert.equal(mark(), null);
   await dm.moveToken(kira, { col: 2, row: 3 });
   await table.settle('and in the light');
+  assert.equal(mark(), 'Mira');
+  // Set to hidden first. The turn words go at once, in both, and her own phone is told each new name.
+  await dm.moveToken(kira, { col: 6, row: 11 });
+  await table.settle('Mira in the dark');
+  assert.equal(mark(), 'name Mira');
+  await show(kira, false);
+  await table.settle('hidden in the dark');
+  assert.equal(mark(), null);
+  await rename('Kira');
+  if (isBusy) for (const shown of [true, false]) await show(kira, shown);
+  await rename('Mira');
+  await show(kira, true);
+  await table.settle('two new names, hidden or not');
+  assert.equal(mark(), null);
+  await dm.moveToken(kira, { col: 2, row: 3 });
+  await table.settle('in the light again');
   assert.equal(mark(), 'Mira');
 
   // ---- Deleted in a hidden turn, or hidden in its own
@@ -554,6 +670,9 @@ async function fightSteps(table: Table, dm: DmClient, hidden: Secrets, road: str
     assert.equal(nameNow(dm), `${word} boss`);
     await dm.must({ name: 'token.delete', tokenId: dm.tokenId(`${word} thief`) });
   }
+  // Until now the busy campaign had one more player.
+  const guest = await openPhoneRecord(port, guestCookie);
+  table.phones.push(guest);
   await table.settle('hidden ones left');
   assert.equal(mark(), 'Tom');
 
@@ -596,6 +715,7 @@ async function fightSteps(table: Table, dm: DmClient, hidden: Secrets, road: str
   await table.settle('a picture is up');
   const { handout } = table.view();
   assert.equal(handout?.kind, 'picture');
+  for (const key of [undefined, 'A'.repeat(22)]) answers.push(await phone.move({ col: 3, row: 3 }, { key, from: { col: 2, row: 3 } }));
   await table.send({ name: 'table.status', status: { ...SCREEN, handout: { id: handout?.id ?? '', state: 'shown' } } });
   await papersInPrivate(dm, hidden);
   if (isBusy) await dm.must({ name: 'handout.edit', handoutId: picture, text: `${word} old letter`, body: null, base: null });
@@ -608,13 +728,62 @@ async function fightSteps(table: Table, dm: DmClient, hidden: Secrets, road: str
   await table.settle('a text is up');
   await dm.must(isBusy ? { name: 'handout.delete', handoutId: text } : { name: 'handout.hide', handoutId: text });
   await table.settle('nothing is up');
+  await dm.must({ name: 'handout.code' });
+  await table.settle('the code is up');
+  assert.equal(table.view().handout?.kind, 'code');
+  const under = phone.view();
+  assert.ok(under.stage === 'playing' && under.cover === null, 'the code covers no phone');
+  await papersInPrivate(dm, hidden);
+  await hiddenTurns(dm, hidden);
+  await dm.must({ name: 'handout.hide', handoutId: 'code' });
+  await table.settle('the code is gone');
 }
 
-async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => void): Promise<Table> {
+/** The phones of a run. */
+interface Players {
+  /** Plays Kira, who is later called Mira. */
+  kira: Phone;
+  /** To moves that must all be answered alike. */
+  answers: string[];
+  guestCookie: string;
+  /** What a phone without the key gets. */
+  strangers: string[];
+}
+
+/** Kira's phone is approved before it is recorded: until then its list has the additional player of the busy campaign. */
+async function openPlayers(port: number, dm: DmClient): Promise<Players> {
+  const strangers: string[] = [];
+  for (const key of [null, 'WRNGKEY2']) {
+    const reply = await post(port, '/api/play', { key });
+    const { date: _, ...headers } = reply.headers;
+    strangers.push(JSON.stringify([reply.status, { ...headers, 'content-security-policy': '' }, reply.body]));
+    const client = new Client(port, 'player');
+    strangers.push(`${await client.closed()} ${client.raw.length}`);
+  }
+  const cookie = await scan(port);
+  const first = new Client(port, 'player', { cookie });
+  await first.ready();
+  const { characters } = first.guest;
+  const characterId = characters.find((c) => c.name === 'Kira')?.id ?? '';
+  assert.ok((await first.send({ name: 'player.ask', characterId })).ok);
+  const { phones } = await dm.waitFor((view) => view.phones.waiting.length === 1, 'the request');
+  await dm.must({ name: 'phone.approve', requestId: phones.waiting[0]?.id ?? '', replaces: null });
+  first.ws.close();
+  await first.closed();
+  return { kira: await openPhoneRecord(port, cookie), answers: [], guestCookie: await scan(port), strangers };
+}
+
+interface Watched { step: string; names: string[]; offered: string[] }
+
+/** `watched`: gets what a guest sees at each step, from the start. */
+async function run(
+  t: TestContext, hidden: Secrets, setTime: (ms: number) => void, watched?: Watched[],
+): Promise<Table & { players: Players }> {
   const root = await tempDir(t);
   const { webDir } = await fakePages(root);
+  await allowTable(join(root, 'data'));
   const app = await createApp({
-    port: 0, host: '127.0.0.1', joinCode: CODE, dataDir: join(root, 'data'), webDir, log: () => undefined,
+    port: 0, host: '127.0.0.1', joinCode: CODE, phoneKey: PHONE_KEY, dataDir: join(root, 'data'), webDir, log: () => undefined,
     checkVideo: async () => 'ok',
   });
   atEnd(t, () => app.close());
@@ -652,7 +821,14 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await dm.must({ name: 'map.open', mapId: cave });
   if (hidden.busy) await dm.must({ name: 'token.place', mapId: cave, near: { col: 16, row: 1 } });
 
+  const players = await openPlayers(app.port, dm);
+  const { kira } = players;
+  const watcher = watched && await openPhoneRecord(app.port, await scan(app.port), (view, step) => {
+    assert.ok(view.stage === 'guest');
+    watched.push({ step, names: view.characters.map((c) => c.name), offered: dm.view().phones.offered });
+  });
   const table = await openTable(app.port, 'projector');
+  table.phones.push(kira, ...(watcher ? [watcher] : []));
   await table.send({ name: 'sound.status', status: { ready: true, hasRoom: true, items: [], video: null } });
   await table.settle('the sample map');
   for (const path of ['/table', '/web/table.js', '/web/table.css', '/api/session', ...STARTER_TOKENS.map((a) => `/art/${a.id}.svg`)]) {
@@ -726,6 +902,9 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await dm.areas('reveal', [3, 1, 2, 5]);
   await dm.must({ name: 'measure.clear' }); // a private one would replace it, which players may see
   await table.settle('revealed again');
+  for (const to of [{ col: 17, row: 12 }, { col: 18, row: 3 }, { col: -1, row: 3 }, { col: 7, row: 3 }]) players.answers.push(await kira.move(to));
+  assert.equal(await kira.move({ col: 3, row: 4 }), '{"ok":true}');
+  await table.settle('a phone moved its token');
   await table.send(move(publicId(table, 'Rat 1'), 5, 5));
   await table.send(move(publicId(table, 'Kira'), 6, 5));
   await inPrivate(dm, hidden, 3);
@@ -746,7 +925,7 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await table.settle('locked');
   await dm.must({ name: 'table.lock', locked: false });
 
-  await fightSteps(table, dm, hidden, road, app.port);
+  await fightSteps(table, players, dm, hidden, road, app.port);
 
   // ---- Table fit
   await dm.must({ name: 'fit.open' });
@@ -801,6 +980,20 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await table.settle('the end of the fight');
   assert.equal(table.view().turn, null);
 
+  // ---- The phone is removed
+  const [plays] = dm.view().phones.playing;
+  assert.ok(plays);
+  await dm.must({ name: 'phone.remove', phoneId: plays.id });
+  const removedAt = kira.raw.length;
+  await table.settle('the phone is removed');
+  await dm.areas('reveal', [3, 1, 4, 3]);
+  await dm.moveToken(dm.tokenId('Mira'), { col: 8, row: 2 });
+  await table.settle('and hears no more of the map');
+  const after = kira.raw.slice(removedAt).filter((text) => !text.startsWith('{"t":"beat"'));
+  assert.equal(after.length, 1);
+  assert.doesNotMatch(after[0] ?? '', /"map"|"tiles"|"tokens"|"turn"/);
+  for (const id of table.view().map.tiles) assert.ok(id === null || !after.join().includes(id));
+
   // ---- Addresses: dead, never known, and the DM's
   const [dead = ''] = table.deadTiles;
   const gone = await table.get(`/tiles/${dead}`);
@@ -826,16 +1019,22 @@ async function run(t: TestContext, hidden: Secrets, setTime: (ms: number) => voi
   await sleep(300); // anything that comes late
   await table.settle('the end');
   // Ids that the DM page got: of tokens, maps, pictures, grids and changes. None is the table's business.
-  const known = new Set(JSON.stringify(dm.messages).match(/(?<=["/])[A-Za-z0-9_-]{22}(?=["/])/g));
+  // The code is for everyone, and a part of it between two slashes can look like an id.
+  const { modules } = dm.view().phones.code?.qr ?? assert.fail('there is no code');
+  const known = new Set(JSON.stringify(dm.messages).replaceAll(modules, '').match(/(?<=["/])[A-Za-z0-9_-]{22}(?=["/])/g));
   assert.ok(known.size > 20);
   for (const id of [...soundIds, ...handoutIds]) known.add(id);
   for (const id of table.handouts) known.delete(id);
   for (const id of table.playIds) known.delete(id);
   const received = table.raw.join('\n');
   for (const id of known) assert.ok(!received.includes(id), `the private id ${id} reached the table`);
+  assert.ok(known.has(plays.id), 'ids of phones are among them');
+  const atPhones = table.phones.flatMap((phone) => phone.raw).join('\n');
+  for (const id of known) assert.ok(!atPhones.includes(id), `the private id ${id} reached a phone`);
+  assert.doesNotMatch(received, /"(phones|tables|characters|asked|me)":/);
   table.record.push(...guest.record);
   table.raw.push(...guest.raw);
-  return table;
+  return Object.assign(table, { players });
 }
 
 function firstDifference(a: string[], b: string[]): string {
@@ -853,7 +1052,7 @@ function firstDifference(a: string[], b: string[]): string {
 test('a table client receives the same bytes whatever is hidden, in play, fit and load test', { timeout: 120_000 }, async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   // One after the other, since they share the clock.
-  const records: Table[] = [];
+  const records: Awaited<ReturnType<typeof run>>[] = [];
   for (const hidden of [quiet, busy]) {
     t.mock.timers.setTime(NOW);
     records.push(await run(t, hidden, (ms) => t.mock.timers.setTime(ms)));
@@ -874,13 +1073,58 @@ test('a table client receives the same bytes whatever is hidden, in play, fit an
   for (const mode of ['"kind":"play"', '"kind":"fit"', '"kind":"test"']) assert.ok(a.record.some((entry) => entry.includes(mode)), mode);
 
   assert.equal(firstDifference(a.record, b.record), '');
-  for (const { raw } of records) {
-    for (const text of raw) {
+
+  // The phones: one that plays from the start, and one that waits from the middle.
+  assert.deepEqual([a.phones.length, b.phones.length], [2, 2]);
+  a.phones.forEach((phone, i) => assert.equal(firstDifference(phone.record, b.phones[i]?.record ?? []), '', `phone ${i}`));
+  const [playing, waiting] = a.phones;
+  assert.ok(playing && waiting);
+  for (const part of ['"cover":"handout"', '"cover":"setup"', '"turn":{"name":"Kira"}', '"turn":{"tokenId"', '"kind":"removed"', '"tokenId":null', '"name":"Mira"']) {
+    assert.ok(playing.record.some((entry) => entry.includes(part)), part);
+  }
+  const lists = waiting.record.filter((entry) => entry.startsWith('message {"t":"view"'));
+  assert.equal(lists.length, 2, 'the first list, and Mira is free again: nothing from any private step');
+  for (const { players } of records) {
+    assert.deepEqual(new Set(players.answers), new Set(['{"ok":false,"error":"cannot-move"}']));
+    assert.equal(players.answers.length, 8);
+  }
+  assert.deepEqual(a.players.strangers, b.players.strangers);
+  assert.deepEqual([a.players.strangers[1], a.players.strangers[3]], ['4401 0', '4401 0']);
+  assert.equal(a.players.strangers[0], a.players.strangers[2], 'no key and a wrong key are told alike');
+
+  for (const { raw: atTable, phones } of records) {
+    for (const text of [...atTable, ...phones.flatMap((phone) => phone.raw)]) {
       assert.ok(!text.includes('Boss'), `the hidden boss in ${text.slice(0, 200)}`);
       for (const word of ['Zyxomma', 'Quagswag', PRIVATE_VIDEO, 'lair', 'Sample map', 'Ruined']) {
         assert.ok(!text.toLowerCase().includes(word.toLowerCase()), `${word} in ${text.slice(0, 200)}`);
       }
     }
+  }
+});
+
+test('a guest that is there from the start sees the players that are not hidden, and nothing else', { timeout: 120_000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const watched: Watched[] = [];
+  const { phones: [, guest] } = await run(t, busy, (ms) => t.mock.timers.setTime(ms), watched);
+  assert.ok(guest && watched.length > 50);
+  const namesAt = (step: string): string[] => watched.find((x) => x.step === step)?.names ?? assert.fail(step);
+  assert.deepEqual(namesAt('the sample map'), [busy.word, 'Kira', 'Tom'], 'nobody has seen anybody yet');
+  assert.deepEqual(namesAt('a room'), ['Kira'], 'from the first one that players see');
+  assert.deepEqual(namesAt('a second room, measured'), ['Kira', 'Tom']);
+  assert.deepEqual(namesAt('a marked player is hidden'), ['Tom']);
+  assert.deepEqual(namesAt('and in the light'), ['Mira', 'Tom']);
+  const from = watched.findIndex((x) => x.step === 'a room');
+  for (const { step, names, offered } of watched.slice(from)) {
+    assert.deepEqual(names, offered, step);
+    assert.ok(names.every((name) => ['Kira', 'Mira', 'Tom'].includes(name)), step);
+  }
+  for (const text of guest.raw) {
+    const message = JSON.parse(text);
+    if (['beat', 'welcome'].includes(message.t)) continue;
+    assert.equal(message.t, 'view');
+    assert.deepEqual(Object.keys(message.view).sort(), ['asked', 'characters', 'mayAskAt', 'news', 'rev', 'role', 'stage']);
+    for (const row of message.view.characters) assert.deepEqual(Object.keys(row).sort(), ['art', 'id', 'name', 'taken']);
+    assert.deepEqual([message.view.asked, message.view.news, message.view.mayAskAt], [null, null, 0]);
   }
 });
 
