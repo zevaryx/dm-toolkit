@@ -445,6 +445,7 @@ const connection = connect({
     const draft = draftOf(next);
     if (draft?.step !== 2) cornerControl.letGo();
     picture.update(next.map, light());
+    art.keepOnly(next.tokens.map((token) => token.art));
     output.update(next.sound, lateMs);
     render();
     loadTest.update(next.activity);

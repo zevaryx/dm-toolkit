@@ -47,7 +47,7 @@ export async function loadArt(dir: string): Promise<Map<string, StaticFile>> {
 }
 
 /** Null if the failure is not one a client can be told about. */
-function toRefusal(error: unknown): UploadRefused | null {
+export function pictureRefusal(error: unknown): UploadRefused | null {
   if (!(error instanceof ImageFailure)) return null;
   switch (error.code) {
     case 'not-a-picture': return new UploadRefused(415, error.code);
@@ -69,7 +69,7 @@ export function pictureUpload(o: {
 }): UploadKind<string> {
   return {
     maxBytes: LIMITS.uploadBytes, headBytes: HEAD_BYTES, wrongType: 'not-a-picture',
-    isRightType: looksLikePicture, toRefusal,
+    isRightType: looksLikePicture, toRefusal: pictureRefusal,
     check(query) {
       const name = cleanName(query.get('name'), o.nameLength);
       if (name === null) throw new UploadRefused(400, 'bad-name');

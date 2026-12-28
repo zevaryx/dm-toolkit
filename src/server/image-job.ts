@@ -8,11 +8,11 @@ import sharp from 'sharp';
 import type { Sharp, SharpOptions } from 'sharp';
 import { LIMITS, TILE_SQUARES } from '../shared/protocol.ts';
 import type { Grid } from '../shared/protocol.ts';
-import { HANDOUT_PX, PICTURE_PX, tilePxFor } from './images.ts';
-import type { ImageError, PictureUse } from './images.ts';
+import { HANDOUT_PX, PICTURE_PX, PORTRAIT_PX, tilePxFor } from './images.ts';
+import type { ImageError, PictureUse, PortraitSquare } from './images.ts';
 
 export type ImageJob =
-  | { kind: 'prepare'; use: PictureUse; file: string; outDir: string }
+  | { kind: 'prepare'; use: PictureUse; square: PortraitSquare; file: string; outDir: string }
   | {
     kind: 'cut'; file: string; out: string;
     picture: { widthPx: number; heightPx: number }; grid: Grid;
@@ -27,6 +27,8 @@ const THUMB_PX = 160;
 const QUALITY = 85;
 const BLACK = '#000000';
 const WHITE = '#ffffff';
+/** As the circle that it is drawn in, or a dark figure on nothing would vanish. */
+const GREY = '#555555';
 const OPEN: SharpOptions = { limitInputPixels: LIMITS.pixels, failOn: 'error', pages: 1 };
 
 type Done = ImageJobReply & { ok: true };
@@ -59,12 +61,28 @@ function openOriginal(file: string, background = BLACK): Sharp {
   return sharp(file, OPEN).autoOrient().flatten({ background }).toColourspace('srgb');
 }
 
-async function checkSize(file: string): Promise<void> {
+/** The size of the upright picture. */
+async function checkSize(file: string): Promise<{ w: number; h: number }> {
   const { autoOrient } = await sharp(file, { ...OPEN, limitInputPixels: false }).metadata();
   const { width: w, height: h } = autoOrient;
   if (Math.max(w, h) > LIMITS.sidePx || w * h > LIMITS.pixels) {
     throw new JobError('too-many-pixels', { w, h });
   }
+  return { w, h };
+}
+
+/** The square is moved inside, since only here is the shape of the picture known. */
+async function portrait({ square, file, outDir }: ImageJob & { kind: 'prepare' }): Promise<Done> {
+  const { w, h } = await checkSize(file);
+  const side = Math.max(1, Math.min(w, h, Math.round(square.side * Math.min(w, h))));
+  const place = (at: number, length: number): number => Math.max(0, Math.min(Math.round(at * length), length - side));
+  const jpeg = await openOriginal(file, GREY)
+    .extract({ left: place(square.x, w), top: place(square.y, h), width: side, height: side })
+    .resize({ width: PORTRAIT_PX, height: PORTRAIT_PX })
+    .jpeg({ quality: QUALITY })
+    .toBuffer();
+  await save(join(outDir, 'picture.jpg'), [jpeg]);
+  return { ok: true, widthPx: PORTRAIT_PX, heightPx: PORTRAIT_PX, tilePx: 0 };
 }
 
 async function prepare({ use, file, outDir }: ImageJob & { kind: 'prepare' }): Promise<Done> {
@@ -201,7 +219,7 @@ process.umask(0o077);
 // The app is gone. A normal exit would wait for the running decode.
 process.once('disconnect', () => process.kill(process.pid, 'SIGKILL'));
 process.once('message', (job: ImageJob) => {
-  void (job.kind === 'prepare' ? prepare(job) : cut(job))
+  void (job.kind === 'cut' ? cut(job) : job.use === 'portrait' ? portrait(job) : prepare(job))
     .catch(toReply)
     .then((reply) => process.send?.(reply));
 });

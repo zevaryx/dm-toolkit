@@ -146,6 +146,7 @@ function onView(next: PlayerView): void {
   view = next;
   wasIn = true;
   isAccepted = false;
+  art.keepOnly((next.stage === 'playing' ? [next.me, ...next.tokens] : next.characters).map((shown) => shown.art));
   if (next.stage === 'playing') {
     before.hide();
     game.show(next, wasGuest);

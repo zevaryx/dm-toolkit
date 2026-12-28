@@ -1,1 +1,99 @@
-/* The details of a character, and placing a portrait. */
+/* The details of a character, and placing a portrait. panels.css and sheet.css have the rest. */
+
+/* Fields */
+.ch-fields { display: flex; flex-direction: column; gap: 18px; }
+.ch-two { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); gap: 0 12px; margin-bottom: -14px; }
+/* The inputs of a row stand side by side, also when one label needs two lines. */
+.ch-two .pn-field { display: grid; grid-row: span 4; grid-template-rows: subgrid; align-items: start; margin: 0 0 14px; }
+.ch-two .pn-field label { align-self: end; }
+.ch-score { display: flex; align-items: center; gap: 8px; }
+.ch-score input { flex: 1 1 0; min-width: 0; }
+.ch-score .ch-modifier { flex: none; width: 2.25rem; }
+.ch-modifier { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Add token, Player */
+/* Words for screen readers are placed from here, and make nothing else longer. */
+.ch-add, .ch, .ch-score, .ch-pictures { position: relative; }
+.ch-add { display: flex; flex-direction: column; gap: 18px; }
+#tokens .ch-add section { margin: 0; }
+.ch-from p { font-size: .9375rem; line-height: 1.45; }
+.ch-from .ch-pdf { margin-top: 12px; }
+.ch-pdf > .pn-button { width: 100%; }
+#tokens .ch-pdf .pn-hint, .sheet .ch-pdf .pn-hint { margin-top: 6px; }
+.ch-reading { margin: 0; font-weight: 600; }
+.ch-reading:not(:empty) { margin-top: 8px; }
+#tokens .ch-or { font-weight: 600; }
+.ch-check { margin: 0; font-weight: 600; scroll-margin-top: 16px; }
+.ch-check:focus { outline: none; }
+.ch-check:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
+.ch-art { display: flex; flex-direction: column; gap: 12px; }
+.ch-chosen { display: flex; align-items: center; gap: 12px; font-weight: 600; }
+#tokens .ch-chosen .pn-art { width: 72px; height: 72px; box-shadow: 0 0 0 2px var(--accent); }
+#tokens .ch-more { align-self: flex-start; margin: -6px 0 -6px -10px; }
+.ch-more[aria-expanded="true"] .pn-icon { transform: rotate(180deg); }
+
+/* A player's details */
+#tokens .pn-identity:has(.ch-picture:not([hidden])) { flex-wrap: wrap; }
+#tokens .pn-identity > div:not(.ch-picture) { flex: 1 1 7rem; min-width: 0; }
+.ch-picture { display: contents; }
+.ch-picture .pn-button { flex: none; }
+.ch-picture .pn-warning { flex: 1 1 100%; margin: 0; }
+
+/* The small screen of a character */
+.ch-read { display: flex; flex-direction: column; gap: 12px; }
+.sheet .ch-read .pn-hint { margin-top: 0; }
+.ch-read > .pn-button { width: 100%; }
+.ch-facts { display: flex; flex-direction: column; gap: 14px; }
+.ch-class { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.ch-class[data-empty] { color: var(--muted); font-weight: 400; }
+.ch dl { display: grid; gap: 8px; margin: 0; }
+.ch dl > div {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 2px; min-width: 0; padding: 8px 10px;
+  background: var(--raised); border: 1px solid var(--line); border-radius: var(--r2);
+}
+.ch dt { color: var(--muted); font-size: .8125rem; line-height: 1.3; }
+.ch dd { margin: 0; font-weight: 650; line-height: 1.2; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ch-main { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
+.ch-main dd { font-size: 1.625rem; }
+.ch-abilities { grid-template-columns: repeat(auto-fill, minmax(min(100%, 5.25rem), 1fr)); }
+.ch-abilities dd { font-size: 1.125rem; }
+.ch-abilities .ch-modifier { font-weight: 500; }
+.sheet .ch-state { margin-bottom: 12px; }
+
+/* An update */
+.ch-update { display: flex; flex-direction: column; gap: 12px; }
+.ch-update > .pn-warning { margin: 0; }
+.ch-changes { display: flex; flex-direction: column; gap: 6px; }
+.sheet .ch-changes .pn-check {
+  min-height: 48px; padding: 6px 12px; line-height: 1.35; overflow-wrap: anywhere;
+  background: var(--raised); border: 1px solid var(--line); border-radius: var(--r2);
+}
+
+/* The bottom buttons stay in view */
+.ch-foot {
+  position: sticky; z-index: 1; bottom: -16px; margin: 0 -16px -16px; padding: 12px 16px;
+  background: var(--surface); border-top: 1px solid var(--line);
+}
+:is(#tokens, .sheet) .ch-foot .pn-primary { margin-left: auto; }
+:is(#tokens, .sheet) .ch-foot .pn-error { margin: 0; }
+:is(#tokens, .sheet) .ch-foot .pn-error:not(:empty) { margin-bottom: 10px; }
+.sheet-body:has(.ch-foot) { scroll-padding-bottom: 92px; }
+
+/* Choosing a picture, and placing a portrait */
+.ch-pictures { display: flex; flex-direction: column; gap: 18px; }
+.ch-pick .pn-button { width: 100%; }
+.ch-place { display: flex; flex-direction: column; gap: 12px; }
+.ch-window {
+  position: relative; flex: none; display: grid; place-items: center; height: min(272px, 38vh); overflow: hidden; background: #000;
+  border-radius: var(--r2); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.ch-window[data-moving] { cursor: grabbing; }
+.ch-window:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ch-window img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; pointer-events: none; }
+/* What lies outside the window is seen, but darker. */
+.ch-hole {
+  position: relative; height: calc(100% - 24px); aspect-ratio: 1; border-radius: 50%; pointer-events: none;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 100vmax rgb(0 0 0 / .62);
+}
+.ch-place-controls { display: flex; align-items: stretch; justify-content: space-between; gap: 12px; }
+.ch-zoom { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 8px; min-width: 0; }
