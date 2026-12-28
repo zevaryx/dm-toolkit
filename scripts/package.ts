@@ -19,7 +19,7 @@ type Target = (typeof TARGETS)[number];
 const SETUP = 'dm-toolkit-setup.exe';
 const SUMS = 'SHA256SUMS';
 /** Offered for download beside the packages. */
-const EXTRAS = ['install.sh', 'compose.yaml', '.env.example'] as const;
+const EXTRAS = ['install.sh', 'compose.yaml', 'env.example'] as const;
 /** In a package, everything else is 0644. */
 const EXECUTABLE: readonly string[] = ['launch.sh', 'node/bin/node', 'pi/setup-kiosk.sh'];
 /** The same for every build, so that the same files make the same package. */
@@ -270,16 +270,14 @@ async function makePackage(target: Target, version: string, work: string): Promi
 }
 
 async function copyExtras(version: string, work: string): Promise<string[]> {
-  const present = EXTRAS.filter((name) => existsSync(join(ROOT, name)));
-  for (const name of EXTRAS) if (!present.includes(name)) console.log(`Skipped ${name}: there is no such file yet.`);
-  await Promise.all(present.map((name) => copyFile(join(ROOT, name), join(work, name))));
+  await Promise.all(EXTRAS.map((name) => copyFile(join(ROOT, name), join(work, name))));
   // So that the installer can say what it installs before it has downloaded anything.
   const path = join(work, 'install.sh');
   const script = await readFile(path, 'utf8');
   const stamped = script.replace(/^release=''$/m, `release='${version}'`);
   if (stamped === script) throw new Error("install.sh has no line release=''.");
   await writeFile(path, stamped);
-  return present;
+  return [...EXTRAS];
 }
 
 async function makeAppOnly({ out, targets: [target], version }: Options, work: string): Promise<void> {
@@ -330,6 +328,8 @@ async function main(): Promise<void> {
   if (!options) return console.log(HELP);
   const tools = options.appOnly ? ['npm'] : ['npm', 'curl', 'tar', 'gzip', 'unzip'];
   for (const tool of tools) if (!(await hasCommand(tool))) throw new Error(`${tool} is not installed.`);
+  const missing = options.appOnly ? [] : EXTRAS.filter((name) => !existsSync(join(ROOT, name)));
+  if (missing.length > 0) throw new Error(`Missing files: ${missing.join(', ')}`);
   await buildWeb(ROOT);
   await mkdir(options.out, { recursive: true });
   // Beside the results, so that they can be moved into place in one step.

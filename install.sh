@@ -268,13 +268,13 @@ LAUNCHER
   } | write_file "$command_file" 755
 
   if [ "$system" = Darwin ]; then
-    printf '#!/bin/sh\n# Written by install.sh, which replaces it.\nexec %s --open\n' \
+    printf '#!/bin/sh\n# Written by install.sh, which replaces it.\nDMTK_WINDOW=1 exec %s --open\n' \
       "$(shell_quoted "$command_file")" | write_file "$shortcut" 755
   else
     {
       printf '[Desktop Entry]\nType=Application\nName=DM Toolkit\n'
       printf 'Comment=Battle maps, sounds and fights for your D&D game\n'
-      printf 'Exec=%s --open\n' "$(desktop_quoted "$command_file")"
+      printf 'Exec=env DMTK_WINDOW=1 %s --open\n' "$(desktop_quoted "$command_file")"
       printf 'Icon=%s\n' "$(printf '%s' "$lib/current/assets/tokens/dragon.svg" | sed 's/\\/\\\\/g')"
       printf 'Terminal=true\nCategories=Game;\n'
     } | write_file "$shortcut" 644
