@@ -1,0 +1,15 @@
+# Only what the Dockerfile copies goes into the build. Everything else stays out,
+# such as data, .git, docs, tests and certificates.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!scripts
+!src
+!assets
+
+# Also not from inside the folders above.
+**/node_modules
+**/data
+**/*.pem
+**/.env*
