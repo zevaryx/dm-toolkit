@@ -256,6 +256,8 @@ test('the turn: words, the own one, and arrowheads', async (t) => {
   await phone.waitSaid('Goblin 2\'s turn.');
   const [mark, goblin] = [await middleOf(page, '#turn-mark'), await middleOf(page, '.token[data-label="Goblin 2"]')];
   assert.ok(near(mark.x, goblin.x) && near(mark.y, goblin.y));
+  // A phone is held upright: the number is there once.
+  assert.equal(await page.locator('.token[data-label="Goblin 2"] .number').count(), 1);
   rig.toGame({ turn: { tokenId: 't-kira' } });
   await phone.sees('Your turn');
   await phone.waitSaid('Your turn.');
@@ -329,6 +331,21 @@ for (const [cover, words] of [
     assert.equal((await grid(page)).side, side);
   });
 }
+
+test('a cover that comes in the middle of a zoom: afterwards everything has the size of the new zoom', async (t) => {
+  const { rig, phone, page } = await playing(t);
+  await phone.press('Whole map');
+  const names = page.locator('.label .name');
+  await until(async () => await names.filter({ visible: true }).count() === 0, 'the small squares');
+  await page.evaluate(() => document.getElementById('find-me')?.click());
+  const { map, tokens, me } = rig.game;
+  rig.toGame({ cover: 'handout', map: null, tokens: [], me: { ...me, tokenId: null } });
+  await phone.sees('The DM is showing something. Look at the table.');
+  await page.waitForTimeout(200); // the zoom would have been drawn by now
+  rig.toGame({ cover: null, map, tokens, me });
+  await drawn(page);
+  await until(async () => await names.filter({ visible: true }).count() === TOKENS.length, 'all labels');
+});
 
 test('another map centres on the token again, or shows the whole map without one', async (t) => {
   const { rig, phone, page } = await playing(t);

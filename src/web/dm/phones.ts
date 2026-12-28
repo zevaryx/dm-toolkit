@@ -23,13 +23,6 @@ const CODE_PX = 264;
 export const phoneOf = (view: DmView | null, tokenId: string): PlayingPhone | undefined =>
   view?.phones.playing.find((p) => p.tokenId === tokenId);
 
-/** Some player that players cannot see yet is not on the phones' list. */
-function isAnyLeftOut({ open, phones }: DmView): boolean {
-  const offered = new Set(phones.offered);
-  return [...open.tokens.filter((t) => t.kind === 'player' && t.shown), ...open.playersElsewhere]
-    .some(({ name }) => !offered.has(name));
-}
-
 export function createPhones(ctx: DmContext): { open(): void } {
   let isOpen = false;
   let busy = false;
@@ -259,7 +252,7 @@ export function createPhones(ctx: DmContext): { open(): void } {
     moves.element.disabled = !live;
     offered.hidden = phones.offered.length === 0;
     setText(offered, `Phones can pick: ${phones.offered.join(', ')}.`);
-    leftOut.hidden = !isAnyLeftOut(view);
+    leftOut.hidden = !phones.leftOut;
 
     const { code } = phones;
     noNetwork.hidden = code !== null;

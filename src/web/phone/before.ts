@@ -10,7 +10,8 @@ const TICK_MS = 250;
 const AFTER_PRESS_MS = 400;
 const NOT_SENT = 'Not sent. Try again.';
 
-interface Words { title: string; words?: string; act?: string }
+/** `isAway`: the button leaves what the player has asked for, so it is not the main thing to press. */
+interface Words { title: string; words?: string; act?: string; isAway?: boolean }
 
 /** The screens that need nothing from a view. */
 const PLAIN = {
@@ -85,11 +86,12 @@ export function createBefore(o: {
   const secondsLeft = (): number => (view ? Math.max(0, Math.ceil((view.mayAskAt - o.serverNow()) / 1000)) : 0);
 
   /** A new screen is read out: its heading by the focus, the rest politely. */
-  function setScreen(id: string, { title: heading, words = '', act: label = '' }: Words): void {
+  function setScreen(id: string, { title: heading, words = '', act: label = '', isAway = false }: Words): void {
     setText(title, heading);
     say(el('words'), words);
     act.hidden = label === '';
     setText(act, label);
+    act.classList.toggle('primary', !isAway);
     act.disabled = false;
     if (id === shown) return;
     shown = id;
@@ -224,6 +226,7 @@ export function createBefore(o: {
     if (asked) {
       setScreen('waiting', {
         title: 'Waiting for the DM.', words: `You asked to play ${asked.name}. You are Phone ${asked.phone}.`, act: 'Pick someone else',
+        isAway: true,
       });
       act.disabled = isSending || link !== 'live';
       say(el('problem'), problem);

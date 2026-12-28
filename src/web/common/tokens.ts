@@ -3,7 +3,7 @@ import type { Condition, PlayerToken, Point } from '../../shared/protocol.ts';
 import { sizeInSquares } from '../../shared/squares.ts';
 import type { Art } from './art.ts';
 import { shape } from './dom.ts';
-import { markReach } from './turn.ts';
+import { markReach, PHONE_MIN_HEAD_PX } from './turn.ts';
 
 /** Below this the number would cover the whole token. The label still has it. */
 const MIN_NUMBERED_PX = 28;
@@ -75,7 +75,8 @@ function outlinePath(token: PlayerToken, c: number, r: number): string {
     + `H${from + cut}L${from} ${to - cut}V${from + cut}Z`;
 }
 
-function numberTag(text: string, side: number): SVGElement[] {
+/** For both long sides of the table, or once on a phone. */
+function numberTag(text: string, side: number, isPhone: boolean): SVGElement[] {
   const size = Math.max(14, Math.min(side * 0.2, 28));
   const height = size * 1.05;
   const width = Math.max(height, size * (0.62 * text.length + 0.35));
@@ -95,11 +96,14 @@ function numberTag(text: string, side: number): SVGElement[] {
     }
     return parts;
   };
+  if (isPhone) return mark();
   const turned = shape('g', { transform: `rotate(180 ${side / 2} ${side / 2})` }, mark());
   return [shape('g', {}, mark()), turned];
 }
 
-function drawBody(token: PlayerToken, unit: number, held: boolean, isOwn: boolean, art: string | null): SVGElement[] {
+function drawBody(
+  token: PlayerToken, unit: number, held: boolean, isOwn: boolean, art: string | null, isPhone: boolean,
+): SVGElement[] {
   const side = sizeInSquares(token.size) * unit;
   const c = side / 2;
   const r = (token.size === 'tiny' ? unit / 4 : side / 2) * 0.93;
@@ -135,18 +139,18 @@ function drawBody(token: PlayerToken, unit: number, held: boolean, isOwn: boolea
     parts.push(path(at, { stroke: '#ffd400', 'stroke-width': wide, 'stroke-dasharray': `${dash} ${dash * 0.7}` }));
   }
   const number = /\d+$/.exec(token.label)?.[0];
-  if (number !== undefined && side >= MIN_NUMBERED_PX) parts.push(...numberTag(number, side));
+  if (number !== undefined && side >= MIN_NUMBERED_PX) parts.push(...numberTag(number, side, isPhone));
   return parts;
 }
 
 /** The label facing both long sides of the table, or once on a phone. `isOwn`: with the word "You". */
 function fillLabels(
-  host: HTMLElement, token: PlayerToken, isFront: boolean, hasRoom: boolean, isOwn: boolean, sides: readonly string[],
+  host: HTMLElement, token: PlayerToken, name: string, isFront: boolean, hasRoom: boolean, isOwn: boolean, sides: readonly string[],
 ): void {
   const names = conditionNames(token);
   const more = names.length - SHOWN_CONDITIONS;
   const listed = isFront || more <= 0 ? names.join(', ') : `${names.slice(0, SHOWN_CONDITIONS).join(', ')} +${more}`;
-  const lines = [['name', token.label], ['you', isOwn ? 'You' : ''], ['conditions', isFront || hasRoom ? listed : '']] as const;
+  const lines = [['name', name], ['you', isOwn ? 'You' : ''], ['conditions', isFront || hasRoom ? listed : '']] as const;
   host.replaceChildren(...sides.flatMap((className) => {
     const label = document.createElement('div');
     label.className = className;
@@ -217,18 +221,20 @@ export function createTokenLayer<T extends PlayerToken = PlayerToken>(
     labels.classList.toggle('marked', hasTurn);
     labels.classList.toggle('own', isOwn);
     labels.hidden = phone !== null && unit < MIN_LABELLED_PX && !isOwn && !hasTurn;
-    if (hasTurn) labels.style.setProperty('--clear', `${markReach(side)}px`);
+    if (hasTurn) labels.style.setProperty('--clear', `${markReach(side, phone ? PHONE_MIN_HEAD_PX : undefined)}px`);
 
     const look = JSON.stringify([token.kind, token.size, token.label, token.conditions.length > 0, unit, held, isOwn, picture]);
     if (look !== element.look) {
       element.look = look;
-      body.replaceChildren(...drawBody(token, unit, held, isOwn, picture));
+      body.replaceChildren(...drawBody(token, unit, held, isOwn, picture, phone !== null));
     }
     const hasRoom = unit >= MIN_WORDS_PX;
-    const words = JSON.stringify([token.label, token.bloodied, token.conditions, isFront, hasRoom, isOwn]);
+    // Between small tokens there is room for one line. The page has the name at its top.
+    const label = isOwn && unit < MIN_LABELLED_PX ? '' : token.label;
+    const words = JSON.stringify([label, token.bloodied, token.conditions, isFront, hasRoom, isOwn]);
     if (words !== element.words) {
       element.words = words;
-      fillLabels(labels, token, isFront, hasRoom, isOwn, phone ? ['label'] : ['label', 'label turned']);
+      fillLabels(labels, token, label, isFront, hasRoom, isOwn, phone ? ['label'] : ['label', 'label turned']);
     }
     const name = phone ? phone.name(token) : accessibleName(token);
     if (body.getAttribute('aria-label') !== name) body.setAttribute('aria-label', name);

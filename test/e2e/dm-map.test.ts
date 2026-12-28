@@ -6,6 +6,7 @@ import type { BrowserContextOptions, CDPSession, Locator, Page } from 'playwrigh
 import { WebSocket } from 'ws';
 import type { Command, CommandName, Point, ServerMessage, TableView } from '../../src/shared/protocol.ts';
 import { countSquares, decodeSet, emptySet, encodeSet, putSquare } from '../../src/shared/squares.ts';
+import { TABLE_COOKIE } from '../server/helpers.ts';
 import { addToken, wire } from './helpers.ts';
 import type { Wire } from './helpers.ts';
 import { joinAsDm, openPage, sleep, startBrowser, startDmClient, startServer, until } from './real-helpers.ts';
@@ -20,10 +21,10 @@ const ROWS = 22;
 
 interface Table { view(): TableView; close(): void }
 
-/** A table display with no page: it reports a full HD screen and keeps what it is sent. */
+/** A table display with no page, whose mouse is allowed: it reports a full HD screen and keeps what it is sent. */
 async function openTable(t: TestContext, server: Server): Promise<Table> {
   const socket = new WebSocket(`${server.url.replace('http', 'ws')}/ws?role=table&client=table-1`, {
-    headers: { origin: server.url },
+    headers: { origin: server.url, cookie: TABLE_COOKIE },
   });
   t.after(() => socket.terminate());
   let view: TableView | null = null;

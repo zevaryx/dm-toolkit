@@ -11,7 +11,7 @@ import { createGestures } from '../common/gestures.ts';
 import type { Gesture } from '../common/gestures.ts';
 import { createTokenLayer } from '../common/tokens.ts';
 import type { PhoneTokens } from '../common/tokens.ts';
-import { drawTurnMark } from '../common/turn.ts';
+import { drawTurnMark, PHONE_MIN_HEAD_PX } from '../common/turn.ts';
 import { ownToken } from './move.ts';
 
 /** The camera's picture units in a square, so that its greatest zoom, 8, is 96 px a square. */
@@ -118,7 +118,7 @@ export function createMapView(o: {
     // Tokens glide when they move, but not when all of them get another size.
     if (still) tokenLayer.classList.add('still');
     tokens.draw(drawn, unit, null, turnId);
-    drawTurnMark(turnMark, drawn.find(({ id }) => id === turnId) ?? null, unit);
+    drawTurnMark(turnMark, drawn.find(({ id }) => id === turnId) ?? null, unit, PHONE_MIN_HEAD_PX);
     if (!still) return;
     void tokenLayer.offsetWidth; // applies the new places before gliding is allowed again
     tokenLayer.classList.remove('still');
@@ -286,8 +286,14 @@ export function createMapView(o: {
         start(); // it was not visible before
         settle();
       } else {
-        // While a zoom is under way the tokens keep the size of the last drawing.
-        drawTokens(before?.map === null);
+        if (before?.map === null) {
+          // The view may have been zoomed or resized just before the cover, or behind it.
+          if (isWhole) camera = wholeMap(size, picture);
+          settle();
+        } else {
+          // While a zoom is under way the tokens keep the size of the last drawing.
+          drawTokens(false);
+        }
         if (token && isMoved) follow(token);
       }
       loadPicture(true);

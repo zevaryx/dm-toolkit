@@ -68,7 +68,7 @@ export interface Phones {
   /** Another campaign is open: what players have seen starts again. */
   forgetSeen(): void;
   guest(phoneId: string): Omit<GuestView, 'rev'>;
-  dmPart(): Pick<DmPhones, 'waiting' | 'playing' | 'offered'>;
+  dmPart(): Pick<DmPhones, 'waiting' | 'playing' | 'offered' | 'leftOut'>;
   records(): PhoneRecord[];
 }
 
@@ -406,6 +406,7 @@ export function createPhones(o: PhonesOptions): Phones {
       };
     },
     dmPart() {
+      const list = offered();
       const byToken = new Map(all().flatMap((p) => (p.plays ? [[p.plays.tokenId, p]] : [])));
       return {
         waiting: waiting().map(({ request, number, device }) => {
@@ -422,7 +423,8 @@ export function createPhones(o: PhonesOptions): Phones {
           const { id, number, device, connected } = phone;
           return [{ id, tokenId, name, art, number: number ?? 0, device, connected }];
         }),
-        offered: offered().map(({ name }) => name),
+        offered: list.map(({ name }) => name),
+        leftOut: o.characters().some((c) => c.shown && !list.includes(c)),
       };
     },
   };

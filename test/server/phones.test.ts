@@ -140,7 +140,9 @@ test('everyone who is not hidden is offered until players know somebody', () => 
   const names = (): string[] => {
     r.phones.tidy();
     const list = r.phones.guest(phone).characters.map((c) => c.name);
-    assert.deepEqual(r.phones.dmPart().offered, list);
+    const { offered, leftOut } = r.phones.dmPart();
+    assert.deepEqual(offered, list);
+    assert.equal(leftOut, r.characters.some((c) => c.shown && !list.includes(c.name)));
     return list;
   };
   assert.deepEqual(names(), ['Kira', 'Tom', 'Ada']);

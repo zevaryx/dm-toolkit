@@ -28,7 +28,8 @@ export interface Rig {
   skip(ms: number): void;
 }
 
-export async function rig(t: TestContext): Promise<Rig> {
+/** `tlsOn`: there is an HTTPS server too. Connections still come over plain HTTP. */
+export async function rig(t: TestContext, { tlsOn = false } = {}): Promise<Rig> {
   const auth = createAuth(CODE, null);
   const joined = auth.join({ address: 'x', own: true, code: CODE, remember: true, secure: false });
   assert.ok(joined.ok);
@@ -43,7 +44,7 @@ export async function rig(t: TestContext): Promise<Rig> {
       state: { fit: null, lastTest: null }, saveSoon: () => undefined, saveNow: () => Promise.resolve(),
     }),
   });
-  const sockets = createSockets({ session, auth, build: 'b', tlsOn: false, log: () => undefined });
+  const sockets = createSockets({ session, auth, build: 'b', tlsOn, log: () => undefined });
   const server = createServer();
   let skipped = 0;
   const realNow = performance.now.bind(performance);

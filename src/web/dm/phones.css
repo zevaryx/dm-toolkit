@@ -1,5 +1,6 @@
 /* Phones: the header button, the screen, and which table's mouse may move tokens. */
-#phones-asking { margin-left: auto; }
+/* The margin lets the header keep its height, so that the map stays when a phone asks. */
+#phones-asking { margin-block: -1px; margin-left: auto; }
 .ph-asking { display: flex; align-items: center; gap: var(--s2); min-height: 44px; white-space: nowrap; }
 .ph-asking svg { width: 20px; height: 20px; }
 #app[data-grid] #phones-asking { display: none; }

@@ -85,7 +85,7 @@ In landscape the bar is beside the map. On a tablet the layout is the same, with
 
 **Change character** asks `Stop playing Kira on this phone? The DM must approve your next one.` **Stay** (default) / **Stop playing**.
 
-**Tokens** look as at the table (circle or cut square, label, conditions, `Bloodied` if the DM shows it, turn arrowheads), upright only. Your own has a double white and black ring and the word `You` under its name. When squares are smaller than 32 px, only your own label and the current turn's label show. Tapping any token puts its name and conditions in the action bar: `Goblin 2: Prone, Bloodied.`
+**Tokens** look as at the table (circle or cut square, label, conditions, `Bloodied` if the DM shows it, turn arrowheads), upright only. Your own has a double white and black ring and the word `You` under its name. When squares are smaller than 32 px, only your own label and the current turn's label show, and yours says just `You`. Tapping any token puts its name and conditions in the action bar: `Goblin 2: Prone, Bloodied.`
 
 **View**
 - It starts centred on your token with squares 44 px wide (about 8 across on a 360 px phone).

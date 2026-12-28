@@ -130,6 +130,7 @@ export interface DmPhones {
   waiting: WaitingPhone[];                             // oldest first
   playing: PlayingPhone[];                             // in the order of the Tokens tab
   offered: string[];                                   // names that phones can pick
+  leftOut: boolean;                                    // some player token is shown to players but not offered
   code: { qr: QrCode; address: number; addresses: number } | null;      // address from 0. Null: no network
 }
 /** `number`: also in that connection's `welcome`. */
@@ -231,7 +232,7 @@ export interface Phones {
   /** Call after every change of the campaign, and each minute. Drops what is out of date. True if anything changed. */
   tidy(): boolean;
   guest(phoneId: string): Omit<GuestView, 'rev'>;
-  dmPart(): Pick<DmPhones, 'waiting' | 'playing' | 'offered'>;
+  dmPart(): Pick<DmPhones, 'waiting' | 'playing' | 'offered' | 'leftOut'>;
   records(): PhoneRecord[];
 }
 

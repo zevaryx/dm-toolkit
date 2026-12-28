@@ -65,7 +65,7 @@ async function setUp(t: TestContext, options: typeof LAPTOP | typeof PHONE): Pro
   const open: (() => void)[] = [];
 
   const fake: Fake = {
-    phones: { waiting: [], playing: [], offered: ['Kira', 'Tom'], code: code() },
+    phones: { waiting: [], playing: [], offered: ['Kira', 'Tom'], leftOut: false, code: code() },
     tables: [], up: null, commands: [], patch: null,
     view: () => shown ?? assert.fail('No view'),
     push() {
@@ -213,9 +213,12 @@ for (const [size, options] of SIZES) {
     const d = await setUp(t, SHOT[size]);
     const asking = d.page.locator('#phones-asking');
     assert.equal(await asking.isVisible(), false);
+    const height = async (): Promise<number | undefined> => (await d.header.boundingBox())?.height;
+    const before = await height();
     d.ask('Kira', 47);
     await asking.getByRole('button', { name: '1 asking: phones waiting to join' }).waitFor();
     assert.equal((await asking.textContent())?.trim(), '1 asking');
+    assert.equal(await height(), before, 'the map stays where it is');
     await liveText(d.page, 'Phone 47 asks to play Kira.');
     assert.equal(await d.page.locator('.sheet').isVisible(), false, 'nothing opens by itself');
     d.ask('Kira', 31, { device: null });
@@ -473,7 +476,11 @@ test('some players are not offered yet, and the switch locks moves', async (t) =
   d.fake.phones.offered = ['Kira'];
   await openPhones(d);
   await seen(d.sheet, 'Phones can pick: Kira.');
-  await seen(d.sheet, 'A new character is offered once players can see it on the map.');
+  const leftOut = d.sheet.getByText('A new character is offered once players can see it on the map.');
+  assert.equal(await leftOut.isVisible(), false);
+  d.fake.phones.leftOut = true;
+  d.fake.push();
+  await leftOut.waitFor();
   const moves = d.sheet.getByRole('button', { name: 'Players can move their tokens' });
   assert.equal(await moves.getAttribute('aria-pressed'), 'true');
   await moves.click();

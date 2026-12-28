@@ -317,6 +317,8 @@ export interface DmPhones {
   playing: PlayingPhone[];
   /** Names that phones can pick. */
   offered: string[];
+  /** Some player token is shown to players but not offered. */
+  leftOut: boolean;
   /** `address` counts from 0. Null: no network. */
   code: { qr: QrCode; address: number; addresses: number } | null;
 }

@@ -351,10 +351,11 @@ export const boxOf = (page: Page, selector: string): Promise<Box> => page.locato
 });
 
 /** The screen point of a square's middle, and the side of a square, from a token that is one square large. */
-export async function grid(page: Page): Promise<{ side: number; at(col: number, row: number): Point }> {
-  const kira = page.locator('.token[data-label="Kira"]');
-  const { x, y, width } = await boxOf(page, '.token[data-label="Kira"]');
-  const [col, row] = [Number(await kira.getAttribute('data-col')), Number(await kira.getAttribute('data-row'))];
+export async function grid(page: Page, name = 'Kira'): Promise<{ side: number; at(col: number, row: number): Point }> {
+  const selector = `.token[data-label="${name}"]`;
+  const own = page.locator(selector);
+  const { x, y, width } = await boxOf(page, selector);
+  const [col, row] = [Number(await own.getAttribute('data-col')), Number(await own.getAttribute('data-row'))];
   return { side: width, at: (c, r) => ({ x: x + (c - col + 0.5) * width, y: y + (r - row + 0.5) * width }) };
 }
 

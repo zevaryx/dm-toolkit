@@ -20,8 +20,8 @@ interface Phones extends Rig {
   player(address: string, name: string): Promise<{ client: Client; cookie: string }>;
 }
 
-async function phones(t: TestContext, names: string[] = []): Promise<Phones> {
-  const r = await rig(t);
+async function phones(t: TestContext, names: string[] = [], options?: Parameters<typeof rig>[1]): Promise<Phones> {
+  const r = await rig(t, options);
   r.from = OWN;
   const dm = new Client(r.port, 'dm', { cookie: r.cookie });
   await dm.ready();
@@ -87,6 +87,16 @@ test('no cookie, one of another kind, or one from before a restart: 4401 before 
   const phone = p.open('10.0.0.1', `${p.cookie}; ${known}`);
   await phone.ready();
   assert.deepEqual(phone.messages[0], { t: 'welcome', role: 'player', build: 'b', screen: null });
+});
+
+test('with a certificate a phone still joins and moves over plain HTTP, and a DM there is refused', async (t) => {
+  const p = await phones(t, ['Kira'], { tlsOn: true });
+  const { client } = await p.player('192.168.1.40', 'Kira');
+  assert.deepEqual(await move(client, { col: 5, row: 6 }), { ok: true });
+  p.from = '192.168.1.40';
+  const dm = new Client(p.port, 'dm', { cookie: p.cookie });
+  await until(() => dm.refusedWith !== null || dm.closeCode !== null, 'the refusal');
+  assert.equal(dm.messages.length, 0);
 });
 
 test('one connection for one phone, whatever the page calls itself', async (t) => {
