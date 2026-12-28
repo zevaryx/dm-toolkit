@@ -8,6 +8,8 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# Some of the programs here are meant to fail.
+$PSNativeCommandUseErrorActionPreference = $false
 
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $setup = Join-Path (Resolve-Path $Dir) 'dm-toolkit-setup.exe'
@@ -167,6 +169,13 @@ try {
     Check 'failing check exits 1' { $code -eq 1 }
     Check 'failing check: old version runs' { (& $launch --version) -eq $first }
     Check 'failing check: nothing left over' { -not (Test-Path "$app.new") -and -not (Test-Path "$app.old") }
+
+    # An open file, as a virus scanner may have it, keeps Windows from renaming app.
+    $held = [IO.File]::Open("$app\package.json", 'Open', 'Read', 'Read')
+    try { $code = Invoke-Setup $nextSetup '/S' } finally { $held.Dispose() }
+    Check 'file in use exits 1' { $code -eq 1 }
+    Check 'file in use: old version runs' { (& $launch --version) -eq $first }
+    Check 'file in use: nothing left over' { -not (Test-Path "$app.new") -and -not (Test-Path "$app.old") }
 
     # A link in place of a folder of ours must not lead to files elsewhere.
     $precious = Join-Path $work 'precious'

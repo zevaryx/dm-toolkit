@@ -109,8 +109,10 @@ install_from() {
   source_dir=$1
   shift
   status=0
-  # Read from standard input, as with curl.
-  as_user DMTK_DOWNLOAD="file://$source_dir" sh -s -- "$@" <"$source_dir/install.sh" >"$work/out" 2>&1 || status=$?
+  # Read from standard input, as with curl. The number is for check_signals.
+  # shellcheck disable=SC2016 # for the inner shell
+  as_user DMTK_DOWNLOAD="file://$source_dir" PID_FILE="$work/pid" \
+    sh -c 'echo "$$" >"$PID_FILE"; exec sh -s -- "$@"' sh "$@" <"$source_dir/install.sh" >"$work/out" 2>&1 || status=$?
 }
 
 status_is() { [ "$status" = "$1" ] || { show "$work/out" && return 1; }; }
@@ -258,19 +260,27 @@ check 'wrong checksum: nothing changed' says 'Nothing was changed.'
 check 'wrong checksum: old version runs' app_version "$first_version"
 check 'wrong checksum: nothing left over' no_rubbish
 
-broken="$work/broken"
-copy_next "$broken"
 mkdir -- "$work/unpacked"
 tar -xzf "$next/$package" -C "$work/unpacked"
+
+# Makes $1 a folder like NEXT_DIR, with the package that is in $work/unpacked.
+pack() {
+  packed=$1
+  copy_next "$packed"
+  tar -cf - -C "$work/unpacked" dm-toolkit | gzip -1 >"$packed/$package"
+  if command -v sha256sum >/dev/null; then
+    sum=$(sha256sum <"$packed/$package")
+  else
+    sum=$(shasum -a 256 <"$packed/$package")
+  fi
+  printf '%s  %s\n' "${sum%% *}" "$package" >"$packed/SHA256SUMS"
+}
+
+next_check="$work/check.mjs"
+cp -- "$work/unpacked/dm-toolkit/check.mjs" "$next_check"
 printf 'process.exit(1);\n' >"$work/unpacked/dm-toolkit/check.mjs"
-tar -cf - -C "$work/unpacked" dm-toolkit | gzip -1 >"$broken/$package"
-if command -v sha256sum >/dev/null; then
-  sum=$(sha256sum <"$broken/$package")
-else
-  sum=$(shasum -a 256 <"$broken/$package")
-fi
-printf '%s  %s\n' "${sum%% *}" "$package" >"$broken/SHA256SUMS"
-install_from "$broken"
+pack "$work/broken"
+install_from "$work/broken"
 check 'failing check exits 1' status_is 1
 check 'failing check: says so' says 'This version does not work on this computer.'
 check 'failing check: old version runs' app_version "$first_version"
@@ -300,8 +310,46 @@ check_update() {
   check 'update: nothing left over' no_rubbish
 }
 
+# Stops the installer right before and right after it switches versions. The
+# version is NEXT_DIR's before and after.
+check_signals() {
+  mv -- "$bin/ln" "$bin/ln.kept"
+  # shellcheck disable=SC2016 # for the stub
+  stub ln 'kill -TERM "$(cat "$PID_FILE")"; exec "$0.kept" "$@"'
+  install_from "$next"
+  check 'stopped before the switch: exits 143' status_is 143
+  check 'stopped before the switch: the command runs' app_version "$next_version"
+  check 'stopped before the switch: one copy' one_version
+  check 'stopped before the switch: nothing left over' no_rubbish
+  mv -f -- "$bin/ln.kept" "$bin/ln"
+
+  # This Node sends the signal when it has renamed the link.
+  node_dir="$work/unpacked/dm-toolkit/node/bin"
+  cp -- "$next_check" "$work/unpacked/dm-toolkit/check.mjs"
+  mv -- "$node_dir/node" "$node_dir/node.real"
+  cat >"$node_dir/node" <<'NODE'
+#!/bin/sh
+case "$*" in
+  *renameSync*)
+    "$0.real" "$@" || exit
+    kill -TERM "$(cat "$PID_FILE")"
+    ;;
+  *) exec "$0.real" "$@" ;;
+esac
+NODE
+  chmod 755 "$node_dir/node"
+  pack "$work/signal"
+  install_from "$work/signal"
+  check 'stopped after the switch: finishes' status_is 0
+  check 'stopped after the switch: is the new copy' test -e "$lib/current/node/bin/node.real"
+  check 'stopped after the switch: the command runs' app_version "$next_version"
+  check 'stopped after the switch: one copy' one_version
+  check 'stopped after the switch: nothing left over' no_rubbish
+}
+
 if [ -n "$install_only" ]; then
   check_update
+  check_signals
   printf '\n%d failure(s). The app was not started.\n' "$failures"
   [ "$failures" = 0 ]
   exit
@@ -432,6 +480,8 @@ start_app
 check 'usual data folder: is used' test -d "$usual"
 stop_app
 check 'program folder holds no data' test ! -e "$lib/current/data"
+
+check_signals
 
 printf '\n%d failure(s)\n' "$failures"
 [ "$failures" = 0 ]
