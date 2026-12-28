@@ -253,6 +253,26 @@ for (const [code, state] of [[4401, 'signed-out'], [4409, 'replaced']] as const)
   });
 }
 
+test('close 4429 says that there is no room, and is retried until there is', () => {
+  const t = setup();
+  t.latest().close(4429);
+  assert.deepEqual(t.states(), ['connecting', 'full']);
+  t.tick(250);
+  assert.equal(t.sockets.length, 2);
+  t.latest().close(4429);
+  t.tick(500);
+  assert.equal(t.sockets.length, 3);
+  assert.deepEqual(t.states(), ['connecting', 'full'], 'said once');
+  t.latest().close(1006);
+  assert.equal(t.states().at(-1), 'lost');
+  t.tick(1000);
+  t.latest().close(4429);
+  assert.equal(t.states().at(-1), 'full');
+  t.tick(2000);
+  t.welcome();
+  assert.equal(t.states().at(-1), 'connected');
+});
+
 test('close 4400 is retried', () => {
   const t = setup();
   t.welcome();

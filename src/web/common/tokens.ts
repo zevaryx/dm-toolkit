@@ -19,6 +19,11 @@ const LABEL_PX = 17;
 const MAX_LABEL_PX = 26;
 /** On smaller squares the condition words would cover the map. The dashed ring stays. */
 const MIN_WORDS_PX = 20;
+/** On a phone, whose labels are smaller. Smaller squares show only the labels that matter most. */
+const PHONE_LABEL_PX = 13;
+const MAX_PHONE_LABEL_PX = 18;
+const MIN_LABELLED_PX = 32;
+const ROOT_PX = 16;
 
 /** What a phone draws otherwise. Labels are there once, since a phone is held upright. */
 export interface PhoneTokens {
@@ -94,7 +99,7 @@ function numberTag(text: string, side: number): SVGElement[] {
   return [shape('g', {}, mark()), turned];
 }
 
-function drawBody(token: PlayerToken, unit: number, held: boolean, art: string | null): SVGElement[] {
+function drawBody(token: PlayerToken, unit: number, held: boolean, isOwn: boolean, art: string | null): SVGElement[] {
   const side = sizeInSquares(token.size) * unit;
   const c = side / 2;
   const r = (token.size === 'tiny' ? unit / 4 : side / 2) * 0.93;
@@ -105,6 +110,11 @@ function drawBody(token: PlayerToken, unit: number, held: boolean, art: string |
   const parts: SVGElement[] = [];
   if (held) {
     parts.push(path(r + 4, { stroke: '#000', 'stroke-width': 13 }), path(r + 4, { stroke: '#ffd400', 'stroke-width': 7 }));
+  }
+  if (isOwn) {
+    // White between black: it shows on any picture, and apart from the token's own white border.
+    const ring = Math.min(Math.max(r * 0.16, 1.5), 4);
+    parts.push(path(r + ring * 2, { fill: '#000' }), path(r + ring, { stroke: '#fff', 'stroke-width': ring }));
   }
   parts.push(path(r, { fill: '#000' }));
   parts.push(path(r - edge, { fill: token.kind === 'player' ? '#fff' : '#e23b3b' }));
@@ -129,13 +139,15 @@ function drawBody(token: PlayerToken, unit: number, held: boolean, art: string |
   return parts;
 }
 
-/** The label twice, facing both long sides of the table. */
-function fillLabels(host: HTMLElement, token: PlayerToken, isFront: boolean, hasRoom: boolean): void {
+/** The label facing both long sides of the table, or once on a phone. `isOwn`: with the word "You". */
+function fillLabels(
+  host: HTMLElement, token: PlayerToken, isFront: boolean, hasRoom: boolean, isOwn: boolean, sides: readonly string[],
+): void {
   const names = conditionNames(token);
   const more = names.length - SHOWN_CONDITIONS;
   const listed = isFront || more <= 0 ? names.join(', ') : `${names.slice(0, SHOWN_CONDITIONS).join(', ')} +${more}`;
-  const lines = [['name', token.label], ['conditions', isFront || hasRoom ? listed : '']] as const;
-  host.replaceChildren(...['label', 'label turned'].flatMap((className) => {
+  const lines = [['name', token.label], ['you', isOwn ? 'You' : ''], ['conditions', isFront || hasRoom ? listed : '']] as const;
+  host.replaceChildren(...sides.flatMap((className) => {
     const label = document.createElement('div');
     label.className = className;
     for (const [part, text] of lines) {
@@ -149,6 +161,19 @@ function fillLabels(host: HTMLElement, token: PlayerToken, isFront: boolean, has
   }));
 }
 
+/** For the keyboard and screen readers. A finger or the mouse presses the map, which looks up the token. */
+function letPress(body: SVGSVGElement, press: () => void): void {
+  body.setAttribute('tabindex', '0');
+  body.addEventListener('keydown', (e) => {
+    if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat) return;
+    e.preventDefault();
+    press();
+  });
+  body.addEventListener('click', (e) => {
+    if (e.detail === 0) press();
+  });
+}
+
 /** `phone`: null at the table, with labels for both long sides. */
 export function createTokenLayer<T extends PlayerToken = PlayerToken>(
   host: HTMLElement, art: Art, phone: PhoneTokens | null,
@@ -158,8 +183,9 @@ export function createTokenLayer<T extends PlayerToken = PlayerToken>(
   let frontId: string | null = null;
   let frontTimer = 0;
 
-  function make(): Drawn {
-    const body = shape('svg', { class: 'token', role: 'img' });
+  function make(id: string): Drawn {
+    const body = shape('svg', { class: 'token', role: phone ? 'button' : 'img' });
+    if (phone) letPress(body, () => phone.press(id));
     const labels = document.createElement('div');
     labels.className = 'labels';
     labels.setAttribute('aria-hidden', 'true');
@@ -168,11 +194,12 @@ export function createTokenLayer<T extends PlayerToken = PlayerToken>(
   }
 
   function drawOne(token: PlayerToken, unit: number, held: boolean, hasTurn: boolean): void {
-    const element = drawn.get(token.id) ?? make();
+    const element = drawn.get(token.id) ?? make(token.id);
     drawn.set(token.id, element);
     const { body, labels } = element;
     const side = sizeInSquares(token.size) * unit;
     const isFront = token.id === frontId;
+    const isOwn = token.id === phone?.own();
     const picture = art.url(token.art);
     const place = `translate(${token.col * unit}px, ${token.row * unit}px)`;
     for (const { style } of [body, labels]) {
@@ -188,26 +215,31 @@ export function createTokenLayer<T extends PlayerToken = PlayerToken>(
     labels.classList.toggle('front', isFront);
     labels.classList.toggle('apart', held);
     labels.classList.toggle('marked', hasTurn);
+    labels.classList.toggle('own', isOwn);
+    labels.hidden = phone !== null && unit < MIN_LABELLED_PX && !isOwn && !hasTurn;
     if (hasTurn) labels.style.setProperty('--clear', `${markReach(side)}px`);
 
-    const look = JSON.stringify([token.kind, token.size, token.label, token.conditions.length > 0, unit, held, picture]);
+    const look = JSON.stringify([token.kind, token.size, token.label, token.conditions.length > 0, unit, held, isOwn, picture]);
     if (look !== element.look) {
       element.look = look;
-      body.replaceChildren(...drawBody(token, unit, held, picture));
+      body.replaceChildren(...drawBody(token, unit, held, isOwn, picture));
     }
     const hasRoom = unit >= MIN_WORDS_PX;
-    const words = JSON.stringify([token.label, token.bloodied, token.conditions, isFront, hasRoom]);
+    const words = JSON.stringify([token.label, token.bloodied, token.conditions, isFront, hasRoom, isOwn]);
     if (words !== element.words) {
       element.words = words;
-      body.setAttribute('aria-label', accessibleName(token));
-      fillLabels(labels, token, isFront, hasRoom);
+      fillLabels(labels, token, isFront, hasRoom, isOwn, phone ? ['label'] : ['label', 'label turned']);
     }
+    const name = phone ? phone.name(token) : accessibleName(token);
+    if (body.getAttribute('aria-label') !== name) body.setAttribute('aria-label', name);
   }
 
   function draw(...args: Parameters<TokenLayer<T>['draw']>): void {
     const [tokens, unit, heldId, turnId] = args;
     latest = args;
-    host.style.fontSize = `${Math.min(Math.max(LABEL_PX, unit * 0.32), MAX_LABEL_PX)}px`;
+    host.style.fontSize = phone
+      ? `${Math.min(Math.max(PHONE_LABEL_PX, unit * 0.3), MAX_PHONE_LABEL_PX) / ROOT_PX}rem` // grows with the reader's text size
+      : `${Math.min(Math.max(LABEL_PX, unit * 0.32), MAX_LABEL_PX)}px`;
     const ids = new Set(tokens.map(({ id }) => id));
     for (const [id, { body, labels }] of drawn) {
       if (ids.has(id)) continue;
