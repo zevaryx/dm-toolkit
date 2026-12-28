@@ -17,6 +17,7 @@ on:
       - Dockerfile
       - compose.yaml
       - package*.json
+      - LICENSE
       - test/install/**
       - test/docker/**
       - .github/workflows/installers.yml

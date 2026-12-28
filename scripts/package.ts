@@ -172,8 +172,9 @@ async function makeApp(app: string, target: Target, version: string): Promise<vo
   await cp(join(ROOT, 'assets'), join(app, 'assets'), {
     recursive: true, filter: (path) => !path.endsWith('.ts'), // the script that draws the starter maps
   });
-  const { name, private: isPrivate, type, engines, dependencies } = await readJson(join(ROOT, 'package.json'));
-  const info = { name, version, private: isPrivate, type, engines, dependencies };
+  await copyFile(join(ROOT, 'LICENSE'), join(app, 'LICENSE'));
+  const { name, private: isPrivate, license, type, engines, dependencies } = await readJson(join(ROOT, 'package.json'));
+  const info = { name, version, private: isPrivate, license, type, engines, dependencies };
   await writeFile(join(app, 'package.json'), `${JSON.stringify(info, null, 2)}\n`);
 }
 
