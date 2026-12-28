@@ -4,6 +4,7 @@
  */
 import { PASSWORD_LIMITS } from '../../shared/access.ts';
 import type { AccessError, Install, SessionAnswer } from '../../shared/access.ts';
+import type { DmView } from '../../shared/protocol.ts';
 import { announce, el, setText } from './dom.ts';
 import { h, uid } from './panel-ui.ts';
 
@@ -11,6 +12,7 @@ export type SignedIn = Extract<SessionAnswer, { signedIn: true }>;
 
 export const BUSY = 'The app is busy. Try again in a moment.';
 export const DEAD_LINK = 'This setup link does not work any more. Restart the app to get a new one.';
+export const USED_LINK = 'This setup link was already used. Sign in with your password.';
 export const NOT_ENCRYPTED = 'This connection is not encrypted, so the password is not used here.';
 export const CHANGED_ELSEWHERE = 'The password was changed on another device.';
 export const PUBLIC_OFF = 'Not set. Your public address is off. Open the setup link that the app prints when it starts.';
@@ -44,7 +46,8 @@ export async function post(path: string, body: object): Promise<Refused | null> 
 
 /**
  * After too many tries: counts down on the error line with the button off. The line is not live meanwhile;
- * `say` speaks at the start and at the end. Returns what stops the count.
+ * `say` speaks at the start and at the end. Returns what stops the count, which also ends, silently, once the
+ * line is no longer on the page.
  */
 export function lockOut(
   error: HTMLElement, submit: HTMLButtonElement, say: (text: string) => void, seconds: number,
@@ -62,6 +65,7 @@ export function lockOut(
   show();
   say(error.textContent ?? '');
   const timer = window.setInterval(() => {
+    if (!error.isConnected) return stop();
     left -= 1;
     if (left > 0) return show();
     stop();
@@ -129,7 +133,8 @@ export function passwordForm(kind: FormKind, events: FormEvents): PasswordForm {
     `At least ${PASSWORD_LIMITS.min} characters. A few words together work well.`);
   const again = passwordField('Type it again', 'new-password');
   const fields = [...(current ? [current] : []), next, again];
-  const plain = window.location.protocol === 'http:' && window.location.hostname !== 'localhost';
+  // A setup link opens the public address, which is always https.
+  const plain = kind.mode !== 'setup' && window.location.protocol === 'http:' && window.location.hostname !== 'localhost';
   const error = h('p', { class: 'error', role: 'alert', id: uid() });
   const word = kind.mode === 'change' ? 'Change password' : 'Set password';
   const submit = h('button', { type: 'submit', class: 'primary', 'aria-describedby': error.id }, word);
@@ -218,7 +223,11 @@ export function passwordForm(kind: FormKind, events: FormEvents): PasswordForm {
   return { element: form, first: (current ?? next).input };
 }
 
-export interface PasswordSection { update(session: SignedIn): void; reset(): void }
+export interface PasswordSection {
+  update(session: SignedIn): void;
+  view(view: Pick<DmView, 'tableCount'>): void;
+  reset(): void;
+}
 
 /** Setup: the password where the join code line is, the addresses under Screens, and the version. */
 export function createPasswordSection(o: {
@@ -234,6 +243,16 @@ export function createPasswordSection(o: {
   const problem = h('p', { class: 'error', role: 'alert' });
   host.append(h('h3', {}, 'DM password'), state, open, back, place, problem);
   let has = false;
+  const tableLine = h('p');
+  const dmLine = h('p');
+  el('addresses').append(tableLine, dmLine);
+  let hasTable = false;
+
+  function showLines(): void {
+    // Until a table is connected, the list above says where to open it.
+    tableLine.hidden = !hasTable || tableLine.textContent === '';
+    dmLine.hidden = dmLine.textContent === '';
+  }
 
   function close(returnFocus: boolean): void {
     place.replaceChildren();
@@ -280,15 +299,18 @@ export function createPasswordSection(o: {
       if (off) close(false);
       back.hidden = !hasPassword;
 
-      const lines: string[] = [];
-      if (home) lines.push(`Table: ${home.table}`);
+      setText(tableLine, home ? `Table: ${home.table}` : '');
       // A password is not used over plain HTTP once the public address is in use.
       const dm = publicUrl !== null && hasPassword ? publicUrl : home?.dm;
-      if (dm !== undefined) lines.push(`DM on another device: ${dm}`);
-      el('addresses').replaceChildren(...lines.map((line) => h('p', {}, line)));
+      setText(dmLine, dm === undefined ? '' : `DM on another device: ${dm}`);
+      showLines();
 
       el('version').hidden = version === '';
       el('version').replaceChildren(h('p', {}, `Version ${version}`), h('p', { class: 'hint' }, UPDATE[install]));
+    },
+    view({ tableCount }) {
+      hasTable = tableCount > 0;
+      showLines();
     },
     reset() {
       close(false);

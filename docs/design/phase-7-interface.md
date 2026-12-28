@@ -56,7 +56,7 @@ Shown once, on a new install only, after the first sign-in. It replaces the page
 
 Focus starts on the `h1` (`tabindex="-1"`). Each step is an `h2`. The table status is an `aria-live="polite"` line. After **Start playing**, focus goes where it does after joining.
 
-**Setup, Screens** gets a line with the same addresses: `Table: …` and `DM on another device: …`.
+**Setup, Screens** gets a line with the same addresses: `Table: …` and `DM on another device: …`. The `Table:` line shows only while a table is connected, since until then the list above it says where to open it.
 
 ## B. Sign in
 
@@ -95,7 +95,7 @@ Focus and errors work as in `join.ts` now, plus `aria-invalid` while wrong.
 > This connection is not encrypted, so the password is not used here.
 > [Open https://dnd.example.com] (link)
 
-**Setup link** (`https://dnd.example.com/#setup=…`). The card shows the Set form of part C with the heading **Choose your password** and the button **Set password**. After it, the device is signed in. A link that was used or is old: `This setup link does not work any more. Restart the app to get a new one.`
+**Setup link** (`https://dnd.example.com/#setup=…`). The card shows the Set form of part C with the heading **Choose your password** and the button **Set password**. After it, the device is signed in. A link that is old: `This setup link does not work any more. Restart the app to get a new one.` If there is a password already, the sign-in card says `This setup link was already used. Sign in with your password.`
 
 **Public address, no password, no setup link:**
 > **Setup is not finished**
@@ -121,7 +121,7 @@ Hint: `To go back to the join code, stop the app and run it once with --reset-pa
 > hint `At least 12 characters. A few words together work well.`
 > Type it again [`new-password`]
 > [ ] Show passwords
-> hint, only on a plain `http://` page that is not `localhost`: `At home, this is not encrypted. Do not reuse a password from another site.`
+> hint, only on a plain `http://` page that is not `localhost`, and never by setup link: `At home, this is not encrypted. Do not reuse a password from another site.`
 > hint `Other DM devices will be signed out. Players are not affected.`
 > [Cancel] [Set password] (`.primary`)
 

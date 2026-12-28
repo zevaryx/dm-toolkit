@@ -178,7 +178,7 @@ test('malformed and oversized bodies are refused', async (t) => {
   for (const body of ['', '{', '[]', 'null', '5', '{"code":"918273"}', '{"code":"918273","remember":1}']) {
     assert.equal((await post(port, '/api/join', body)).status, 400, body);
   }
-  assert.equal((await post(port, '/api/join', { code: CODE, remember: true, x: 'x'.repeat(1024) })).status, 413);
+  assert.equal((await post(port, '/api/join', { code: CODE, remember: true, x: 'x'.repeat(2048) })).status, 413);
   assert.equal((await post(port, '/api/join', '{}', { 'content-type': 'text/plain' })).status, 415);
   assert.equal((await post(port, '/api/join', { code: CODE, remember: false })).status, 200);
 });

@@ -220,7 +220,7 @@ test('choosing a password by setup link', async (t) => {
     assert.equal(await next.getAttribute('autocomplete'), 'new-password');
     assert.equal(await page.getByRole('button', { name: 'Cancel' }).count(), 0);
     await seen(page, 'At least 12 characters. A few words together work well.');
-    await seen(page, 'At home, this is not encrypted. Do not reuse a password from another site.');
+    assert.equal(await page.getByText('At home, this is not encrypted.').count(), 0, 'the link is always https');
     await seen(page, 'Other DM devices will be signed out. Players are not affected.');
 
     await press(page, 'Set password');
@@ -275,7 +275,7 @@ test('setup links that do not work', async (t) => {
 
   const used = await open({}, { way: 'password', password: PASSWORD, isPublic: true }, `#setup=${SETUP_KEY}`);
   await head(used.page, 'Sign in as DM');
-  await seen(used.page, dead);
+  await seen(used.page, 'This setup link was already used. Sign in with your password.');
   assert.equal(new URL(used.page.url()).hash, '');
 
   // Another device was first.
@@ -286,7 +286,7 @@ test('setup links that do not work', async (t) => {
   late.net.way = 'password';
   await press(late.page, 'Set password');
   await head(late.page, 'Sign in as DM');
-  await seen(late.page, 'A password was set. Sign in with it.');
+  await seen(late.page, 'This setup link was already used. Sign in with your password.');
   // The link is pasted into the tab that says setup is not finished.
   const pasted = await open({}, { way: 'setup', isPublic: true });
   await head(pasted.page, 'Setup is not finished');
@@ -412,7 +412,7 @@ test('Setup: not set, set, and the two forms', async (t) => {
     const setup = page.locator('#setup');
     await seen(page, 'Not set. DM devices use the join code.');
     await seen(page, '482 913');
-    await seen(page, `Table: ${HOME.table}`);
+    assert.ok(await page.getByText(`Table: ${HOME.table}`).isHidden(), 'the list says it until a table is connected');
     await seen(page, `DM on another device: ${HOME.dm}`);
     await seen(page, 'Version 1.2.0');
     await seen(page, 'To update, close the app and run the installer again. Your data is kept.');
@@ -484,6 +484,37 @@ test('Setup: not set, set, and the two forms', async (t) => {
     assert.ok(await page.locator('#join').isHidden());
     assert.deepEqual(problems, []);
   }
+});
+
+test('Setup: a countdown ends with its form, and the Table line waits for a table', async (t) => {
+  const { server, browser, open } = await rig(t);
+  const { page, net, problems } = await open({}, { signedIn: true });
+  await connected(page);
+  await openSetup(page);
+  await press(page, 'Set a password');
+  await field(page, 'New password').fill(PASSWORD);
+  await field(page, 'Type it again').fill(PASSWORD);
+  net.next('/api/password', { status: 429, error: 'locked', retryAfterSec: 2 });
+  await press(page, 'Set password');
+  const live = page.locator('#live');
+  await live.getByText('Too many tries. Wait 2 seconds.').waitFor({ state: 'attached' });
+  await page.evaluate(() => {
+    const said: string[] = [];
+    Object.assign(window, { said });
+    new MutationObserver(() => said.push(document.getElementById('live')?.textContent ?? ''))
+      .observe(document.getElementById('live') ?? document.body, { childList: true, characterData: true, subtree: true });
+  });
+  await press(page, 'Cancel');
+  await page.waitForTimeout(3000);
+  assert.deepEqual(await page.evaluate(() => Reflect.get(window, 'said')), [], 'nothing is said of a form that is gone');
+
+  const line = page.getByText(`Table: ${HOME.table}`);
+  assert.ok(await line.isHidden());
+  const table = await openTable(browser, server.url);
+  await line.waitFor();
+  await table.page.close();
+  await line.waitFor({ state: 'hidden' });
+  assert.deepEqual(problems, []);
 });
 
 test('Setup: the password was changed elsewhere', async (t) => {

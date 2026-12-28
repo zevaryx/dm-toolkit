@@ -299,6 +299,7 @@ function render(): void {
   renderSoundOff(view);
   setup.update(view, live || link === 'quiet');
   welcome.view(view);
+  password.view(view);
   fit.update(view, live || link === 'quiet');
   if (wasFitting && !fitting) button('fit-open').focus();
   wasFitting = fitting;

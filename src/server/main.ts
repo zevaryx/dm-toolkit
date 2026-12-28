@@ -209,7 +209,7 @@ function startError(error: unknown, basePort: number, offsets: readonly number[]
   return messageOf(error);
 }
 
-/** Null if a running app has the data and cannot be shown. */
+/** Returns what to print. Throws if a running app has the data. */
 async function resetPassword(dataDir: string): Promise<string> {
   const lock = lockOffline(dataDir);
   if (!lock) throw new Error('The app is running. Stop it, then run this again.');

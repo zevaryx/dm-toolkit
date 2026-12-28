@@ -236,7 +236,7 @@ test('setup: screens, banners, and disabled fit and test', async (t) => {
   await page.locator('#live').getByText(banner).waitFor({ state: 'attached' });
   await page.getByRole('button', { name: 'Setup' }).click();
   await page.getByText(`Table display: not connected. On the table computer, open ${server.url}/table`).waitFor();
-  await page.getByText('482 913').waitFor();
+  await page.locator('#join-code').getByText('482 913').waitFor();
   assert.ok(await page.getByRole('button', { name: 'Table fit' }).isDisabled());
   assert.ok(await page.getByRole('button', { name: 'Start test' }).isDisabled());
 

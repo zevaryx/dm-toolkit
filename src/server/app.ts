@@ -275,8 +275,12 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
   const tiles = createTiles(images);
   const videos = createVideoChecker();
   const session = createSession({
-    db, images, tiles, soundFiles, setup, joinCode, now: serverNow, checkVideo: o.checkVideo ?? videos.check,
+    db, images, tiles, soundFiles, setup, now: serverNow, checkVideo: o.checkVideo ?? videos.check,
     starterFile, log: o.log,
+    // Asked for each view. With a password the code opens nothing, so no screen should show one.
+    get joinCode() {
+      return access.hasPassword() ? '' : joinCode;
+    },
     phones: { saved: savedPhones, key: phoneKey, store, addresses, port: () => port },
     tableUrl: () => `http://${addresses[0] ?? 'localhost'}:${port}/table`,
     onStorageLost: o.onFatal ?? ((error) => {
@@ -302,6 +306,8 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
 
   const connections = createConnectionLimit(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
   const publicConnections = createConnectionLimit(MAX_PUBLIC_CONNECTIONS, MAX_PUBLIC_CONNECTIONS);
+  /** Apart, because nobody signs in on that port and strangers could fill it. */
+  const publicPlayerConnections = createConnectionLimit(MAX_PUBLIC_CONNECTIONS, MAX_PUBLIC_CONNECTIONS);
   const isFromHome = createHomeCheck(o.log);
 
   const access = createAccess({
@@ -377,10 +383,12 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
     const playerHost = new URL(originAt('https:', appHost, 1)).host;
     const pair: [Server, Server] = [createHttpServer(SERVER_TIMEOUTS), createHttpServer(SERVER_TIMEOUTS)];
     const [app, forPlayer] = pair;
-    for (const [server, name] of [[app, appHost], [forPlayer, playerHost]] as const) {
+    for (const [server, name, limit] of [
+      [app, appHost, publicConnections], [forPlayer, playerHost, publicPlayerConnections],
+    ] as const) {
       server.on('connection', (socket) => {
         markPublic(socket, name); // first, since a socket without a mark counts as one from home
-        publicConnections.admit(socket);
+        limit.admit(socket);
       });
       // Node's own answer would lack our headers.
       server.on('clientError', (_error, socket) => socket.destroy());
@@ -406,6 +414,7 @@ async function startApp(o: AppOptions, parts: Parts): Promise<App> {
     const impatient = setTimeout(() => {
       connections.destroyAll();
       publicConnections.destroyAll();
+      publicPlayerConnections.destroyAll();
     }, CLOSE_WAIT_MS);
     await Promise.all(closed);
     clearTimeout(impatient);
