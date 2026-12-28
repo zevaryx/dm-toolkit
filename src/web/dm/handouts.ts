@@ -27,7 +27,7 @@ function readList(body: unknown): { list: string; handouts: HandoutInfo[] } | nu
   return typeof list === 'string' && Array.isArray(handouts) ? { list, handouts } : null;
 }
 
-function createStore(ctx: DmContext, onChange: () => void): HandoutStore {
+export function createHandoutStore(ctx: DmContext, onChange: () => void): HandoutStore {
   let handouts: HandoutInfo[] | null = null;
   /** The version that came. */
   let received: string | undefined;
@@ -79,7 +79,7 @@ export function createHandouts(
   unsaved(): boolean;
 } {
   const element = h('div', { class: 'ho' });
-  const store = createStore(ctx, () => update());
+  const store = createHandoutStore(ctx, () => update());
   const note = createNote(element);
   let screen: 'list' | 'add' | 'page' = 'list';
 

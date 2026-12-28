@@ -15,6 +15,7 @@ import { limitText } from './notes.ts';
 import {
   choice, errorLine, errorText, h, icon, isOnScreen, oneAtATime, pressButton, screenTitle, textField, tidy, uid,
 } from './panel-ui.ts';
+import { scenesWithHandout } from './scene-words.ts';
 import { checkFile, nameFromFile, NO_NAME, startHandoutUpload, TOO_MANY_HANDOUTS } from './upload.ts';
 import type { HandoutUpload } from './upload.ts';
 
@@ -423,7 +424,9 @@ export function createHandoutPage(ctx: DmContext, store: HandoutStore, o: {
     const { name: was } = saved;
     const handoutId = id;
     const up = ctx.view()?.handouts.up?.id === handoutId;
-    const question = `Delete "${was}"? This cannot be undone.${up ? ' It is at the table now and will be taken down.' : ''}`;
+    const inScenes = scenesWithHandout(ctx.view(), handoutId);
+    const question = `Delete "${was}"? This cannot be undone.${up ? ' It is at the table now and will be taken down.' : ''}`
+      + `${inScenes && ` ${inScenes}`}`;
     if (!(await ask(question, 'Keep', 'Delete'))) return;
     const result = await ctx.send({ name: 'handout.delete', handoutId });
     if (!result.ok && result.error !== 'unknown-handout') {

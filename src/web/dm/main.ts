@@ -63,13 +63,18 @@ let opening = false;
 let latest: DmView | null = null;
 /** A map that this device is deleting, so its going needs no message. */
 let deletingMap: string | null = null;
+/** Starts of a scene, and their Undo, without an answer yet. The server chooses the open map then. */
+let sceneChanges = 0;
 let noticeTimer = 0;
 const listeners: (() => void)[] = [];
 
 const send: Ask = (cmd) => {
   if (cmd.name === 'token.delete' || cmd.name === 'token.takeOff') moveTool.removing(cmd.tokenId);
   if (cmd.name === 'map.delete') deletingMap = cmd.mapId;
-  return connection?.request(cmd) ?? Promise.resolve({ ok: false, error: 'lost' });
+  const answer: ReturnType<Ask> = connection?.request(cmd) ?? Promise.resolve({ ok: false, error: 'lost' });
+  if (cmd.name !== 'scene.start' && cmd.name !== 'scene.undo') return answer;
+  sceneChanges += 1;
+  return answer.finally(() => (sceneChanges -= 1));
 };
 /** During a silent blip the controls stay as they were; a change then fails and says so. */
 const isLive = (): boolean => link === 'live' || (link === 'quiet' && view !== null);
@@ -327,6 +332,7 @@ function onView(next: DmView, lateMs = 0): void {
   stillSignedIn();
   output.lost(null);
   output.update(next.sound.out, lateMs);
+  if (sceneChanges > 0 && !opening) wantedMap = null;
   if (wantedMap !== null && next.open.id !== wantedMap) {
     if (opening) {
       latest = next;

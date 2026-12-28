@@ -6,6 +6,7 @@ import { mock, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Actor } from '../../src/server/campaign.ts';
 import { Refused } from '../../src/server/campaign.ts';
+import { SaveFailed } from '../../src/server/db.ts';
 import type { Db } from '../../src/server/db.ts';
 import type { Urgency } from '../../src/server/setup.ts';
 import { createSoundDesk } from '../../src/server/sound-desk.ts';
@@ -13,7 +14,7 @@ import type { SoundDesk, VideoCheck } from '../../src/server/sound-desk.ts';
 import { createSoundFiles } from '../../src/server/sound-files.ts';
 import { STARTER_SOUNDS } from '../../src/server/starter-sounds.ts';
 import { silentOut } from '../../src/server/views.ts';
-import type { DmSound, ItemStatus, Result, SoundCommand, SoundGroup, SoundInfo, SoundOut } from '../../src/shared/protocol.ts';
+import type { DmSound, ItemStatus, Result, SceneSound, SoundCommand, SoundGroup, SoundInfo, SoundOut } from '../../src/shared/protocol.ts';
 import { firstCampaign } from './campaign-rig.ts';
 import { tempDir } from './helpers.ts';
 
@@ -841,4 +842,93 @@ test('addresses die with a restore', async (t) => {
   assert.ok(r.desk.byAddress(address));
   r.desk.reload();
   assert.deepEqual([r.desk.byAddress(address), r.dm().music], [null, null]);
+});
+
+// ---- The mix of a scene
+
+const mixOf = (musicId: string | null, ambienceIds: string[] = [], musicVolume = 50, ambienceVolume = 40): SceneSound =>
+  ({ musicId, ambienceIds, musicVolume, ambienceVolume });
+
+test('a mix: what is in both goes on, the rest changes, effects stay, and nobody is told', async (t) => {
+  const r = await rig(t);
+  const [song, calm] = [await r.add('Song', 'music'), await r.add('Calm', 'music')];
+  const [rain, wind, bang] = [await r.add('Rain', 'ambience'), await r.add('Wind', 'ambience'), await r.add('Bang', 'effect')];
+  for (const id of [song, rain, bang]) await r.play(id);
+  await r.says('playing');
+  mock.timers.tick(3000);
+  const { music, ambience: [first] } = r.out();
+  const heard = r.heard.length;
+  assert.deepEqual(r.desk.mix(DM, mixOf(song, [wind, rain], 80, 10)), { sound: 'changed', missing: 0 });
+  assert.equal(r.heard.length, heard);
+  assert.deepEqual([r.out().music?.playId, r.out().music?.atMs, r.out().effects.length], [music?.playId, 3000, 1]);
+  assert.deepEqual(r.dm().ambience.map((x) => [x.name, x.state]), [['Rain', 'playing'], ['Wind', 'starting']]);
+  assert.equal(r.out().ambience[0]?.playId, first?.playId);
+  assert.deepEqual([r.out().volumes.music, r.out().volumes.ambience, r.out().volumes.effect], [80, 10, 60]);
+
+  const before = r.desk.snapshot();
+  assert.deepEqual(before, {
+    music: { soundId: song, group: 'music', from: 3000 },
+    ambience: [{ soundId: rain, group: 'ambience', from: 3000 }, { soundId: wind, group: 'ambience', from: 0 }],
+    volumes: { music: 80, ambience: 10 },
+  });
+  assert.equal(r.desk.mix(DM, mixOf(calm)).sound, 'changed');
+  assert.deepEqual([r.dm().music?.name, r.dm().ambience], ['Calm', []]);
+  mock.timers.tick(1000);
+  r.desk.mix(DM, before);
+  assert.deepEqual([r.out().music?.atMs, r.out().ambience.map((x) => x.atMs), r.out().volumes.music], [3000, [3000, 0], 80]);
+  r.desk.mix(DM, mixOf(null));
+  assert.deepEqual([r.dm().music, r.dm().ambience, r.dm().stopped, r.dm().canBringBack], [null, [], false, false]);
+});
+
+test('a mix without its output changes nothing, not even the volumes; a sound that is gone is left out', async (t) => {
+  const r = await rig(t);
+  const [song, rain, tune] = [await r.add('Song', 'music'), await r.add('Rain', 'ambience'), await r.add('Tune', 'music')];
+  await r.play(song);
+  await r.ok({ name: 'sound.edit', soundId: tune, text: 'Tune', group: 'ambience', tags: [] });
+  assert.deepEqual(r.desk.mix(DM, mixOf(tune, [rain, 'none'])), { sound: 'changed', missing: 2 });
+  assert.deepEqual([r.dm().music, r.dm().ambience.map((x) => x.name)], [null, ['Rain']]);
+  r.ready(TABLE, false);
+  assert.deepEqual(r.desk.mix(DM, mixOf(song, [rain], 90, 90)), { sound: 'no-output', missing: 0 });
+  assert.deepEqual([r.dm().music, r.dm().volumes.music], [null, 50]);
+  assert.equal(r.desk.mix(DM, mixOf(null, [rain], 90, 90)).sound, 'changed', 'nothing new needs it');
+  assert.equal(r.desk.mix(DM, mixOf(null)).sound, 'changed', 'quiet needs no output');
+});
+
+test('a video in a mix: the music before it plays until the video does, and a laptop is needed for one there', async (t) => {
+  const r = await rig(t);
+  const [song, rain] = [await r.add('Song', 'music'), await r.add('Rain', 'ambience')];
+  const film = await r.addVideo('Film');
+  await r.play(song);
+  await r.says('playing');
+  assert.equal(r.desk.mix(DM, mixOf(film, [rain])).sound, 'changed');
+  assert.deepEqual([r.dm().music?.name, r.dm().video?.name], ['Song', 'Film']);
+  assert.equal(r.desk.snapshot().music?.soundId, song, 'what is heard');
+  const playId = r.dm().video?.playId;
+  await r.says('playing');
+  assert.deepEqual([r.dm().music, r.desk.snapshot().music?.soundId], [null, film]);
+  r.desk.mix(DM, mixOf(film));
+  assert.equal(r.dm().video?.playId, playId, 'a video goes on too');
+  assert.equal(r.desk.mix(DM, mixOf(song)).sound, 'changed');
+  assert.equal(r.dm().video, null);
+
+  await r.ok({ name: 'sound.onTable', soundId: film, on: false });
+  const heard = r.heard.length;
+  assert.equal(r.desk.mix(PHONE, mixOf(film, [rain])).sound, 'no-laptop');
+  r.ready(DM, false);
+  const later = r.heard.length;
+  assert.equal(r.desk.mix(PHONE, mixOf(film, [rain])).sound, 'laptop-blocked');
+  assert.equal(r.heard.length, later, 'also without a view of its own');
+  assert.ok(later >= heard);
+  assert.deepEqual([r.dm().music?.name, r.dm().ambience], ['Song', []]);
+});
+
+test('the volumes of a mix that cannot be saved leave the sound as it is', async (t) => {
+  const r = await rig(t);
+  const song = await r.add('Song', 'music');
+  await r.play(song);
+  t.mock.method(r.db, 'change', () => {
+    throw new SaveFailed('disk');
+  });
+  assert.equal(r.desk.mix(DM, mixOf(null, [], 90)).sound, 'save-failed');
+  assert.deepEqual([r.dm().music?.name, r.dm().volumes.music], ['Song', 50]);
 });

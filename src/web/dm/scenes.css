@@ -1,1 +1,42 @@
-/* The list of scenes, and the form for one. */
+/* The list of scenes, and the form for one, in the Maps tab (panels.css has the rest). */
+#maps .sc .pn-title + .pn-button { width: 100%; }
+#maps .sc .pn-thumb[hidden] { display: none; }
+#maps .sc-start { flex: 1; min-height: 48px; }
+/* Unlike other main buttons, which stay bright: what cannot start has to show in the list. */
+#maps .sc-start[aria-disabled="true"] { opacity: .5; }
+/* Start is pressed in a hurry, so nothing else is close to it. */
+#maps .sc .pn-map > .pn-actions { gap: 16px; }
+#maps .sc .pn-map > .pn-actions .pn-quiet { margin-left: 0; min-height: 48px; padding-inline: 10px; }
+#maps .sc .pn-map .pn-extra { margin-top: 16px; }
+#maps .sc .pn-extra > .pn-actions .pn-danger { grid-column: 1 / -1; }
+#maps .sc-started, #maps .sc-locked {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 12px;
+  padding: 8px 12px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r2);
+}
+#maps .sc-locked { border-color: var(--warn); }
+#maps :is(.sc-started, .sc-locked)[hidden] { display: none; }
+#maps :is(.sc-started, .sc-locked) > p { flex: 1 1 9rem; min-width: 0; font-size: .9375rem; line-height: 1.4; overflow-wrap: anywhere; }
+#maps .sc-locked > .pn-error { flex-basis: 100%; margin: 0; }
+
+#maps .sc-about + .pn-button { margin-top: 10px; }
+#maps .sc-about .pn-hint { margin-top: 4px; }
+#maps .sc-about .pn-hint:first-child { margin-top: 8px; }
+#maps .sc-mix { display: flex; flex-direction: column; gap: 16px; margin-top: 12px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r2); }
+#maps .sc-mix > div:first-child .pn-button { width: 100%; }
+#maps .sc-mix .pn-hint { margin-top: 0; }
+#maps .sc-mix > div:first-child .pn-hint { margin-top: 6px; }
+#maps .sc-mix :is(.pn-warning, .pn-hint, .pn-list)[hidden], #maps .sc-mix[hidden], #maps .sc-form .pn-warning[hidden] { display: none; }
+#maps .sc-mix .pn-list { margin-top: 8px; }
+#maps .sc-form .pn-warning { justify-content: space-between; margin-top: 8px; }
+#maps .sc-ambience {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 4px 12px;
+  background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2);
+}
+#maps .sc-ambience .pn-name { min-width: 0; }
+#maps .sc-volume { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: .9375rem; font-weight: 600; }
+#maps .snd-volume { display: flex; align-items: center; margin-left: auto; }
+#maps .snd-volume .pn-button { width: 48px; padding: 0; }
+#maps .snd-volume .pn-button .pn-icon { margin: 0; }
+#maps .snd-level { min-width: 3.4em; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+#maps .sc-footer .pn-actions { justify-content: space-between; }
+#maps .sc-footer .pn-error { margin: 0 0 8px; }

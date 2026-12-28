@@ -10,6 +10,7 @@ import {
   allowVideo, canPress, clock, GROUPS, isTesting, NOT_IN_TEST, rowsOf, setOff, tableBox, volumeControl,
 } from './sound-parts.ts';
 import type { SoundParts } from './sound-parts.ts';
+import { scenesWithSound } from './scene-words.ts';
 import { nameField, readTags, tagsField } from './sound-add.ts';
 import { effectTooLong, NO_NAME } from './upload.ts';
 
@@ -179,7 +180,8 @@ export function createEditScreen(
   const remove = pressButton('Delete', { icon: 'remove', look: 'danger' }, oneAtATime(async () => {
     if (!sound) return;
     const { id, name: gone } = sound;
-    const question = `Delete "${gone}"? This cannot be undone.${isPlaying() ? ` ${STOPS}` : ''}`;
+    const inScenes = scenesWithSound(ctx.view(), id);
+    const question = `Delete "${gone}"? This cannot be undone.${isPlaying() ? ` ${STOPS}` : ''}${inScenes && ` ${inScenes}`}`;
     if (!(await ask(question, 'Keep', 'Delete')) || sound?.id !== id) return;
     const result = await ctx.send({ name: 'sound.delete', soundId: id });
     if (sound?.id !== id) return;
