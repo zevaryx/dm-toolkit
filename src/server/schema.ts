@@ -137,7 +137,16 @@ CREATE TABLE scene (
 `);
 }
 
-export const MIGRATIONS: readonly Migration[] = [version1, version2, version3, version4, version5];
+/**
+ * Which packs of built-in sounds are on, and which were ever filled: only the first time on adds sounds. A pack
+ * without a row is new to this library: see `settlePacks`.
+ */
+function version6(sql: DatabaseSync): void {
+  sql.exec(`CREATE TABLE sound_pack (id TEXT PRIMARY KEY, is_on INTEGER NOT NULL CHECK (is_on IN (0,1)),
+    is_filled INTEGER NOT NULL CHECK (is_filled IN (0,1))) STRICT`);
+}
+
+export const MIGRATIONS: readonly Migration[] = [version1, version2, version3, version4, version5, version6];
 
 export function versionOf(sql: DatabaseSync): number {
   const value = sql.prepare('PRAGMA user_version').get()?.user_version;

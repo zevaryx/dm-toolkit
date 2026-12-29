@@ -12,11 +12,11 @@ import { fitsOnMap, readCampaign, readMaps, readState, readTokenInfo, readTokens
 import type { MapRow, TokenInfo, TokenRow } from './campaign.ts';
 import { int, intOrNull, text, textOrNull } from './rows.ts';
 import { MAX_DURATION_MS } from './sound-format.ts';
-import { readSettings, readSounds } from './sound-library.ts';
+import { readPacks, readSettings, readSounds } from './sound-library.ts';
 import type { SoundRow, SoundSource } from './sound-library.ts';
 
 const ID = /^[A-Za-z0-9_-]{22}$/;
-/** Not the lists of today: an older backup may name a picture or sound that is no longer in them. */
+/** Not the lists of today: an older backup may name a picture, sound or pack that is no longer in them. */
 const ART = /^[a-z0-9-]{1,40}$/;
 const VIDEO = /^[A-Za-z0-9_-]{11}$/;
 const ID_COLUMNS = [
@@ -158,6 +158,7 @@ export function checkSounds(sql: DatabaseSync): void {
   const sounds = readSounds(sql);
   must(sounds.length <= SOUND_LIMITS.sounds, 'too many sounds');
   sounds.forEach(checkSound);
+  for (const id of readPacks(sql).keys()) must(ART.test(id), 'a sound pack');
   const { volumes } = readSettings(sql);
   for (const volume of Object.values(volumes)) {
     must(volume >= 0 && volume <= 100 && volume % 10 === 0, 'a volume');

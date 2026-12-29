@@ -44,14 +44,14 @@ function must(ok: boolean): asserts ok {
 
 /** Everything that belongs to a campaign. An older database has fewer of them. */
 const TABLES = ['campaign', 'map', 'token', 'placement', 'character', 'note', 'handout', 'fight', 'fight_entry',
-  'scene', 'sound'] as const;
+  'scene', 'sound', 'sound_pack'] as const;
 type Table = (typeof TABLES)[number];
 const TOKENS = 20_000;
 /** More than these are refused before a row is stored. */
 const MOST_ROWS: Record<Table, number> = {
   campaign: 1, map: LIMITS.maps, token: TOKENS, placement: LIMITS.maps * LIMITS.tokensOnMap, character: LIMITS.players,
   note: TOKENS + LIMITS.maps, handout: INFO_LIMITS.handouts, fight: 1, fight_entry: INFO_LIMITS.entries,
-  scene: LIMITS.scenes, sound: SOUND_LIMITS.sounds,
+  scene: LIMITS.scenes, sound: SOUND_LIMITS.sounds, sound_pack: 100,
 };
 const MOST_BYTES: Record<FileKind, number> = {
   map: LIMITS.uploadBytes, handout: LIMITS.uploadBytes, portrait: LIMITS.uploadBytes, sound: SOUND_LIMITS.bytes,

@@ -1,6 +1,7 @@
 /** What the screens of the Sound tab share. */
 import type { DmSound, OutputInfo, OutputState, PlayingRow, SoundGroup } from '../../shared/protocol.ts';
 import { SOUND_LIMITS } from '../../shared/protocol.ts';
+import { SOUND_PACKS } from '../../shared/sound-packs.ts';
 import type { Output } from '../common/output.ts';
 import type { DmContext } from './context.ts';
 import { announce, setText } from './dom.ts';
@@ -11,6 +12,8 @@ export const GROUPS: readonly { value: SoundGroup; text: string }[] = [
   { value: 'music', text: 'Music' }, { value: 'ambience', text: 'Ambience' }, { value: 'effect', text: 'Effects' },
 ];
 export const NOT_IN_TEST = 'Not available during the load test.';
+export const LIBRARY_FULL = `The library is full (${SOUND_LIMITS.sounds} sounds).`;
+export const NO_ROOM = `No room. ${LIBRARY_FULL}`;
 const TOAST_MS = 8000;
 const VOLUME_STEP = 10;
 const HOLD_MS = 400;
@@ -24,6 +27,18 @@ export const canPress = (ctx: DmContext): boolean => ctx.live() && !isTesting(ct
 /** For all but YouTube. A video can always be pressed, and the answer says what is missing. */
 export const canPlay = (ctx: DmContext): boolean =>
   canPress(ctx) && ctx.view()?.sound.outputs.sounds.state === 'ready';
+
+export const countSounds = (count: number): string => `${count} ${count === 1 ? 'sound' : 'sounds'}`;
+export const putBackWords = ({ added = 0, notAdded = 0 }: { added?: number; notAdded?: number }): string =>
+  `${countSounds(added)} put back.${notAdded > 0 ? ` ${notAdded} did not fit. ${LIBRARY_FULL}` : ''}`;
+
+/** False for the sounds of a pack that is off. The list has them too. */
+export const isPackOn = (ctx: DmContext, { pack }: { pack: string | null }): boolean =>
+  pack === null || (ctx.view()?.sound.packs.some(({ id, on }) => id === pack && on) ?? false);
+export const packName = (packId: string): string => SOUND_PACKS.find(({ id }) => id === packId)?.name ?? '';
+/** Why a sound has no file, and what helps. */
+export const fileMissing = (pack: string | null): string =>
+  (pack === null ? errorText('file-missing') : 'File missing. Update or reinstall the app.');
 
 /** Everything that plays without ending by itself. */
 export const rowsOf = ({ music, ambience, video }: DmSound): PlayingRow[] =>

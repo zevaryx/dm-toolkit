@@ -568,7 +568,7 @@ test('the edition is saved, and a backup brings a deleted token back', async (t)
   const restore = backups.getByRole('button', { name: /^Restore \d+ \w+, \d\d:\d\d$/ }).last();
   d.wire.failNext('backup.restore', 'save-failed');
   await restore.click();
-  await dialog.getByText(/^Go back to \d+ \w+, \d\d:\d\d\? Maps, tokens, characters, hit points, notes, the fight, handouts, scenes and hidden areas return to that time/).waitFor();
+  await dialog.getByText(/^Go back to \d+ \w+, \d\d:\d\d\? Maps, tokens, characters, hit points, notes, the fight, handouts, scenes, hidden areas and sound pack switches return to that time/).waitFor();
   assert.equal(await focused(dialog.getByRole('button', { name: 'Keep current' })), true);
   await press(dialog, 'Restore');
   await backups.getByText('Could not restore. Nothing was changed.').waitFor();

@@ -191,11 +191,11 @@ The test plays a large map, sound and a YouTube video for 2 minutes.
 
 **If it fails, write down:** which cut, what you heard and when, and whether you had to press anything.
 
-## 20. Listen to the starter sounds
+## 20. Listen to the built-in sounds
 
-Nobody has yet judged by ear whether these are good enough.
+Nobody has listened to the new sounds in the packs yet, and nobody has judged by ear whether the older **Basics** sounds are good enough.
 
-**Do:** Play each of the 27 starter sounds at the table. Let each piece of music and each ambience loop run long enough to hear it start over. The longest piece is about 4 minutes.
+**Do:** On the DM page, open **Sound**, press **Sound packs** and switch on every pack. Go back and choose one pack at a time under **Pack**. Check **Space and sci-fi** first, then the other new packs, then **Basics**. Play each sound at the table. Let each piece of music and each ambience loop run long enough to hear it start over. The longest piece is about 4 minutes. There are 181 sounds, so you can do this over several sittings.
 
 **Expect:** Every sound fits its name, sounds clean, is about as loud as the others, and loops without an obvious jump.
 
@@ -460,7 +460,7 @@ iPhone and browser:
 17. Small video's corner:            pass / fail - corner you chose
 18. Projector or speaker sound:      pass / fail -
 19. Wi-Fi drop with sound:           pass / fail -
-20. Starter sounds good enough:      yes / no - which to change
+20. Built-in sounds good enough:     yes / no - which to change
 21. Fight run from the phone:        pass / fail -
 22. Turn words and arrowheads:       pass / fail - seat
 23. Hidden creature's turn:          pass / fail -

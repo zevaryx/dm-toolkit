@@ -10,7 +10,7 @@ import {
 } from './panel-ui.ts';
 import type { Row } from './panel-ui.ts';
 import { createSoundStore } from './sound-library.ts';
-import { isOff, rowsOf, setOff, volumeControl } from './sound-parts.ts';
+import { isOff, isPackOn, rowsOf, setOff, volumeControl } from './sound-parts.ts';
 
 export const TOO_MANY_SCENES = `There are ${LIMITS.scenes} scenes. Delete one first.`;
 const TWO_VIDEOS = 'Only one YouTube video can play at a time.';
@@ -329,7 +329,10 @@ export function createSceneForm(ctx: DmContext, onDone: (words: string | null) =
     if (isPlaying) useNow.removeAttribute('aria-describedby');
     else useNow.setAttribute('aria-describedby', nothingPlays.id);
     nothingPlays.hidden = isPlaying;
-    const options = (group: 'music' | 'ambience'): Option[] => (all ?? []).filter((sound) => sound.group === group)
+    // Sounds of packs that are off are left out, but for those that this scene has or had when it was opened.
+    const used = new Set([mix.musicId, ...mix.ambienceIds, scene?.sound?.musicId, ...(scene?.sound?.ambienceIds ?? [])]);
+    const options = (group: 'music' | 'ambience'): Option[] => (all ?? [])
+      .filter((sound) => sound.group === group && (isPackOn(ctx, sound) || used.has(sound.id)))
       .sort((a, b) => byName.compare(a.name, b.name)).map((sound) => ({
         value: sound.id,
         text: `${sound.name}${sound.videoId === null ? '' : ' (YouTube)'}${sound.missing ? ' (file missing)' : ''}`,

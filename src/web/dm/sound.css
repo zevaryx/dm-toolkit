@@ -70,6 +70,13 @@
 /* Library */
 #sound .snd-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
 #sound .snd-library > * + * { margin-top: 12px; }
+/* The heading takes the free room beside the buttons. On a row of their own, the buttons fill it. */
+#sound .snd-library > .snd-line h3 { flex: 9999 1 auto; }
+#sound .snd-line-buttons {
+  display: grid; flex: 1 1 calc(17.2rem + 8px); grid-template-columns: repeat(auto-fit, minmax(min(8.6rem, 100%), 1fr)); gap: 8px; min-width: 0;
+}
+#sound .snd-line-buttons .pn-button { padding-inline: 10px; }
+#sound .snd-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: 12px; }
 #sound .snd-groups legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #sound .pn-empty .pn-button { margin-top: 10px; }
 #sound .snd-row { display: flex; align-items: center; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r2); }
@@ -88,6 +95,8 @@
 }
 
 /* The other screens */
+#sound .snd-packs { display: flex; flex-direction: column; gap: 26px; }
+#sound .snd-pack > .pn-button { margin-top: 8px; }
 #sound .pn-title + .pn-detail { margin: -10px 0 14px; }
 #sound .pn-title ~ :is(.pn-warning, .pn-error) { margin-bottom: 14px; }
 #sound .pn-actions .pn-primary { margin-left: auto; }

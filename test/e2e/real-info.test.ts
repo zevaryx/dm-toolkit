@@ -319,7 +319,7 @@ test('going back to a backup made in the middle of a fight, with a handout up an
   await seen(phone.sheet, '5 of 30');
 
   await laptop.setup.getByRole('button', { name: /^Restore / }).first().click();
-  await laptop.dialog.getByText(/Maps, tokens, characters, hit points, notes, the fight, handouts, scenes and hidden areas return to that time/).waitFor();
+  await laptop.dialog.getByText(/Maps, tokens, characters, hit points, notes, the fight, handouts, scenes, hidden areas and sound pack switches return to that time/).waitFor();
   await press(laptop.dialog, 'Restore');
   await seen(laptop.setup, 'Backup restored.');
   await seen(phone.sheet, '30 of 30');

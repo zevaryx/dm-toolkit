@@ -163,11 +163,11 @@ test('a tap that does not get through says so and is not kept', async (t) => {
 test('without quick effects the tab says how to make one', async (t) => {
   const { tab } = await dm(t, LAPTOP, []);
   await seen(tab, 'No quick effects. Open an effect in the library and turn on Quick effect.');
-  await seen(tab, 'No music yet. Press Add sound.');
+  await seen(tab, 'No music yet. Press Add sound or Sound packs.');
   await group(tab, 'Ambience');
-  await seen(tab, 'No ambience yet. Press Add sound.');
+  await seen(tab, 'No ambience yet. Press Add sound or Sound packs.');
   await group(tab, 'Effects');
-  await seen(tab, 'No effects yet. Press Add sound.');
+  await seen(tab, 'No effects yet. Press Add sound or Sound packs.');
 });
 
 test('music and ambience are played from the library and stopped in Playing', async (t) => {
@@ -665,9 +665,11 @@ test('several files: cancelled, and a connection lost halfway', async (t) => {
   await seen(tab, '2 sounds added.');
 });
 
-test('a YouTube link is checked, and starter sounds are put back', async (t) => {
+test('a YouTube link is checked, and missing pack sounds are put back', async (t) => {
   const { tab, fake, page } = await dm(t, LAPTOP, LIBRARY(), (f) => {
-    f.sound.startersMissing = 5;
+    f.catalogue = Array.from({ length: 5 }, (_, i) => sound(`p${i}`, `Pack sound ${i}`, { pack: 'table', group: 'effect' }));
+    f.catalogue.push(sound('off', 'Of a pack that is off', { pack: 'space' }));
+    f.packsOn.add('table');
   });
   await press(tab, 'Add sound');
   await press(tab, 'Add');
@@ -690,10 +692,23 @@ test('a YouTube link is checked, and starter sounds are put back', async (t) => 
   const onTable = field(tab, 'Show on the table');
   assert.equal(await onTable.isChecked(), false);
   await onTable.check();
-  await press(tab, 'Put back starter sounds');
-  await seen(tab, '5 starter sounds put back.');
-  await heard(page, '5 starter sounds put back.');
-  assert.equal(await button(tab, 'Put back starter sounds').count(), 0);
+  const size = fake.sounds.length;
+  const outcome = tab.getByText('put back.', { exact: false }).filter({ visible: true });
+  await heading(tab, 'Pack sounds').waitFor();
+  fake.room = size;
+  await press(tab, 'Put back 5 missing sounds');
+  await tab.getByRole('alert').getByText('No room. The library is full (500 sounds).', { exact: true }).waitFor();
+  fake.room = size + 3;
+  await press(tab, 'Put back 5 missing sounds');
+  await seen(tab, '3 sounds put back. 2 did not fit. The library is full (500 sounds).');
+  assert.equal(await focused(button(tab, 'Put back 2 missing sounds')), true);
+  fake.room = 500;
+  await press(tab, 'Put back 2 missing sounds');
+  await seen(tab, '2 sounds put back.');
+  await heard(page, '2 sounds put back.');
+  await waitFocus(outcome, 'what was put back');
+  assert.deepEqual(fake.sent('sound.putBack').map((c) => c.packId), [null, null, null]);
+  assert.equal(await button(tab, /^Put back/).count(), 0);
   await group(tab, 'Ambience');
   await press(tab, 'Add');
   await seen(tab, 'Harbour');
@@ -886,7 +901,7 @@ test('without a connection everything is off, nothing is sent, and the focus sta
   await volume.focus();
   fake.down();
   await page.locator('#status-text').getByText('Reconnecting…').waitFor();
-  for (const name of ['Stop all', 'Fireball, effect', 'Music volume up', /^Play Battle/, 'Add sound']) {
+  for (const name of ['Stop all', 'Fireball, effect', 'Music volume up', /^Play Battle/, 'Sound packs', 'Add sound']) {
     assert.equal(await button(tab, name).isDisabled(), true, String(name));
   }
   const before = fake.commands.length;
@@ -1165,7 +1180,7 @@ test('Tab goes through the panel in the order of the design, then to the video',
     if (name === 'video') break;
     await page.keyboard.press('Tab');
   }
-  const order = ['Stop all', 'Fireball, effect', 'Music volume down', 'Effects volume up', 'Plays on: Table computer', 'Add sound', 'Play Battle, music, 4 minutes', 'Edit Battle', 'video'];
+  const order = ['Stop all', 'Fireball, effect', 'Music volume down', 'Effects volume up', 'Plays on: Table computer', 'Sound packs', 'Add sound', 'Play Battle, music, 4 minutes', 'Edit Battle', 'video'];
   assert.deepEqual(names.filter((n) => order.includes(n)), order);
 });
 
@@ -1177,7 +1192,7 @@ test('text at twice the size fits a phone', async (t) => {
   const cut = await tab.evaluate((host) => [...host.querySelectorAll<HTMLElement>('button, h2, h3, h4, label')]
     .filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
   assert.deepEqual(cut, []);
-  for (const open of ['Edit Battle', 'Add sound', 'Plays on: Table computer']) {
+  for (const open of ['Edit Battle', 'Add sound', 'Sound packs', 'Plays on: Table computer']) {
     await press(tab, open);
     await checkLayout(page, tab);
     await press(tab, 'Sound');

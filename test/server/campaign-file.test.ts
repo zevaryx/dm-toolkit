@@ -47,7 +47,7 @@ test('an export has the campaign and its files, and nothing else of this compute
   const from = await house(t, busyCampaign);
   const { header, files } = unpackFile(await from.export());
   assert.deepEqual([header.schema, Object.keys(header.tables).sort()], [MIGRATIONS.length,
-    ['campaign', 'character', 'fight', 'fight_entry', 'handout', 'map', 'note', 'placement', 'scene', 'sound', 'token']]);
+    ['campaign', 'character', 'fight', 'fight_entry', 'handout', 'map', 'note', 'placement', 'scene', 'sound', 'sound_pack', 'token']]);
   assert.deepEqual(header.files.map(({ kind }) => kind), ['map', 'map', 'handout', 'portrait', 'sound']);
   assert.deepEqual(header.tables.sound?.rows.map((row) => row[header.tables.sound?.columns.indexOf('name') ?? -1]), ['Rain', 'Tavern']);
   assert.deepEqual(files[0], await picture(1), 'a map goes as it was uploaded');

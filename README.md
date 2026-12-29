@@ -4,7 +4,7 @@ A two-screen toolkit for in-person D&D: the DM controls the game from a laptop o
 
 ## What it does now
 
-- Plays music, ambience (background sound such as rain) and sound effects, and YouTube videos. It comes with 27 starter sounds. See [Play sound](#play-sound).
+- Plays music, ambience (background sound such as rain) and sound effects, and YouTube videos. It comes with 181 built-in sounds in 16 [sound packs](#sound-packs). See [Play sound](#play-sound).
 - Shows your own maps (pictures you upload) or starter maps at the table.
 - Keeps areas of a map hidden until you reveal them.
 - Adds player and monster tokens, with conditions. Players can move their own tokens with the table computer's mouse or their phones.
@@ -21,7 +21,7 @@ A two-screen toolkit for in-person D&D: the DM controls the game from a laptop o
 - Fits the picture to your table (**Table fit**) and checks whether the table computer is fast enough (**Load test**). Both are in the **Setup** tab.
 - Reconnects by itself after a Wi-Fi drop or a sleeping phone.
 
-**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. Phase 4 (fights, notes and handouts) and phase 5 (player phones) have not been tried on real devices yet. The same goes for phase 6 (rules, characters, portraits, scenes and the campaign file). Reading a D&D Beyond PDF was tried with one real export from 2024. Phase 7 (installers, password, public address and Docker) has not been tried on a real Windows computer, Mac, home server or router. The [table test](docs/table-test.md) is the checklist for trying these at your table.
+**Not tested yet:** phase 2 on a real Raspberry Pi or Linux laptop, a real phone, a real projector and Windows. Nothing in phase 3 (sound) has been tried on a real Raspberry Pi, phone, iPad, projector or Windows computer. Real YouTube was tried only briefly, in a Chromium browser on a desktop computer. Nobody has listened to the new sounds in the sound packs yet. Phase 4 (fights, notes and handouts) and phase 5 (player phones) have not been tried on real devices yet. The same goes for phase 6 (rules, characters, portraits, scenes and the campaign file). Reading a D&D Beyond PDF was tried with one real export from 2024. Phase 7 (installers, password, public address and Docker) has not been tried on a real Windows computer, Mac, home server or router. The [table test](docs/table-test.md) is the checklist for trying these at your table.
 
 ## What you need
 
@@ -84,7 +84,7 @@ npm install
 npm start
 ```
 
-The app makes a backup first, then updates your saved data. Coming from phase 1 or 2, it also adds the starter sounds. Your table fit and signed-in devices are kept. It makes a backup before any update that changes your saved data.
+The app makes a backup first, then updates your saved data. It also adds the new [sound packs](#sound-packs): all the High fantasy packs and Table moments are on, as far as your library has room. Starter sounds you deleted stay deleted. Your table fit and signed-in devices are kept. It makes a backup before any update that changes your saved data.
 
 Coming from phase 1, the sample map is fully revealed, and your token is where you left it, as a player named `Token`.
 
@@ -191,7 +191,7 @@ To allow a screen, press **Allow** on the DM page, in the message over the map o
 Open the **Sound** tab. Sound plays on the table computer unless you change it, so the DM page can be just the remote control. YouTube videos are different: they [play on your laptop](#youtube).
 
 - **Quick effects.** Tap a button to play that effect. Each tap plays it again, on top of the last. There are up to 9 buttons. To change them, press **Edit** next to an effect and switch **Quick effect** on or off.
-- **Library.** Choose **Music**, **Ambience** or **Effects**, then tap a sound. One piece of music plays at a time, and a new one fades in over the old one. Up to 6 ambience sounds can loop together. Up to 12 effects can sound at once.
+- **Library.** Choose **Music**, **Ambience** or **Effects**, then tap a sound. To see fewer, choose a pack, or **Your sounds**, under **Pack**. One piece of music plays at a time, and a new one fades in over the old one. Up to 6 ambience sounds can loop together. Up to 12 effects can sound at once.
 - **Volumes.** Under **Playing**, **Music**, **Ambience** and **Effects** each have **-** and **+** buttons. If one sound is louder than the rest, press **Edit** next to it and turn down **Volume of this sound**.
 - **Stop.** **Stop** ends one piece of music or ambience. **Stop effects** ends the effects. **Stop all** ends everything, with no question asked.
 - **Bring back.** After **Stop all**, press **Bring back** to return the music and ambience from about where they were. Effects do not come back. The button goes once you play other music or ambience.
@@ -206,7 +206,7 @@ Nothing plays after the app restarts until you press something. If sound cannot 
 - Files can be MP3, M4A, OGG or WAV, up to 50 MB each.
 - On Apple devices, OGG needs iOS 18.4 or newer. MP3 is the safer choice.
 - An effect can be 1 minute long at most.
-- The library holds up to 500 sounds.
+- The library holds up to 500 sounds. Built-in sounds count too, also those in packs that are off.
 
 Press **Edit** next to a sound to rename it, move it to another group, or delete it. **Listen on this device** plays it only where you are, so the players do not hear it.
 
@@ -237,9 +237,37 @@ On the **Sound** tab, press **Plays on**.
 
 If a DM device shows `Sound is off on this device until you tap.` or `YouTube is off on this device until you tap.`, press **Turn on sound**.
 
-### Starter sounds
+### Sound packs
 
-The 27 starter sounds are music, ambience and effects. They are public domain (CC0). See [the credits](assets/sounds/CREDITS.md). If you delete some, **Add sound** shows **Put back starter sounds**.
+The app has 181 built-in sounds (music, ambience and effects) in 16 packs. To choose your packs, open **Sound**, go to **Library** and press **Sound packs**. Each pack has a switch.
+
+| Heading | Pack | On at the start | For example |
+|---|---|---|---|
+| Other worlds | Space and sci-fi | No | Ship engine, Ray gun, Airlock |
+| Other worlds | Gothic horror | No | Ticking clock, Heartbeat, Scream |
+| Other worlds | Sea and pirates | No | Free pirates, Cannon, Gulls and waves |
+| High fantasy | Basics | Yes | Battle, Rain, Sword hit |
+| High fantasy | Busy tavern | Yes | Drunken party, Tavern crowd, Bottles clink |
+| High fantasy | Town and market | Yes | Marketplace, Blacksmith, Church bell |
+| High fantasy | Wilds and weather | Yes | Brook, Blizzard, Wolf howl |
+| High fantasy | Crypt and undead | Yes | Catacombs, Zombies, Bones break |
+| High fantasy | Monsters | Yes | Dragon fire, Bear roar, Werewolf |
+| High fantasy | Spells | Yes | Lightning bolt, Ice spell, Teleport |
+| High fantasy | Dungeon and traps | Yes | Water drips, Trap springs, Castle gate |
+| High fantasy | Temple and cult | Yes | The ceremony, Gong, Temple crowd |
+| Modern and future | 1920s mystery | No | Sad jazz, Steam train, Typewriter |
+| Modern and future | Modern and spy | No | The chase, Police siren, Helicopter |
+| Modern and future | Cyberpunk | No | Neon light, System glitch, Sliding door |
+| Any game | Table moments | Yes | Drum roll, Applause, Wrong answer |
+
+Basics holds the 27 starter sounds of earlier versions.
+
+- **Switching a pack on** for the first time adds all its sounds that are not in your library yet. After that it only shows the ones that are there.
+- **Switching a pack off** hides its sounds in the library and when you choose sounds for a scene. It deletes nothing. Scenes, quick effects and sounds that are playing keep working, and a scene still shows the sounds it uses. To remove a quick effect from a pack that is off, switch the pack on and edit the sound.
+- **Deleted sounds** of a pack come back only when you ask, even if you deleted all of them. Press **Put back** under the pack in **Sound packs**. **Add sound** also has a button that puts back the missing sounds of all packs that are on. Changes you had made to a deleted sound are lost.
+- **A full library** (500 sounds) may take only part of a pack, or none of it. Delete some sounds first.
+
+Each built-in sound is CC0 or dedicated to the public domain. [The credits](assets/sounds/CREDITS.md) say where each came from.
 
 ## Run a fight
 
@@ -591,7 +619,7 @@ None of this is encrypted. Backups in **Setup** do not include the last three, a
 
 A backup holds your maps, tokens, hidden areas, hit points, notes, the fight, your handouts, character details and scenes at one moment, but not the handout pictures or portraits. The app makes one before a restore, before an import and before an update that changes saved data. To make one yourself, open **Setup** and press **Make backup now**. It does not make them on a timer.
 
-Sound files are not copied into backups. Restoring a backup stops all sound and keeps your current sound library. A sound you added since the backup stays, and a deleted one does not come back. (The one exception: if the current data is too damaged to read, you get the backup's library.)
+Sound files are not copied into backups. Restoring a backup stops all sound and keeps your current sound library. A sound you added since the backup stays, and a deleted one does not come back. (The one exception: if the current data is too damaged to read, you get the backup's library.) Which [sound packs](#sound-packs) are on does go back to how it was in the backup. A backup from before sound packs gives the packs that are on at the start.
 
 Backups use the map and handout pictures and portraits in `data/pictures` and are on the same laptop. Restoring takes down any handout. To protect against a lost or broken laptop, stop the app and copy the whole `data` folder somewhere else.
 
@@ -616,6 +644,7 @@ One file takes your campaign to another computer. It is under **Campaign file** 
 | Characters and portraits | Backups |
 | Notes, handouts, scenes and the fight | Table fit and the direction of the table's text |
 | Sounds that your scenes use (YouTube sounds as links) | Signed-in devices, approved phones and the allowed table screen |
+| Which sound packs are on | |
 
 **The file is private and not encrypted.** It holds your private names and notes, and photos of maps may say where they were taken. Give it only to someone who may read all that. Without a DM password, anyone signed in as DM can export it. Without [HTTPS](#optional-https), someone with the skill, on your Wi-Fi, could read the file while it is sent.
 
@@ -742,7 +771,7 @@ The app needs ports 3000 and 3001, and also 3443 and 3444 with HTTPS. It may alr
 
 ## Licence
 
-The app is under the [MIT licence](LICENSE): you may use, change and share it, as long as you keep the licence text with it. The rules texts are not part of that and have [their own licence](#rules-texts). The [starter sounds](assets/sounds/CREDITS.md) are in the public domain.
+The app is under the [MIT licence](LICENSE): you may use, change and share it, as long as you keep the licence text with it. The rules texts are not part of that and have [their own licence](#rules-texts). The [built-in sounds](assets/sounds/CREDITS.md) are CC0 or dedicated to the public domain.
 
 The downloads and the Docker image also contain Node.js and other libraries, each under its own licence. In a download, see `node/LICENSE` and the folders in `node_modules`.
 

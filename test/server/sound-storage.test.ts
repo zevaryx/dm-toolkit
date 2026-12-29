@@ -11,12 +11,12 @@ import { MIGRATIONS, versionOf } from '../../src/server/schema.ts';
 import { createSoundFiles } from '../../src/server/sound-files.ts';
 import type { SoundFiles } from '../../src/server/sound-files.ts';
 import { SoundRefused } from '../../src/server/sound-format.ts';
-import { addSound, addStarters, deleteSound, readSettings, readSounds, setGroupVolume, setOnTable } from '../../src/server/sound-library.ts';
+import { addSound, deleteSound, putBack, readSettings, readSounds, setGroupVolume, setOnTable } from '../../src/server/sound-library.ts';
 import type { SoundSource } from '../../src/server/sound-library.ts';
-import { STARTER_SOUNDS } from '../../src/server/starter-sounds.ts';
 import { campaignRig, firstCampaign, ok } from './campaign-rig.ts';
 import { join6, openDm, startApp, tempDir } from './helpers.ts';
 import { makeOlder } from './old-campaign.ts';
+import { FIRST_ON, FIRST_SOUNDS } from './pack-helpers.ts';
 import { filesIn } from './pictures-helpers.ts';
 import { MARKER, realSound, wav } from './sound-samples.ts';
 
@@ -33,7 +33,7 @@ async function folder(t: TestContext): Promise<string> {
 
 // ---- Updates and restores
 
-test('a version 1 campaign is backed up, updated and gets the starter sounds once', async (t) => {
+test('a version 1 campaign is backed up, updated and gets the sounds of the first packs once', async (t) => {
   const root = await tempDir(t);
   const dataDir = join(root, 'data');
   (await firstCampaign(dataDir, { col: 1, row: 1 })).close();
@@ -44,7 +44,8 @@ test('a version 1 campaign is backed up, updated and gets the starter sounds onc
   const cookie = await join6(app.port);
   const dm = await openDm(app.port, cookie);
   assert.equal(dm.dm.open.tokens.length, 1);
-  assert.equal(dm.dm.sound.startersMissing, 0);
+  assert.deepEqual(dm.dm.sound.packs.filter(({ on }) => on).map(({ id }) => id).sort(), [...FIRST_ON].sort());
+  assert.ok(dm.dm.sound.packs.every(({ on, total, inLibrary }) => inLibrary === (on ? total : 0)));
   assert.deepEqual(dm.dm.sound.volumes, { music: 50, ambience: 40, effect: 60 });
   await app.close();
 
@@ -52,11 +53,11 @@ test('a version 1 campaign is backed up, updated and gets the starter sounds onc
   t.after(() => db.close());
   assert.equal(isNew, false);
   assert.equal(versionOf(db.sql), MIGRATIONS.length);
-  assert.deepEqual(names(db.sql), STARTER_SOUNDS.map((s) => s.name));
+  assert.deepEqual(names(db.sql), FIRST_SOUNDS.map((s) => s.name));
   assert.deepEqual(db.filesInUse()?.soundIds, new Set(), 'the backup of version 1 names no sounds');
   addTo(db, 'Mine');
   await db.restore(db.backups().find((b) => b.reason === 'before-update')?.id ?? '');
-  assert.deepEqual(names(db.sql), [...STARTER_SOUNDS.map((s) => s.name), 'Mine'], 'a restore of version 1 keeps them all');
+  assert.deepEqual(names(db.sql), [...FIRST_SOUNDS.map((s) => s.name), 'Mine'], 'a restore of version 1 keeps them all');
 });
 
 /** Takes a library back to version 2, with one video more. */
@@ -119,7 +120,8 @@ test('a restore keeps the current library and volumes, also when a sound file is
   db.change((sql) => {
     deleteSound(sql, readSounds(sql)[0]?.id ?? '');
     setGroupVolume(sql, 'effect', 90);
-    addStarters(sql);
+    putBack(sql, ['basics']);
+    sql.exec('UPDATE sound_settings SET starters_added = 1');
   });
   addTo(db, 'New', 'n'.repeat(22));
   const now = readSounds(db.sql);
@@ -156,7 +158,8 @@ test('a backup with a bad library is refused when its library would be used', as
     'UPDATE sound SET duration_ms = 86400001', "UPDATE sound SET kind = 'effect', duration_ms = 60501",
     'UPDATE sound SET loop = 2', 'PRAGMA ignore_check_constraints = ON; UPDATE sound SET on_table = 2',
     'ALTER TABLE sound DROP COLUMN on_table', 'UPDATE sound_settings SET music = 55', "UPDATE sound_settings SET corner = 'middle'",
-    'DELETE FROM sound_settings', `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+    'DELETE FROM sound_settings',
+    "INSERT INTO sound_pack VALUES ('../x', 1, 1)", "PRAGMA ignore_check_constraints = ON; INSERT INTO sound_pack VALUES ('space', 2, 1)", "PRAGMA ignore_check_constraints = ON; INSERT INTO sound_pack VALUES ('space', 1, 2)", `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
       INSERT INTO sound (id, created_at, name, kind, source, ref, format, duration_ms)
       SELECT printf('%022d', i), '', 'x', 'music', 'file', printf('%022d', i), 'mp3', 5 FROM n`,
   ];
