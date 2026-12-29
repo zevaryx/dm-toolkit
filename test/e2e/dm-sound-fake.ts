@@ -6,6 +6,7 @@ import type { Page, Route, WebSocketRoute } from 'playwright';
 import type {
   ClientMessage, Command, CommandName, DmSound, DmView, ErrorCode, PlayingRow, Result, ServerMessage, SoundInfo, SoundOut,
 } from '../../src/shared/protocol.ts';
+import { SOUND_PACKS } from '../../src/shared/sound-packs.ts';
 
 export const SECOND = 1000;
 export const MINUTE = 60 * SECOND;
@@ -13,7 +14,7 @@ export const MINUTE = 60 * SECOND;
 export function sound(id: string, name: string, more: Partial<SoundInfo> = {}): SoundInfo {
   return {
     id, name, group: 'music', tags: [], durationMs: 2 * MINUTE, videoId: null, onTable: false, volume: 100, loop: true, quick: null,
-    missing: false, ...more,
+    missing: false, pack: null, ...more,
   };
 }
 
@@ -24,6 +25,16 @@ export interface SoundFake {
   /** Change these, then `push`. */
   sounds: SoundInfo[];
   sound: DmSound;
+  /** The built-in sounds, each with its pack. */
+  catalogue: SoundInfo[];
+  /** Which packs are on. `push` puts them into the view. */
+  readonly packsOn: Set<string>;
+  /** Those that were on before, besides the ones that are on. */
+  readonly packsFilled: Set<string>;
+  /** By pack, how many files are missing. */
+  readonly filesMissing: Map<string, number>;
+  /** How many sounds the library takes. */
+  room: number;
   /** Anything else in the view that a test needs different. */
   patch: ((view: DmView) => void) | null;
   readonly commands: Command[];
@@ -40,6 +51,8 @@ export interface SoundFake {
   failNext(name: CommandName, error: ErrorCode): void;
   /** Commands of this name are never answered. */
   swallow(name: CommandName): void;
+  /** The next command of this name waits for this. */
+  hold(name: CommandName, until: Promise<void>): void;
   down(): void;
   up(): void;
   sent<N extends CommandName>(name: N): Extract<Command, { name: N }>[];
@@ -52,6 +65,7 @@ const row = (s: SoundInfo, playId: string): PlayingRow =>
 export async function fakeSound(page: Page, sounds: SoundInfo[] = []): Promise<SoundFake> {
   const failures = new Map<CommandName, ErrorCode>();
   const swallowed = new Set<CommandName>();
+  const held = new Map<CommandName, Promise<void>>();
   const open = new Set<() => void>();
   let latest: Extract<ServerMessage, { t: 'view' }> | null = null;
   let toPage: ((message: ServerMessage) => void) | null = null;
@@ -63,14 +77,22 @@ export async function fakeSound(page: Page, sounds: SoundInfo[] = []): Promise<S
     sounds,
     sound: {
       library: 'v1', quick: [], volumes: { music: 50, ambience: 40, effect: 60 }, music: null, ambience: [], video: null,
-      effects: [], stopped: false, canBringBack: false, startersMissing: 0,
+      effects: [], stopped: false, canBringBack: false, packs: [], librarySize: 0,
       outputs: { sounds: { where: 'table', state: 'ready' }, table: 'ready', laptop: { where: 'other', ready: true } }, out: null,
     },
-    patch: null, commands: [], uploads: [], answers: [], listAnswer: null, fetched: 0,
+    catalogue: [], packsOn: new Set(), packsFilled: new Set(), filesMissing: new Map(), room: 500, patch: null, commands: [], uploads: [], answers: [], listAnswer: null, fetched: 0,
     push() {
       if (!latest || latest.view.role !== 'dm') return;
       fake.sound.quick = fake.sounds.filter((s) => s.quick !== null)
         .map((s) => ({ place: s.quick ?? 0, id: s.id, name: s.name, missing: s.missing }));
+      fake.sound.librarySize = fake.sounds.length;
+      fake.sound.packs = SOUND_PACKS.map(({ id }) => {
+        const own = fake.sounds.filter(({ pack }) => pack === id);
+        return {
+          id, on: fake.packsOn.has(id), filled: fake.packsOn.has(id) || fake.packsFilled.has(id), total: fake.catalogue.filter(({ pack }) => pack === id).length, inLibrary: own.length,
+          filesMissing: fake.filesMissing.get(id) ?? 0, quickCount: own.filter(({ quick }) => quick !== null).length,
+        };
+      });
       const message = structuredClone(latest);
       if (message.view.role !== 'dm') return;
       message.view.sound = structuredClone(fake.sound);
@@ -83,6 +105,7 @@ export async function fakeSound(page: Page, sounds: SoundInfo[] = []): Promise<S
     },
     failNext: (name, error) => void failures.set(name, error),
     swallow: (name) => void swallowed.add(name),
+    hold: (name, until) => void held.set(name, until),
     down() {
       isDown = true;
       for (const cut of [...open]) cut();
@@ -116,6 +139,16 @@ export async function fakeSound(page: Page, sounds: SoundInfo[] = []): Promise<S
     else if (now.ambience.length >= 6) return { ok: false, error: 'ambience-full' };
     else now.ambience = [...now.ambience, playing];
     return { ok: true };
+  }
+
+  /** As the server does it: all that fit, or 'limit'. */
+  function fillPacks(packIds: readonly string[]): Result {
+    const missing = fake.catalogue.filter(({ id, pack }) => packIds.includes(pack ?? '') && !fake.sounds.some((s) => s.id === id));
+    const added = missing.slice(0, Math.max(0, fake.room - fake.sounds.length));
+    if (added.length === 0 && missing.length > 0) return { ok: false, error: 'limit' };
+    fake.sounds = [...fake.sounds, ...added];
+    fake.sound.library = `v${(nextId += 1)}`;
+    return { ok: true, added: added.length, notAdded: missing.length - added.length };
   }
 
   function run(cmd: Command): Result {
@@ -183,11 +216,15 @@ export async function fakeSound(page: Page, sounds: SoundInfo[] = []): Promise<S
         now.library = `v${(nextId += 1)}`;
         return { ok: true, id };
       }
-      case 'sound.starters': {
-        const count = now.startersMissing;
-        now.startersMissing = 0;
-        return { ok: true, count };
+      case 'sound.pack': {
+        now.library = `v${(nextId += 1)}`;
+        if (fake.packsOn.has(cmd.packId)) fake.packsFilled.add(cmd.packId);
+        const result: Result = cmd.on && !fake.packsFilled.has(cmd.packId) ? fillPacks([cmd.packId]) : { ok: true, added: 0, notAdded: 0 };
+        if (cmd.on && result.ok) fake.packsOn.add(cmd.packId);
+        if (!cmd.on) fake.packsOn.delete(cmd.packId);
+        return result;
       }
+      case 'sound.putBack': return fillPacks(cmd.packId === null ? [...fake.packsOn] : [cmd.packId]);
       default: return { ok: true };
     }
   }
@@ -214,10 +251,13 @@ export async function fakeSound(page: Page, sounds: SoundInfo[] = []): Promise<S
       latest = message;
       fake.push();
     });
-    socket.onMessage((data) => {
+    socket.onMessage(async (data) => {
       const { id, cmd } = JSON.parse(String(data)) as ClientMessage;
       fake.commands.push(cmd);
       if (swallowed.has(cmd.name)) return;
+      const wait = held.get(cmd.name);
+      held.delete(cmd.name);
+      if (wait) await wait;
       const error = failures.get(cmd.name);
       if (!error && !cmd.name.startsWith('sound.')) {
         server.send(data);

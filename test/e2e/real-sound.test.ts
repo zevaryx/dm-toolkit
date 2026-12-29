@@ -12,7 +12,9 @@ import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Browser, BrowserContextOptions, Locator, Page } from 'playwright';
 import { WebSocket } from 'ws';
+import { STARTER_SOUNDS } from '../../src/server/starter-sounds.ts';
 import { makeOlder } from '../server/old-campaign.ts';
+import { FIRST_SOUNDS } from '../server/pack-helpers.ts';
 import {
   HD, joinAsDm, openPage, pictureReady, sleep, startBrowser, startProxy, startServer, tempDir, until,
 } from './real-helpers.ts';
@@ -830,13 +832,13 @@ describe('sound at the table', { concurrency: 4 }, () => {
     assert.equal(files.headers.get('access-control-allow-origin'), null);
   });
 
-  test('the 27 starter sounds come with a first start and an update from version 1, and all decode', async (t) => {
+  test('the first packs come with a first start and an update from version 1, the others when they are switched on, and all decode', async (t) => {
     const server = await startServer(t);
     await server.stop();
     const db = new DatabaseSync(join(server.dataDir, 'campaign.db'));
     const count = db.prepare('SELECT count(*) AS n FROM sound').get()?.['n'];
     db.close();
-    assert.equal(count, 27, 'after the first start');
+    assert.equal(count, FIRST_SOUNDS.length, 'after the first start');
     await makeOlder(server.dataDir, 1);
     await server.start();
     assert.ok(server.lines.some((line) => /before-update/.test(line)), server.lines.join('\n'));
@@ -845,6 +847,14 @@ describe('sound at the table', { concurrency: 4 }, () => {
     const [table, { page, tab }] = await Promise.all([openTable(browser, server.url), openDm(browser, server.url)]);
     await ready(tab);
     assert.equal(await tab.locator('.snd-quick:visible').count(), 6);
+    await tab.getByText('Battle', { exact: true }).filter({ visible: true }).waitFor();
+    await press(tab, 'Sound packs');
+    const off = tab.locator('.pn-switch[aria-pressed="false"]').filter({ visible: true });
+    for (let left = await off.count(); left > 0; left -= 1) {
+      await off.first().click();
+      await until(async () => (await off.count()) === left - 1, 'the pack to be on');
+    }
+    await press(tab, 'Sound');
     const bad = await page.evaluate(async () => {
       const { sounds } = await (await fetch('/api/sounds')).json() as { sounds: { id: string; name: string; durationMs: number }[] };
       const context = new OfflineAudioContext(2, 1, 44_100);
@@ -860,7 +870,7 @@ describe('sound at the table', { concurrency: 4 }, () => {
       }
       return { wrong, count: sounds.length };
     });
-    assert.deepEqual(bad, { wrong: [], count: 27 });
+    assert.deepEqual(bad, { wrong: [], count: STARTER_SOUNDS.length });
     await press(tab, 'Fireball, effect');
     await until(() => table.page.evaluate(loudNow), 'a starter effect', 2000);
   });

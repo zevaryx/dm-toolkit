@@ -96,6 +96,8 @@ One column at every size, in this order. The first row stays in place while the 
 
 **Starter sounds:** only if some were deleted: **Put back starter sounds**. `5 starter sounds put back.`
 
+**Note, 2026-12-29: sound packs.** The starter sounds are now the pack **Basics**, one of 16 packs. This section is now headed **Pack sounds**, with a button such as **Put back 7 missing sounds** for all packs that are on. The Library also has a **Sound packs** button, which opens a screen with a switch for each pack, and a **Pack** filter.
+
 ## Plays on
 **Sounds**, applied at once: **Table computer** (default) / **This device**
 - A device can be chosen only by a tap on that same device, because its browser needs that tap before it may play.

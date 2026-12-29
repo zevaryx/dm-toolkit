@@ -83,7 +83,7 @@ test('a campaign goes to a second app as one file, and Restore brings back what 
   const backups = laptop.page.locator('#backups');
   await backups.getByText('Before import').waitFor();
   await backups.getByRole('button', { name: /^Restore / }).first().click();
-  await laptop.dialog.getByText(/Maps, tokens, characters, hit points, notes, the fight, handouts, scenes and hidden areas return/).waitFor();
+  await laptop.dialog.getByText(/Maps, tokens, characters, hit points, notes, the fight, handouts, scenes, hidden areas and sound pack switches return/).waitFor();
   await press(laptop.dialog, 'Restore');
   await backups.getByText('Backup restored.').waitFor();
   assert.deepEqual(laptop.view().maps.map(({ name }) => name), ['Sample map']);

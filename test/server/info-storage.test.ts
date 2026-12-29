@@ -12,7 +12,7 @@ import { newId, readState } from '../../src/server/campaign.ts';
 import { openDb } from '../../src/server/db.ts';
 import type { Db } from '../../src/server/db.ts';
 import { MIGRATIONS, versionOf } from '../../src/server/schema.ts';
-import { addStarters } from '../../src/server/sound-library.ts';
+import { putBack } from '../../src/server/sound-library.ts';
 import { firstCampaign } from './campaign-rig.ts';
 import { tempDir } from './helpers.ts';
 import { makeOlder } from './old-campaign.ts';
@@ -32,7 +32,7 @@ test('campaigns of versions 1 to 3 are backed up and updated, and nothing else c
     first.change((sql) => {
       sql.exec(`UPDATE campaign SET edition = '2014', players_move = 0;
         UPDATE token SET conditions = '["prone"]'; UPDATE map SET scale = 0.5, draw_lines = 1`);
-      addStarters(sql);
+      putBack(sql, ['basics']);
     });
     first.close();
     await makeOlder(dataDir, version);

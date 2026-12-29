@@ -317,13 +317,14 @@ function filesInUse(live: DatabaseSync, paths: Paths): FilesInUse | null {
 // ---- Restoring
 
 /**
- * With --restore the live data may still be of version 2. It is only read, so a temporary table
- * stands in front of its sounds, with the column that version 3 adds.
+ * With --restore the live data may still be of an older version. It is only read, so temporary tables
+ * stand in for what the newer ones add: a column for its sounds in version 3, and the packs in version 6.
  */
 function readAsNewest(sql: DatabaseSync): void {
-  if (versionOf(sql) !== 2) return;
-  sql.exec(`PRAGMA temp_store = MEMORY;
-    CREATE TEMP TABLE sound AS SELECT *, 0 AS on_table FROM main.sound ORDER BY rowid`);
+  const version = versionOf(sql);
+  if (version >= 6) return;
+  sql.exec('PRAGMA temp_store = MEMORY; CREATE TEMP TABLE sound_pack (id TEXT, is_on INTEGER, is_filled INTEGER)');
+  if (version === 2) sql.exec('CREATE TEMP TABLE sound AS SELECT *, 0 AS on_table FROM main.sound ORDER BY rowid');
 }
 
 function hasGoodSounds(sql: DatabaseSync): boolean {
@@ -338,7 +339,7 @@ function hasGoodSounds(sql: DatabaseSync): boolean {
 
 /**
  * Brings the copy of a backup up to date. The sounds belong to the app, not to the campaign, so
- * those in `live` replace the backup's if they can be read.
+ * those in `live` replace the backup's if they can be read. Which packs are on comes from the backup.
  */
 function updateBackup(next: DatabaseSync, live: DatabaseSync | null, migrations: readonly Migration[]): void {
   if (versionOf(next) > migrations.length) throw new Error(NEWER);

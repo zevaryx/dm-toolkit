@@ -1,4 +1,4 @@
-/** Adding sounds: files one after another, a YouTube link, and starter sounds that were deleted. */
+/** Adding sounds: files one after another, a YouTube link, and sounds of packs that were deleted. */
 import { cleanName, cleanTags } from '../../shared/parse.ts';
 import { SOUND_LIMITS } from '../../shared/protocol.ts';
 import type { SoundGroup } from '../../shared/protocol.ts';
@@ -9,7 +9,7 @@ import {
 } from './panel-ui.ts';
 import type { Field } from './panel-ui.ts';
 import type { SoundStore } from './sound-library.ts';
-import { canPress, GROUPS, isTesting, NOT_IN_TEST, setOff, tableBox } from './sound-parts.ts';
+import { canPress, countSounds, GROUPS, isTesting, NO_ROOM, NOT_IN_TEST, putBackWords, setOff, tableBox } from './sound-parts.ts';
 import type { SoundParts } from './sound-parts.ts';
 import { checkSound, nameFromFile, NO_NAME, startSoundUpload, TOO_MANY_SOUNDS } from './upload.ts';
 import type { SoundUpload } from './upload.ts';
@@ -32,7 +32,6 @@ export function readTags(field: Field): string[] | null {
   return null;
 }
 
-const sounds = (count: number): string => `${count} ${count === 1 ? 'sound' : 'sounds'}`;
 const were = (count: number): string => (count === 1 ? 'was' : 'were');
 
 interface Refused { name: string; text: string }
@@ -188,27 +187,27 @@ export function createAddScreen(
     sending = false;
     let text = '';
     if (cancelled) {
-      text = done === 0 ? 'Upload cancelled.' : `Upload cancelled. ${sounds(done)} ${were(done)} added.`;
+      text = done === 0 ? 'Upload cancelled.' : `Upload cancelled. ${countSounds(done)} ${were(done)} added.`;
       files = [];
       showOutcome(text);
     } else if (stopped !== null) {
       if (stopped === '') {
         text = done === 0 ? 'The upload stopped. Nothing was added. Try again.'
-          : `The upload stopped. ${sounds(done)} ${were(done)} added. Try again with the rest.`;
+          : `The upload stopped. ${countSounds(done)} ${were(done)} added. Try again with the rest.`;
       } else {
-        text = total === 1 || done === 0 ? stopped : `${sounds(done)} ${were(done)} added. ${stopped}`;
+        text = total === 1 || done === 0 ? stopped : `${countSounds(done)} ${were(done)} added. ${stopped}`;
       }
       setText(fileError, text);
       showOutcome('');
     } else if (refused.length > 0) {
       const not = refused.length;
-      text = `${done === 0 ? 'No sounds' : sounds(done)} added. ${not} ${were(not)} not:`;
+      text = `${done === 0 ? 'No sounds' : countSounds(done)} added. ${not} ${were(not)} not:`;
       showOutcome(text);
     }
     update();
     if (text === '') {
       tags.input.value = '';
-      text = `${sounds(done)} added.`;
+      text = `${countSounds(done)} added.`;
       if (link.input.value === '') {
         added(to, text);
         return;
@@ -299,25 +298,29 @@ export function createAddScreen(
     sendVideo();
   });
 
-  // ---- Starters
+  // ---- Sounds of packs
 
-  const starterText = h('p', { class: 'snd-outcome', tabindex: -1 });
-  const starterError = errorLine();
-  const starters = pressButton('Put back starter sounds', { icon: 'again' }, oneAtATime(async () => {
-    setText(starterError, '');
-    const result = await ctx.send({ name: 'sound.starters' });
+  const packText = h('p', { class: 'snd-outcome', tabindex: -1 });
+  const packError = errorLine();
+  const putBack = pressButton('Put back', { icon: 'again' }, oneAtATime(async () => {
+    setText(packText, '');
+    setText(packError, '');
+    const hadFocus = document.activeElement === putBack;
+    const result = await ctx.send({ name: 'sound.putBack', packId: null });
     if (!result.ok) {
-      setText(starterError, errorText(result.error, { limit: TOO_MANY_SOUNDS }));
+      setText(packError, errorText(result.error, { limit: NO_ROOM, lost: LOST }));
       return;
     }
-    const count = result.count ?? 0;
-    const text = `${count} starter ${count === 1 ? 'sound' : 'sounds'} put back.`;
-    setText(starterText, text);
+    const text = putBackWords(result);
+    setText(packText, text);
     update();
-    if (starters.hidden) starterText.focus();
+    if (putBack.hidden && hadFocus) packText.focus();
     announce(text);
   }));
-  const starterBox = h('section', {}, h('h3', {}, 'Starter sounds'), starters, starterText, starterError);
+  const packBox = h('section', {}, h('h3', {}, 'Pack sounds'), putBack, packText, packError);
+  /** Of the packs that are on. */
+  const countDeleted = (): number => (ctx.view()?.sound.packs ?? [])
+    .reduce((sum, { on, total, inLibrary }) => sum + (on ? total - inLibrary : 0), 0);
 
   function update(): void {
     const off = !canPress(ctx);
@@ -338,15 +341,17 @@ export function createAddScreen(
     fileActions.hidden = sending;
     progress.hidden = !sending;
     keepOpen.hidden = isWide();
-    for (const b of [pick, send, addVideo, starters]) setOff(b, off);
-    starters.hidden = (ctx.view()?.sound.startersMissing ?? 0) === 0;
-    starterBox.hidden = starters.hidden && starterText.textContent === '';
+    for (const b of [pick, send, addVideo, putBack]) setOff(b, off);
+    const deleted = countDeleted();
+    putBack.hidden = deleted === 0;
+    if (deleted > 0) setText(putBack.lastElementChild ?? putBack, `Put back ${deleted} missing ${deleted === 1 ? 'sound' : 'sounds'}`);
+    packBox.hidden = putBack.hidden && packText.textContent === '';
   }
 
   return {
     element: h('div', {}, title.element, testing,
       h('section', {}, h('h3', {}, 'Your own files'), pickBox, form, fileError, outcome, refusedList),
-      h('section', {}, h('h3', {}, 'YouTube link'), videoForm), starterBox, picker),
+      h('section', {}, h('h3', {}, 'YouTube link'), videoForm), packBox, picker),
     heading: title.heading,
     open(to) {
       if (files.length === 0) {
@@ -354,7 +359,8 @@ export function createAddScreen(
         clearOutcome();
       }
       videoGroup.set(to === 'effect' ? 'music' : to);
-      setText(starterText, '');
+      setText(packText, '');
+      setText(packError, '');
       update();
     },
     update,

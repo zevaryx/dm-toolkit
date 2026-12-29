@@ -7,7 +7,7 @@ import { choice, errorLine, errorText, h, oneAtATime, pressButton, screenTitle, 
 import type { SoundStore } from './sound-library.ts';
 import { cannotPlay } from './sound-playing.ts';
 import {
-  allowVideo, canPress, clock, GROUPS, isTesting, NOT_IN_TEST, rowsOf, setOff, tableBox, volumeControl,
+  allowVideo, canPress, clock, fileMissing, GROUPS, isTesting, NOT_IN_TEST, packName, rowsOf, setOff, tableBox, volumeControl,
 } from './sound-parts.ts';
 import type { SoundParts } from './sound-parts.ts';
 import { scenesWithSound } from './scene-words.ts';
@@ -36,7 +36,7 @@ export function createEditScreen(
     if (sound) back(sound.id);
   });
   const about = h('p', { class: 'pn-detail' });
-  const missing = h('p', { class: 'pn-error' }, errorText('file-missing'));
+  const missing = h('p', { class: 'pn-error' });
   const testing = h('p', { class: 'pn-warning' }, NOT_IN_TEST);
 
   // ---- On Save
@@ -179,9 +179,10 @@ export function createEditScreen(
 
   const remove = pressButton('Delete', { icon: 'remove', look: 'danger' }, oneAtATime(async () => {
     if (!sound) return;
-    const { id, name: gone } = sound;
+    const { id, name: gone, pack } = sound;
     const inScenes = scenesWithSound(ctx.view(), id);
-    const question = `Delete "${gone}"? This cannot be undone.${isPlaying() ? ` ${STOPS}` : ''}${inScenes && ` ${inScenes}`}`;
+    const undo = pack === null ? 'This cannot be undone.' : 'You can put it back from Sound packs. Your changes to it will be lost.';
+    const question = `Delete "${gone}"? ${undo}${isPlaying() ? ` ${STOPS}` : ''}${inScenes && ` ${inScenes}`}`;
     if (!(await ask(question, 'Keep', 'Delete')) || sound?.id !== id) return;
     const result = await ctx.send({ name: 'sound.delete', soundId: id });
     if (sound?.id !== id) return;
@@ -222,8 +223,10 @@ export function createEditScreen(
     const off = !canPress(ctx);
     const isVideo = now.videoId !== null;
     setText(title.heading, now.name);
-    setText(about, now.durationMs === null ? 'YouTube' : clock(now.durationMs));
+    setText(about, [now.durationMs === null ? 'YouTube' : clock(now.durationMs), now.pack === null ? '' : packName(now.pack)]
+      .filter(Boolean).join(' · '));
     missing.hidden = !now.missing;
+    setText(missing, fileMissing(now.pack));
     testing.hidden = !isTesting(ctx);
     if (effectChoice) effectChoice.hidden = isVideo;
     own.set(now.volume, off);

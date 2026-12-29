@@ -105,7 +105,10 @@ export interface DmSound {
   }) | null;
   /** Ids of sounds that are sounding. */
   effects: string[];
-  stopped: boolean; canBringBack: boolean; startersMissing: number;
+  stopped: boolean; canBringBack: boolean;
+  packs: PackState[];
+  /** All sounds in the library, also those of packs that are off. */
+  librarySize: number;
   outputs: {
     sounds: OutputInfo;
     /** The table that plays, whatever is chosen for the sounds. */
@@ -116,6 +119,16 @@ export interface DmSound {
   /** Only on a DM device that is an output. */
   out: SoundOut | null;
 }
+/** One pack of built-in sounds. Its name is in sound-packs.ts. */
+export interface PackState {
+  id: string; on: boolean; total: number; inLibrary: number;
+  /** It was on before, so switching it on adds nothing more. */
+  filled: boolean;
+  /** Of all its sounds, also those that are not in the library. */
+  filesMissing: number;
+  /** Its sounds among the quick effects. They stay when it is off. */
+  quickCount: number;
+}
 /** From GET /api/sounds. */
 export interface SoundInfo {
   id: string; name: string; group: SoundGroup; tags: string[]; durationMs: number | null;
@@ -123,6 +136,8 @@ export interface SoundInfo {
   /** A video that plays at the table. All others play on the laptop. */
   onTable: boolean;
   volume: number; loop: boolean; quick: number | null; missing: boolean;
+  /** The pack of a built-in sound. The list has those of packs that are off too. */
+  pack: string | null;
 }
 
 export interface Hp { now: number; max: number; temp: number }
@@ -538,7 +553,8 @@ export type Command =
   | { name: 'sound.stopEffects' }
   | { name: 'sound.stopAll' }
   | { name: 'sound.back' }
-  | { name: 'sound.starters' }
+  | { name: 'sound.pack'; packId: string; on: boolean }         // result has added and notAdded
+  | { name: 'sound.putBack'; packId: string | null }            // null: all packs that are on. Result as above
   | { name: 'sound.volume'; group: SoundGroup; volume: number }
   | { name: 'sound.output'; to: 'table' | 'here' }              // all but YouTube. here: the sender
   | { name: 'sound.laptop' }                                    // the sender plays YouTube
@@ -588,7 +604,7 @@ export const COMMAND_ROLES: Record<CommandName, readonly Role[]> = {
   'phone.newCode': ['dm'], 'table.allow': ['dm'],
   'backup.make': ['dm'], 'backup.restore': ['dm'],
   'sound.play': ['dm'], 'sound.stop': ['dm'], 'sound.stopEffects': ['dm'], 'sound.stopAll': ['dm'],
-  'sound.back': ['dm'], 'sound.starters': ['dm'], 'sound.volume': ['dm'], 'sound.output': ['dm'],
+  'sound.back': ['dm'], 'sound.pack': ['dm'], 'sound.putBack': ['dm'], 'sound.volume': ['dm'], 'sound.output': ['dm'],
   'sound.again': ['dm'], 'sound.corner': ['dm'], 'sound.edit': ['dm'], 'sound.own': ['dm'],
   'sound.laptop': ['dm'], 'sound.onTable': ['dm'],
   'sound.loop': ['dm'], 'sound.quick': ['dm'], 'sound.delete': ['dm'], 'sound.youtube': ['dm'],
@@ -621,7 +637,11 @@ export interface StartReport {
 /** What became of the sound when a start was undone. */
 export type UndoReport = Pick<StartReport, 'sound' | 'missingSounds'>;
 export type Result =
-  | { ok: true; id?: string; count?: number; unchecked?: true; start?: StartReport; undo?: UndoReport }
+  | {
+    ok: true; id?: string; count?: number; unchecked?: true; start?: StartReport; undo?: UndoReport;
+    /** Sounds of packs. `notAdded`: those that did not fit. If none did, the answer is 'limit'. */
+    added?: number; notAdded?: number;
+  }
   /** `id`: of the fight, with 'fight-running'. */
   | { ok: false; error: ErrorCode; id?: string };
 

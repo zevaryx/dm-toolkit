@@ -13,6 +13,7 @@ const MAX_LINK_LENGTH = 500;
 /** One piece of music and the ambience loops. */
 const MAX_STATUS_ITEMS = 1 + SOUND_LIMITS.ambience;
 const MIN_OWN_VOLUME = 10;
+const PACK_ID = /^[a-z0-9-]{1,40}$/;
 const SOUND_GROUPS: readonly SoundGroup[] = ['music', 'ambience', 'effect'];
 const CORNERS: readonly ScreenCorner[] = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
 const PLAY_STATES: readonly PlayState[] = ['starting', 'playing', 'paused', 'waiting', 'blocked', 'failed'];
@@ -599,7 +600,11 @@ const parsers: { [K in CommandName]: (c: Fields) => CommandOf<K> | null } = {
   'sound.stopEffects': () => ({ name: 'sound.stopEffects' }),
   'sound.stopAll': () => ({ name: 'sound.stopAll' }),
   'sound.back': () => ({ name: 'sound.back' }),
-  'sound.starters': () => ({ name: 'sound.starters' }),
+  // Which packs there are is for the server to answer, with 'not-allowed'.
+  'sound.pack': ({ packId, on }) =>
+    typeof packId === 'string' && PACK_ID.test(packId) && isBool(on) ? { name: 'sound.pack', packId, on } : null,
+  'sound.putBack': ({ packId }) =>
+    packId === null || (typeof packId === 'string' && PACK_ID.test(packId)) ? { name: 'sound.putBack', packId } : null,
   'sound.volume': ({ group, volume }) =>
     oneOf(SOUND_GROUPS, group) && isIntIn(volume, 0, 100) && volume % 10 === 0
       ? { name: 'sound.volume', group, volume }

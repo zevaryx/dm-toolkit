@@ -9,6 +9,7 @@ import { createAddScreen } from './sound-add.ts';
 import { createEditScreen } from './sound-edit.ts';
 import { createLibrary, createSoundStore } from './sound-library.ts';
 import { createOutputScreen } from './sound-output.ts';
+import { createPacksScreen } from './sound-packs.ts';
 import {
   canPlay, canPress, chooseOutput, createToast, isTesting, NO_YOUTUBE, NOT_IN_TEST, outputWords, playSound, rowsOf, setOff,
   stopOffPresses, tableProblem,
@@ -23,7 +24,7 @@ export interface SoundPanel {
   left(): void;
 }
 
-type Screen = 'main' | 'edit' | 'add' | 'output';
+type Screen = 'main' | 'edit' | 'add' | 'packs' | 'output';
 interface Warning { text: string; act: 'output' | 'table' | null }
 
 /** Why something cannot be heard. One cause at a time, the one for the sounds first. */
@@ -116,6 +117,10 @@ export function createSoundPanel(host: HTMLElement, ctx: DmContext, output: Outp
       add.open(library.group());
       show('add');
     },
+    packs() {
+      packs.open();
+      show('packs');
+    },
     edit(id) {
       const sound = store.get(id);
       if (!sound) return;
@@ -144,13 +149,17 @@ export function createSoundPanel(host: HTMLElement, ctx: DmContext, output: Outp
     show('main');
     library.addButton.focus();
   }, (group, text) => {
-    library.showGroup(group);
+    library.showOwn(group);
     if (screen === 'add') {
       const isHere = isOnScreen(add.element);
       show('main');
       if (isHere) library.heading.focus();
     }
     toast.say(text);
+  });
+  const packs = createPacksScreen(parts, () => {
+    show('main');
+    library.packsButton.focus();
   });
   const main = h('div', {}, h('div', { class: 'snd-top' }, h('h2', { tabindex: -1 }, 'Sound'), stopAll), warningBox,
     h('section', { class: 'snd-effects' }, h('h3', {}, 'Quick effects'), quickList, noQuick),
@@ -163,9 +172,11 @@ export function createSoundPanel(host: HTMLElement, ctx: DmContext, output: Outp
     main.hidden = next !== 'main';
     edit.element.hidden = next !== 'edit';
     add.element.hidden = next !== 'add';
+    packs.element.hidden = next !== 'packs';
     outputs.element.hidden = next !== 'output';
     if (next === 'edit') edit.heading.focus();
     if (next === 'add') add.heading.focus();
+    if (next === 'packs') packs.heading.focus();
     if (next === 'output') outputs.heading.focus();
     update();
   }
@@ -237,6 +248,7 @@ export function createSoundPanel(host: HTMLElement, ctx: DmContext, output: Outp
     library.update();
     outputs.update();
     add.update();
+    packs.update();
     if (screen === 'edit') {
       store.load();
       if (!edit.update()) {
@@ -247,7 +259,7 @@ export function createSoundPanel(host: HTMLElement, ctx: DmContext, output: Outp
     }
   }
 
-  host.append(main, edit.element, add.element, outputs.element, toast.element);
+  host.append(main, edit.element, add.element, packs.element, outputs.element, toast.element);
   show('main');
   onWidth(update);
   ctx.onChange(update);

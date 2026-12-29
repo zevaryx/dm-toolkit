@@ -12,11 +12,11 @@ import type { Urgency } from '../../src/server/setup.ts';
 import { createSoundDesk } from '../../src/server/sound-desk.ts';
 import type { SoundDesk, VideoCheck } from '../../src/server/sound-desk.ts';
 import { createSoundFiles } from '../../src/server/sound-files.ts';
-import { STARTER_SOUNDS } from '../../src/server/starter-sounds.ts';
 import { silentOut } from '../../src/server/views.ts';
 import type { DmSound, ItemStatus, Result, SceneSound, SoundCommand, SoundGroup, SoundInfo, SoundOut } from '../../src/shared/protocol.ts';
 import { firstCampaign } from './campaign-rig.ts';
 import { tempDir } from './helpers.ts';
+import { FIRST_SOUNDS } from './pack-helpers.ts';
 
 const DM: Actor = { kind: 'screen', role: 'dm', connId: 'd1', clientId: 'laptop' };
 const PHONE: Actor = { kind: 'screen', role: 'dm', connId: 'd2', clientId: 'phone' };
@@ -283,7 +283,7 @@ test('adding a video: the link, the check and the library', async (t) => {
   assert.ok(result.ok && result.unchecked === true && result.id);
   assert.deepEqual(r.info(result.id), {
     id: result.id, name: 'Clip', group: 'music', tags: ['x'], durationMs: null, videoId: 'M7lc1UVf-VE',
-    onTable: false, volume: 100, loop: true, quick: null, missing: false,
+    onTable: false, volume: 100, loop: true, quick: null, missing: false, pack: null,
   });
   await r.fails({ name: 'sound.edit', soundId: result.id, text: 'Clip', group: 'effect', tags: [] }, 'not-allowed');
   r.verdict = 'ok';
@@ -331,22 +331,23 @@ test('editing, quick effects and deleting', async (t) => {
   }
 });
 
-test('starter sounds are added once, and can be put back', async (t) => {
+test('the sounds of the first packs are added once, and can be put back', async (t) => {
   const r = await rig(t);
-  assert.equal(r.desk.library().sounds.length, STARTER_SOUNDS.length);
-  assert.equal(r.dm().startersMissing, 0);
-  assert.deepEqual(await r.run({ name: 'sound.starters' }), { ok: true, count: 0 });
+  const count = (): number => r.dm().packs.reduce((sum, { on, total, inLibrary }) => sum + (on ? total - inLibrary : 0), 0);
+  assert.equal(r.desk.library().sounds.length, FIRST_SOUNDS.length);
+  assert.equal(count(), 0);
+  assert.deepEqual(await r.run({ name: 'sound.putBack', packId: null }), { ok: true, added: 0, notAdded: 0 });
   for (const { id } of r.desk.library().sounds) await r.ok({ name: 'sound.delete', soundId: id });
-  assert.equal(r.dm().startersMissing, STARTER_SOUNDS.length);
+  assert.equal(count(), FIRST_SOUNDS.length);
   r.desk.reload();
   assert.equal(r.desk.library().sounds.length, 0, 'deleted ones do not come back by themselves');
-  const room = STARTER_SOUNDS.length - 1;
+  const room = FIRST_SOUNDS.length - 1;
   r.db.change((sql) => {
     const insert = sql.prepare(`INSERT INTO sound (id, created_at, name, kind, source, ref) VALUES (?, '', 'x', 'music', 'youtube', 'M7lc1UVf-VE')`);
     for (let i = 0; i < 500 - room; i += 1) insert.run(String(i).padStart(22, '0'));
   });
-  assert.deepEqual(await r.run({ name: 'sound.starters' }), room > 0 ? { ok: true, count: room } : { ok: false, error: 'limit' });
-  await r.fails({ name: 'sound.starters' }, 'limit');
+  assert.deepEqual(await r.run({ name: 'sound.putBack', packId: null }), { ok: true, added: room, notAdded: 1 });
+  await r.fails({ name: 'sound.putBack', packId: null }, 'limit');
   await r.fails({ name: 'sound.youtube', url: LINK, text: 'x', group: 'music', tags: [], onTable: false }, 'limit');
 });
 

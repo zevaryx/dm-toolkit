@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { SOUND_LIMITS } from '../shared/protocol.ts';
 import type {
-  Corners, DmSound, ErrorCode, ItemStatus, OutItem, OutputState, PlayingRow, PlayState, Result, SceneSound,
+  Corners, DmSound, ErrorCode, ItemStatus, OutItem, OutputState, PackState, PlayingRow, PlayState, Result, SceneSound,
   ScreenCorner, SoundCommand, SoundGroup, SoundInfo, SoundOut, SoundStatus,
 } from '../shared/protocol.ts';
+import { SOUND_PACKS } from '../shared/sound-packs.ts';
 import { parseYouTubeId } from '../shared/youtube.ts';
 import { newId, Refused } from './campaign.ts';
 import type { Actor } from './campaign.ts';
@@ -14,7 +15,8 @@ import type { Db } from './db.ts';
 import type { Urgency } from './setup.ts';
 import type { SoundFiles } from './sound-files.ts';
 import * as library from './sound-library.ts';
-import type { NewSound, SoundRow, SoundSettings, SoundSource } from './sound-library.ts';
+import type { Added, NewSound, SoundRow, SoundSettings, SoundSource } from './sound-library.ts';
+import { STARTER_SOUNDS } from './starter-sounds.ts';
 import { silentOut } from './views.ts';
 
 /** An effect that reached the output late still plays to its end. */
@@ -122,7 +124,9 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   let rows = new Map<string, SoundRow>();
   let settings: SoundSettings = db.change(library.readSettings);
   let info: { library: string; sounds: SoundInfo[] } = { library: '', sounds: [] };
-  let startersMissing = 0;
+  /** By id, whether it is on. */
+  let packs = new Map<string, library.PackSwitch>();
+  let packStates: PackState[] = [];
   const addresses = new Map<string, string>();
   const byAddress = new Map<string, string>();
 
@@ -150,10 +154,11 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
   /** Runs one transaction, and reads the new state in it. */
   function save<T>(work: (sql: DatabaseSync) => T): T {
     const done = db.change((sql) => ({
-      result: work(sql), sounds: library.readSounds(sql), settings: library.readSettings(sql),
+      result: work(sql), sounds: library.readSounds(sql), settings: library.readSettings(sql), packs: library.readPacks(sql),
     }));
     rows = new Map(done.sounds.map((row) => [row.id, row]));
     settings = done.settings;
+    packs = done.packs;
     describe();
     return done.result;
   }
@@ -164,18 +169,31 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
       durationMs: source.kind === 'youtube' ? null : source.durationMs,
       videoId: source.kind === 'youtube' ? source.videoId : null,
       onTable: source.kind === 'youtube' && source.onTable,
-      volume, loop, quick, missing: files.isMissing(source),
+      volume, loop, quick, missing: files.isMissing(source), pack: library.packOf(source),
     }));
-    const hash = createHash('sha256').update(JSON.stringify(sounds)).digest('base64url').slice(0, 22);
+    packStates = SOUND_PACKS.map(describePack);
+    const hash = createHash('sha256').update(JSON.stringify([sounds, packStates])).digest('base64url').slice(0, 22);
     info = { library: hash, sounds };
-    startersMissing = library.missingStarters([...rows.values()]).length;
+  }
+
+  function describePack({ id, on }: { id: string; on: boolean }): PackState {
+    const all = STARTER_SOUNDS.filter(({ pack }) => pack === id);
+    const own = [...rows.values()].filter(({ source }) => library.packOf(source) === id);
+    return {
+      id, on: packs.get(id)?.on ?? on, total: all.length, filled: packs.get(id)?.filled ?? false,
+      // An import may have added one twice, in two groups.
+      inLibrary: new Set(own.map(({ source }) => (source.kind === 'starter' ? source.starterId : ''))).size,
+      filesMissing: all.filter(({ id: starterId, format, durationMs }) =>
+        files.isMissing({ kind: 'starter', starterId, format, durationMs })).length,
+      quickCount: own.filter(({ quick }) => quick !== null).length,
+    };
   }
 
   function load(): void {
     save(() => undefined);
-    if (settings.startersAdded) return;
+    if (SOUND_PACKS.every(({ id }) => packs.has(id))) return;
     try {
-      save(library.addStarters);
+      save(library.settlePacks);
     } catch (error) {
       if (!(error instanceof SaveFailed)) throw error; // the next start tries again
     }
@@ -631,11 +649,25 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
     return OK;
   }
 
-  function addStarters(): Result {
-    const count = save(library.addStarters);
-    if (count === 0 && startersMissing > 0) return no('limit');
-    if (count > 0) changed();
-    return { ok: true, count };
+  /** Adds and switches in one step, so a second device that asks for the same changes nothing more. */
+  function changePacks(work: (sql: DatabaseSync) => Added): Result {
+    const before = info.library;
+    const { added, notAdded } = save(work);
+    if (info.library !== before) changed();
+    return added === 0 && notAdded > 0 ? no('limit') : { ok: true, added, notAdded };
+  }
+  const isOn = (packId: string): boolean => packStates.some(({ id, on }) => id === packId && on);
+
+  function switchPack(packId: string, on: boolean): Result {
+    if (!SOUND_PACKS.some(({ id }) => id === packId)) return no('not-allowed');
+    return changePacks((sql) => library.switchPack(sql, packId, on));
+  }
+
+  /** Null: into all packs that are on. */
+  function putBack(packId: string | null): Result {
+    if (packId !== null && !isOn(packId)) return no('not-allowed');
+    const wanted = packId === null ? SOUND_PACKS.map(({ id }) => id).filter(isOn) : [packId];
+    return changePacks((sql) => library.putBack(sql, wanted));
   }
 
   async function addVideo(
@@ -688,7 +720,8 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
       case 'sound.quick': return saved((sql) => library.setQuick(sql, cmd.soundId, cmd.on));
       case 'sound.onTable': return setOnTable(actor, cmd.soundId, cmd.on);
       case 'sound.delete': return remove(cmd.soundId);
-      case 'sound.starters': return addStarters();
+      case 'sound.pack': return switchPack(cmd.packId, cmd.on);
+      case 'sound.putBack': return putBack(cmd.packId);
       case 'sound.youtube': return addVideo(cmd);
     }
   }
@@ -816,7 +849,8 @@ export function createSoundDesk(o: SoundDeskOptions): SoundDesk {
         music: music && playingRow(music), ambience: ambience.map(playingRow),
         video: video && videoRow(video),
         effects: [...new Set(effects.filter((e) => e.sounding).map((e) => e.soundId))],
-        stopped, canBringBack: keptRows().length > 0, startersMissing,
+        stopped, canBringBack: keptRows().length > 0,
+        packs: packStates, librarySize: rows.size,
         outputs: outputsFor(actor), out: dmOut(actor),
       };
     },

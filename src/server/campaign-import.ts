@@ -24,6 +24,7 @@ import type { SoundFiles } from './sound-files.ts';
 import { SoundRefused } from './sound-format.ts';
 import { addSound, copySounds, readSounds } from './sound-library.ts';
 import type { SoundRow, SoundSource } from './sound-library.ts';
+import { STARTER_SOUNDS } from './starter-sounds.ts';
 
 export interface CampaignImports {
   /**
@@ -154,6 +155,12 @@ function isSameSource(a: SoundSource, b: SoundSource): boolean {
   return a.kind === 'youtube' && b.kind === 'youtube' && a.videoId === b.videoId;
 }
 
+/** A built-in sound as this app has it, whatever the file says. One that this version does not have stays as it is. */
+function asBuiltIn(source: Extract<SoundSource, { kind: 'starter' }>): SoundSource {
+  const own = STARTER_SOUNDS.find(({ id }) => id === source.starterId);
+  return own ? { ...source, format: own.format, durationMs: own.durationMs } : source;
+}
+
 type Rows = { maps: MapRow[]; handouts: HandoutRow[]; players: PlayerRow[]; sounds: SoundRow[] };
 /** The rows that name files, as this version of the app sees them. The child has accepted them. */
 function readRows(header: FileHeader): Rows {
@@ -168,13 +175,20 @@ function readRows(header: FileHeader): Rows {
   }
 }
 
-/** Fills the new database: the rows of the file with the new ids, and this app's own library of sounds. */
+/** Fills the new database: the rows of the file with the new ids, and this app's own library of sounds, with the packs on that the file has on. */
 function writeCampaign(next: DatabaseSync, live: DatabaseSync, header: FileHeader, made: NewFiles): void {
   migrate(next, MIGRATIONS.slice(0, header.schema));
   insertRows(next, header);
   migrate(next, MIGRATIONS);
   const sounds = new Map(readSounds(next).map((sound) => [sound.id, sound]));
-  copySounds(live, next);
+  const ids = new Map<string, string>();
+  copySounds(live, next, () => {
+    for (const [id, now] of made.sounds) {
+      const sound = sounds.get(id);
+      if (!now || !sound) ids.set(id, newId());
+      else ids.set(id, 'have' in now ? now.have : addAgain(next, { ...sound, source: now.add }));
+    }
+  });
   next.exec('BEGIN IMMEDIATE');
   try {
     // Nothing reads these without a grid, so nothing has checked them.
@@ -201,11 +215,6 @@ function writeCampaign(next: DatabaseSync, live: DatabaseSync, header: FileHeade
       if (portraitId === null) continue;
       next.prepare('UPDATE token SET portrait_id = ? WHERE id = ?').run(made.portraits.get(id) ?? newId(), id);
     }
-    const ids = new Map([...made.sounds].map(([id, now]): [string, string] => {
-      const sound = sounds.get(id);
-      if (!now || !sound) return [id, newId()];
-      return [id, 'have' in now ? now.have : addAgain(next, { ...sound, source: now.add })];
-    }));
     const nowOf = (id: unknown): string => ids.get(String(id)) ?? newId(); // not in the file: missing here too
     for (const { id, music_id: music, ambience } of next.prepare('SELECT id, music_id, ambience FROM scene').all()) {
       const list: unknown = JSON.parse(String(ambience));
@@ -351,7 +360,8 @@ export function createCampaignImports(o: CampaignImportsOptions): CampaignImport
         continue;
       }
       room -= 1;
-      if (source.kind !== 'file') made.sounds.set(id, { add: source });
+      if (source.kind === 'starter') made.sounds.set(id, { add: asBuiltIn(source) });
+      else if (source.kind === 'youtube') made.sounds.set(id, { add: source });
       else if (!entry) made.sounds.set(id, { add: { ...source, fileId: newId() } });
       else {
         const { fileId, format, durationMs } = await use(entry, (path) => soundFiles.keep(path, signal));
